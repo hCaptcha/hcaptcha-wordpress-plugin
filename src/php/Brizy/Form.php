@@ -72,6 +72,7 @@ class Form extends Base {
 				'post_status'            => 'publish',
 				'numberposts'            => 1,
 				'fields'                 => 'ids',
+				// phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.SuppressFilters_suppress_filters -- Match Brizy's project lookup, which bypasses query filters.
 				'suppress_filters'       => true,
 				'no_found_rows'          => true,
 				'update_post_meta_cache' => false,
