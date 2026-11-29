@@ -18,6 +18,10 @@ use HCaptcha\Admin\AdminNotices;
 use HCaptcha\Admin\CommandPalette;
 use HCaptcha\Admin\Events\Events;
 use HCaptcha\Admin\MaxMindDb;
+use HCaptcha\Admin\NativeSettings;
+use HCaptcha\NativeCaptcha\ContactForm7Addon;
+use HCaptcha\NativeCaptcha\MailchimpProcaptcha;
+use HCaptcha\NativeCaptcha\OptionFilter;
 use HCaptcha\Admin\PluginStats;
 use HCaptcha\Admin\Privacy;
 use HCaptcha\Admin\SupportModal;
@@ -31,6 +35,8 @@ use HCaptcha\CF7\ReallySimpleCaptcha;
 use HCaptcha\CLI\Commands;
 use HCaptcha\DelayedScript\DelayedScript;
 use HCaptcha\DownloadManager\DownloadManager;
+use HCaptcha\DownloadManager\Login;
+use HCaptcha\DownloadManager\Register;
 use HCaptcha\ElementorPro\HCaptchaHandler;
 use HCaptcha\EventsManager\Booking;
 use HCaptcha\Helpers\FormSubmitTime;
@@ -40,6 +46,7 @@ use HCaptcha\Helpers\Pages;
 use HCaptcha\Helpers\Playground;
 use HCaptcha\Helpers\Request;
 use HCaptcha\Migrations\Migrations;
+use HCaptcha\NativeCaptcha\CF7Apps;
 use HCaptcha\NF\NF;
 use HCaptcha\ProtectContent\ProtectContent;
 use HCaptcha\Quform\Quform;
@@ -72,6 +79,41 @@ class Main {
 	 * Built-in form interaction event.
 	 */
 	private const FORM_INTERACTION_EVENT = 'hCaptchaFormInteraction';
+
+	/**
+	 * Integration sources that load the API on form interaction by default.
+	 */
+	private const FORM_INTERACTION_SOURCES = [
+		'affiliates/affiliates.php',
+		'asgaros-forum/asgaros-forum.php',
+		'back-in-stock-notifier-for-woocommerce/cwginstocknotifier.php',
+		'brizy/brizy.php',
+		'classified-listing/classified-listing.php',
+		'content-protector/content-protector.php',
+		'customer-reviews-woocommerce/ivole.php',
+		'easy-digital-downloads/easy-digital-downloads.php',
+		'easy-login-woocommerce/xoo-el-main.php',
+		'email-subscribers-premium/email-subscribers-premium.php',
+		'email-subscribers/email-subscribers.php',
+		'events-manager/events-manager.php',
+		'html-forms/html-forms.php',
+		'learnpress/learnpress.php',
+		'memberpress/memberpress.php',
+		'profile-builder/index.php',
+		'quform/quform.php',
+		'sfwd-lms/sfwd_lms.php',
+		'simple-download-monitor/main.php',
+		'simple-membership/simple-wp-membership.php',
+		'subscriber/subscriber.php',
+		'supportcandy/supportcandy.php',
+		'theme-my-login/theme-my-login.php',
+		'userswp/userswp.php',
+		'woocommerce-germanized/woocommerce-germanized.php',
+		'woocommerce-wishlists/woocommerce-wishlists.php',
+		'wp-job-openings/wp-job-openings.php',
+		'wpdiscuz/class.WpdiscuzCore.php',
+		'wpforo/wpforo.php',
+	];
 
 	/**
 	 * WP hooks handle.
@@ -113,6 +155,13 @@ class Main {
 	 * @var boolean
 	 */
 	public bool $form_shown = false;
+
+	/**
+	 * Whether a protected form on this page requests interaction-based loading.
+	 *
+	 * @var bool
+	 */
+	private bool $form_interaction = false;
 
 	/**
 	 * We have the verification result of the hCaptcha widget.
@@ -241,6 +290,18 @@ class Main {
 
 			$this->load_signup_guard();
 
+			// Form handlers can also read GET or POST during the XML-RPC bootstrap.
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing
+			if ( empty( $_GET ) && empty( $_POST ) ) {
+				return;
+			}
+
+			if ( ! $this->get( FormSubmitTime::class ) ) {
+				$this->load( FormSubmitTime::class );
+			}
+
+			$this->prepare_module_loading();
+
 			return;
 		}
 
@@ -262,16 +323,26 @@ class Main {
 		$this->load( CommandPalette::class );
 		$this->load( Abilities::class );
 
-		add_action( 'plugins_loaded', [ $this, 'load_modules' ], self::LOAD_PRIORITY + 10 );
-		add_filter( 'hcap_blacklist_ip', [ $this, 'denylist_ip' ], -PHP_INT_MAX, 2 );
-		add_filter( 'hcap_whitelist_ip', [ $this, 'allowlist_ip' ], -PHP_INT_MAX, 2 );
+		$this->prepare_module_loading();
 		add_action( 'before_woocommerce_init', [ $this, 'declare_wc_compatibility' ] );
-
-		$this->active = $this->activate_hcaptcha();
 
 		if ( ! $this->active ) {
 			return;
 		}
+
+		if ( is_admin() ) {
+			$this->load( NativeSettings::class );
+		}
+
+		$this->load( OptionFilter::class );
+		$this->load( NativeCaptcha\Brevo::class );
+		$this->load( NativeCaptcha\MailPoet::class );
+		$this->load( NativeCaptcha\EssentialAddons::class );
+		$this->load( ContactForm7Addon::class );
+		if ( class_exists( 'CF7Apps_hCaptcha_App', false ) ) {
+			$this->load( CF7Apps::class );
+		}
+		$this->load( MailchimpProcaptcha::class );
 
 		add_filter( 'wp_resource_hints', [ $this, 'prefetch_hcaptcha_dns' ], 10, 2 );
 		add_filter( 'wp_headers', [ $this, 'csp_headers' ] );
@@ -287,6 +358,19 @@ class Main {
 
 		$this->protect_content = new ProtectContent();
 		$this->protect_content->init();
+	}
+
+	/**
+	 * Register enabled form integrations before request handlers run.
+	 *
+	 * @return void
+	 */
+	private function prepare_module_loading(): void {
+		add_action( 'plugins_loaded', [ $this, 'load_modules' ], self::LOAD_PRIORITY + 10 );
+		add_filter( 'hcap_blacklist_ip', [ $this, 'denylist_ip' ], -PHP_INT_MAX, 2 );
+		add_filter( 'hcap_whitelist_ip', [ $this, 'allowlist_ip' ], -PHP_INT_MAX, 2 );
+
+		$this->active = $this->activate_hcaptcha();
 	}
 
 	/**
@@ -423,9 +507,9 @@ class Main {
 	}
 
 	/**
-	 * Prefetch hCaptcha dns.
+	 * Prefetch DNS for the hCaptcha API script host.
 	 * We cannot control if hCaptcha form is shown here, as this is hooked on wp_head.
-	 * So, we always prefetch hCaptcha dns if hCaptcha is active, but it is a small overhead.
+	 * So, we always prefetch the API host if hCaptcha is active, but it is a small overhead.
 	 *
 	 * @param array|mixed $urls          URLs to print for resource hints.
 	 * @param string      $relation_type The relation type the URLs are printed for.
@@ -441,7 +525,11 @@ class Main {
 		 * @param bool $status Current print status.
 		 */
 		if ( ( 'dns-prefetch' === $relation_type ) && apply_filters( 'hcap_print_hcaptcha_scripts', true ) ) {
-			$urls[] = 'https://hcaptcha.com';
+			$api_host = wp_parse_url( $this->get_api_src(), PHP_URL_HOST );
+
+			if ( $api_host ) {
+				$urls[] = 'https://' . $api_host;
+			}
 		}
 
 		return $urls;
@@ -864,9 +952,27 @@ class Main {
 		 */
 		$api_host = (string) apply_filters( 'hcap_api_host', $api_host );
 
-		$api_host = $this->force_https( $api_host );
+		$api_host = $this->validate_api_host( $api_host );
 
-		return "$api_host/1/api.js";
+		return "https://$api_host/1/api.js";
+	}
+
+	/**
+	 * Accept only a hostname for the configurable API script origin.
+	 *
+	 * @param string $host Configured host, optionally with an HTTP scheme.
+	 *
+	 * @return string Valid hostname or the default API host.
+	 */
+	private function validate_api_host( string $host ): string {
+		$host = preg_replace( '#^https?://#i', '', trim( $host ) );
+		$host = rtrim( (string) $host, '/' );
+
+		if ( ! filter_var( $host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME ) ) {
+			return self::API_HOST;
+		}
+
+		return strtolower( $host );
 	}
 
 	/**
@@ -1039,6 +1145,11 @@ class Main {
 		 */
 		$delay = (int) apply_filters( 'hcap_delay_api', (int) ( $settings->get( 'delay' ) ) );
 
+		$cf7_apps = $this->get( CF7Apps::class );
+		if ( $cf7_apps instanceof CF7Apps ) {
+			$cf7_apps->use_shared_sdk();
+		}
+
 		// This delayed script will be waiting for the hCaptchaBeforeAPI event fired by the self::HANDLE script.
 		DelayedScript::launch( [ 'src' => $this->get_api_src() ], $delay, $delay_api_event );
 
@@ -1063,23 +1174,75 @@ class Main {
 	}
 
 	/**
+	 * Enable form interaction when the integration supplies its form through AJAX.
+	 *
+	 * @return void
+	 */
+	public function enable_form_interaction(): void {
+		$this->form_interaction = true;
+	}
+
+	/**
+	 * Enable form interaction when a supported widget is rendered.
+	 *
+	 * @param array $id Validated widget identity.
+	 *
+	 * @return void
+	 */
+	public function register_form_interaction( array $id ): void {
+		if ( $this->form_interaction ) {
+			return;
+		}
+
+		if ( array_intersect( $id['source'], self::FORM_INTERACTION_SOURCES ) || $this->is_colorlib_form( $id ) ) {
+			$this->enable_form_interaction();
+		}
+	}
+
+	/**
+	 * Check whether Colorlib styles the native WordPress form being rendered.
+	 *
+	 * @param array $id Validated widget identity.
+	 *
+	 * @return bool
+	 */
+	private function is_colorlib_form( array $id ): bool {
+		if ( [ 'WordPress' ] !== $id['source'] || ! is_string( $id['form_id'] ) || ! did_action( 'login_head' ) ) {
+			return false;
+		}
+
+		$forms = [
+			'login'         => ColorlibCustomizer\Login::class,
+			'lost_password' => ColorlibCustomizer\LostPassword::class,
+			'register'      => ColorlibCustomizer\Register::class,
+		];
+		$class = $forms[ $id['form_id'] ] ?? '';
+
+		return null !== $this->get( $class );
+	}
+
+	/**
 	 * Get the delayed API event configuration.
 	 *
 	 * @return array{event: string, form_interaction: bool}
 	 */
 	private function get_delay_api_event_config(): array {
+		// Fluent Forms starts its conversational UI after the hCaptcha API loads.
+		$default = $this->form_interaction && ! did_action( 'fluentform/conversational_enqueue_assets' ) ? true : '';
+
 		/**
 		 * Filters event-based loading of the hCaptcha API script.
 		 *
 		 * Return true to use the built-in trigger for pointer and keyboard interaction with a protected form.
 		 * Return a non-empty string to wait for a custom browser event dispatched by external code.
+		 * Return false to use the existing API delay setting on pages that enable form interaction by default.
 		 *
 		 * When enabled, the delayed loader waits for the event on a document after hCaptchaBeforeAPI and
 		 * skips the default timer and user interaction listeners.
 		 *
 		 * @param bool|string $delay_api_event Whether to use built-in form interaction or a custom event name.
 		 */
-		$delay_api_event  = apply_filters( 'hcap_delay_api_event', '' );
+		$delay_api_event  = apply_filters( 'hcap_delay_api_event', $default );
 		$form_interaction = true === $delay_api_event;
 
 		return [
@@ -1110,22 +1273,22 @@ class Main {
 		if ( null === $this->supported_forms ) {
 			$this->supported_forms = [];
 
-			// Use honeypot protection info only, as FST is always added for honeypot forms.
-			$honeypot_protected_forms = Honeypot::get_protected_forms()['honeypot'];
-			$honeypot_statuses        = [];
+			$protected_forms    = Honeypot::get_protected_forms();
+			$supported_forms    = array_merge( $protected_forms['honeypot'], $protected_forms['fst'] );
+			$supported_statuses = [];
 
-			foreach ( $honeypot_protected_forms as $status => $forms ) {
+			foreach ( $supported_forms as $status => $forms ) {
 				foreach ( $forms as $form ) {
-					$honeypot_statuses[] = [ $status, $form ];
+					$supported_statuses[] = [ $status, $form ];
 				}
 
-				$honeypot_statuses[] = [ $status, null ];
+				$supported_statuses[] = [ $status, null ];
 			}
 
 			foreach ( $this->modules as $module ) {
 				[ $module_status, $module_source ] = $module;
 
-				if ( ! in_array( $module_status, $honeypot_statuses, true ) ) {
+				if ( ! in_array( $module_status, $supported_statuses, true ) ) {
 					continue;
 				}
 
@@ -1424,6 +1587,21 @@ class Main {
 				'asgaros-forum/asgaros-forum.php',
 				Asgaros\Form::class,
 			],
+			'Avada Login'                          => [
+				[ 'avada_status', 'login' ],
+				'Avada',
+				Avada\Login::class,
+			],
+			'Avada Lost Password'                  => [
+				[ 'avada_status', 'lost_pass' ],
+				'Avada',
+				Avada\LostPassword::class,
+			],
+			'Avada Register'                       => [
+				[ 'avada_status', 'register' ],
+				'Avada',
+				Avada\Register::class,
+			],
 			'Avada Form'                           => [
 				[ 'avada_status', 'form' ],
 				'Avada',
@@ -1469,6 +1647,11 @@ class Main {
 				'bb-plugin/fl-builder.php',
 				BeaverBuilder\Login::class,
 			],
+			'Beaver Builder Subscribe Form'        => [
+				[ 'beaver_builder_status', 'subscribe' ],
+				'bb-plugin/fl-builder.php',
+				BeaverBuilder\Subscribe::class,
+			],
 			'Blocksy Newsletter Subscribe'         => [
 				[ 'blocksy_status', 'newsletter_subscribe' ],
 				'blocksy',
@@ -1509,6 +1692,11 @@ class Main {
 				'classified-listing/classified-listing.php',
 				ClassifiedListing\Login::class,
 			],
+			'Classified Listing Listing'           => [
+				[ 'classified_listing_status', 'listing' ],
+				'classified-listing/classified-listing.php',
+				ClassifiedListing\Listing::class,
+			],
 			'Classified Listing Lost Password'     => [
 				[ 'classified_listing_status', 'lost_pass' ],
 				'classified-listing/classified-listing.php',
@@ -1518,6 +1706,11 @@ class Main {
 				[ 'classified_listing_status', 'register' ],
 				'classified-listing/classified-listing.php',
 				ClassifiedListing\Register::class,
+			],
+			'Classified Listing Report Abuse'      => [
+				[ 'classified_listing_status', 'report_abuse' ],
+				'classified-listing/classified-listing.php',
+				ClassifiedListing\ReportAbuse::class,
 			],
 			'CoBlocks Form'                        => [
 				[ 'coblocks_status', 'form' ],
@@ -1600,6 +1793,16 @@ class Main {
 				'download-manager/download-manager.php',
 				DownloadManager::class,
 			],
+			'Download Manager Login'               => [
+				[ 'download_manager_status', 'login' ],
+				'download-manager/download-manager.php',
+				Login::class,
+			],
+			'Download Manager Register'            => [
+				[ 'download_manager_status', 'register' ],
+				'download-manager/download-manager.php',
+				Register::class,
+			],
 			'Easy Digital Downloads Checkout'      => [
 				[ 'easy_digital_downloads_status', 'checkout' ],
 				'easy-digital-downloads/easy-digital-downloads.php',
@@ -1637,6 +1840,11 @@ class Main {
 					'essential-addons-for-elementor-lite/essential_adons_elementor.php',
 				],
 				EssentialAddons\Login::class,
+			],
+			'Essential Addons Lost Password'       => [
+				[ 'essential_addons_status', 'lost_pass' ],
+				'essential-addons-for-elementor-lite/essential_adons_elementor.php',
+				EssentialAddons\LostPassword::class,
 			],
 			'Essential Addons Register'            => [
 				[ 'essential_addons_status', 'register' ],
@@ -1695,6 +1903,11 @@ class Main {
 				[ 'give_wp_status', 'form' ],
 				'give/give.php',
 				GiveWP\Form::class,
+			],
+			'GiveWP Donor Dashboard'               => [
+				[ 'give_wp_status', 'donor_dashboard' ],
+				'give/give.php',
+				GiveWP\DonorDashboard::class,
 			],
 			'Gravity Forms'                        => [
 				[ 'gravity_status', null ],
@@ -1786,6 +1999,11 @@ class Main {
 				'memberpress/memberpress.php',
 				MemberPress\Login::class,
 			],
+			'MemberPress Lost Password'            => [
+				[ 'memberpress_status', 'lost_pass' ],
+				'memberpress/memberpress.php',
+				MemberPress\LostPassword::class,
+			],
 			'MemberPress Register'                 => [
 				[ 'memberpress_status', 'register' ],
 				'memberpress/memberpress.php',
@@ -1795,6 +2013,16 @@ class Main {
 				[ 'metform_status', 'form' ],
 				'metform/metform.php',
 				MetForm\Form::class,
+			],
+			'Modern Events Calendar Booking'       => [
+				[ 'mec_status', 'booking' ],
+				'modern-events-calendar/mec.php',
+				MEC\Booking::class,
+			],
+			'MEC Frontend Event Submission'        => [
+				[ 'mec_status', 'fes' ],
+				'modern-events-calendar/mec.php',
+				MEC\FrontendEventSubmission::class,
 			],
 			'Ninja Forms'                          => [
 				[ 'ninja_status', 'form' ],
@@ -1866,6 +2094,11 @@ class Main {
 				[ 'subscriber_status', 'form' ],
 				'subscriber/subscriber.php',
 				Subscriber\Form::class,
+			],
+			'Support Candy Portal'                 => [
+				[ 'supportcandy_status', null ],
+				'supportcandy/supportcandy.php',
+				SupportCandy\Portal::class,
 			],
 			'Support Candy Form'                   => [
 				[ 'supportcandy_status', 'form' ],
@@ -1962,6 +2195,11 @@ class Main {
 				'woocommerce/woocommerce.php',
 				[ WP\LostPassword::class, WC\LostPassword::class ],
 			],
+			'WooCommerce Pay for Order'            => [
+				[ 'woocommerce_status', 'order_pay' ],
+				'woocommerce/woocommerce.php',
+				WC\OrderPay::class,
+			],
 			'WooCommerce Order Tracking'           => [
 				[ 'woocommerce_status', 'order_tracking' ],
 				'woocommerce/woocommerce.php',
@@ -2017,10 +2255,25 @@ class Main {
 				'wpdiscuz/class.WpdiscuzCore.php',
 				WPDiscuz\Subscribe::class,
 			],
+			'wpForo Login'                         => [
+				[ 'wpforo_status', 'login' ],
+				'wpforo/wpforo.php',
+				WPForo\Login::class,
+			],
+			'wpForo Lost Password'                 => [
+				[ 'wpforo_status', 'lost_pass' ],
+				'wpforo/wpforo.php',
+				WPForo\LostPassword::class,
+			],
 			'wpForo New Topic'                     => [
 				[ 'wpforo_status', 'new_topic' ],
 				'wpforo/wpforo.php',
 				WPForo\NewTopic::class,
+			],
+			'wpForo Register'                      => [
+				[ 'wpforo_status', 'register' ],
+				'wpforo/wpforo.php',
+				WPForo\Register::class,
 			],
 			'wpForo Reply'                         => [
 				[ 'wpforo_status', 'reply' ],

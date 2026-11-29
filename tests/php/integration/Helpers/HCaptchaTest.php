@@ -77,6 +77,12 @@ class HCaptchaTest extends HCaptchaWPTestCase {
 			),
 			HCaptcha::form( $args )
 		);
+		self::assertStringContainsString( 'name="_wp_http_referer"', HCaptcha::form( $args ) );
+
+		$args['nonce_referer'] = false;
+		$without_referer       = HCaptcha::form( $args );
+		self::assertStringContainsString( 'name="some_name"', $without_referer );
+		self::assertStringNotContainsString( 'name="_wp_http_referer"', $without_referer );
 	}
 
 	/**
@@ -328,6 +334,40 @@ class HCaptchaTest extends HCaptchaWPTestCase {
 		} finally {
 			remove_filter( 'hcap_delay_api_event', $delay_api_event_filter );
 		}
+	}
+
+	/**
+	 * Test that only a rendered challenge from a supported integration enables interaction.
+	 */
+	public function test_form_display_enables_interaction_for_protected_supported_forms(): void {
+		$args = [
+			'id' => [
+				'source'  => [ 'events-manager/events-manager.php' ],
+				'form_id' => 123,
+			],
+		];
+
+		$html = HCaptcha::form(
+			[
+				'id' => [
+					'source'  => [ 'other/other.php' ],
+					'form_id' => 123,
+				],
+			]
+		);
+		self::assertStringContainsString( 'class="h-captcha"', $html );
+		self::assertSame( '', hcaptcha()->get_delay_api_event() );
+
+		add_filter( 'hcap_protect_form', '__return_false' );
+		$html = HCaptcha::form( $args );
+		remove_filter( 'hcap_protect_form', '__return_false' );
+
+		self::assertStringNotContainsString( '<h-captcha', $html );
+		self::assertSame( '', hcaptcha()->get_delay_api_event() );
+
+		$html = HCaptcha::form( $args );
+		self::assertStringContainsString( 'class="h-captcha hcaptcha-api-delayed"', $html );
+		self::assertSame( 'hCaptchaFormInteraction', hcaptcha()->get_delay_api_event() );
 	}
 
 	/**
@@ -585,25 +625,6 @@ HTML;
 		}
 
 		self::assertSame( $expected, HCaptcha::get_hcaptcha_plugin_notice() );
-	}
-
-	/**
-	 * Test did_filter().
-	 *
-	 * @return void
-	 */
-	public function test_did_filter(): void {
-		global $wp_filters;
-
-		$hook_name = 'some-hook';
-
-		self::assertSame( 0, HCaptcha::did_filter( $hook_name ) );
-
-		$number = 5;
-
-		$wp_filters[ $hook_name ] = $number;
-
-		self::assertSame( $number, HCaptcha::did_filter( $hook_name ) );
 	}
 
 	/**

@@ -1,0 +1,7 @@
+<div class="hcaptcha-atomic-form" data-hcaptcha-atomic-widget="true" data-id="{{ id }}">
+	{% if hcaptcha_enabled %}
+		<h-captcha class="h-captcha" data-sitekey="{{ hcaptcha_site_key | e('html_attr') }}" data-theme="{{ hcaptcha_theme | e('html_attr') }}" data-size="{{ hcaptcha_size | e('html_attr') }}" data-auto="false" data-ajax="false"></h-captcha>
+	{% else %}
+		<div class="elementor-alert elementor-alert-info">{{ hcaptcha_setup_message }}</div>
+	{% endif %}
+</div>

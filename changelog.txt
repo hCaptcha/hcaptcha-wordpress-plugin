@@ -1,3 +1,52 @@
+= 5.6.0 =
+* Raised the minimum required WordPress version to 6.1.
+* Added Elementor Pro Atomic Form support with a manually placed hCaptcha element.
+* Added compatibility with All-In-One Security (AIOS).
+* Added compatibility with the CF7 Apps hCaptcha module.
+* Added compatibility with PHP 8.6.
+* Added hCaptcha verification results to the Gravity Forms debug log.
+* Added reCAPTCHA and Turnstile migration detection for Avada and Quform forms, and reCAPTCHA detection for Brizy and Password Protected.
+* Added Divi, Extra, and Divi Builder reCAPTCHA detection for Divi 4 contact and email opt-in forms and Divi 5 contact forms to the Migration Wizard.
+* Added migration detection for 22 integrations.
+* Added hCaptcha to the Easy Digital Downloads checkout block.
+* Added optional hCaptcha protection for WooCommerce payment links and Store API payments for existing orders.
+* Added hCaptcha coverage for additional forms in Avada, Essential Addons, Beaver Builder, Download Manager, GiveWP, MemberPress, Simple Download Monitor, wpForo, SupportCandy, and Classified Listing.
+* Added Modern Events Calendar Pro booking and frontend event submission form support.
+* Added Modern Events Calendar Pro reCAPTCHA and MTCaptcha detection to the Migration Wizard.
+* Added notices and locked native hCaptcha settings for 16 integrations when their hCaptcha integrations are enabled.
+* Enabled form-interaction API loading by default in 29 more integrations.
+* Expanded migration detection for Avada, Beaver Builder, Classified Listing, Download Manager, Easy Digital Downloads, Essential Addons, GiveWP, SupportCandy, and wpForo.
+* Improved migration detection for existing reCAPTCHA and Turnstile integrations by checking active protection settings and configured keys.
+* Limited wizard application to forms confirmed by the saved site scan.
+* Preserved native MEC CAPTCHA on forms not selected for hCaptcha.
+* Kept minimum submit time protection active on supported forms when the honeypot is disabled.
+* Prevented duplicate GiveWP PayPal verification grants from emitting database errors during AJAX requests.
+* Prevented duplicate CAPTCHA checks on classic WooCommerce checkout login and on My Account pages where hCaptcha protects all displayed login and registration forms.
+* Avoided a JavaScript error when a form was removed before password manager detection completed.
+* Fixed a jQuery Migrate deprecation warning in the wpForo integration on WordPress 7.2.
+* Fixed Abilities API compatibility with WordPress 7.2.
+* Fixed the contrast of the inactive hCaptcha admin menu icon on WordPress 7.2.
+* Fixed the JQMIGRATE `readonly` warning and prevented other JQMIGRATE messages from appearing as hCaptcha errors on the General settings page.
+* Fixed Gravity Forms Advanced Honeypot rejecting AJAX submissions when hCaptcha added a relative referrer field.
+* Fixed DNS prefetch to target the hCaptcha API script host, including custom API URLs.
+* Fixed delayed API loading when typing in iframe editors in Asgaros Forum, SupportCandy, and wpForo.
+* Fixed hCaptcha verification for Brizy fetch submissions and Passster REST unlock forms.
+* Fixed missing hCaptcha widgets in Icegram Express forms with customized submit buttons.
+* Fixed hCaptcha placement in MailPoet subscription forms, including popups, and AJAX submissions when the same form appears twice.
+* Fixed an AutoVerify error that prevented MetaSlider from saving slideshow changes.
+* Fixed Otter Forms requiring a second CAPTCHA when hCaptcha replaces Turnstile or reCAPTCHA.
+* Fixed missing hCaptcha widgets on Download Manager cards and incorrect download URLs when link masking is disabled.
+* Fixed first-click API loading in iframe editors and on direct Simple Download Monitor downloads.
+* Fixed inline Passster unlock signatures and wpDiscuz subscription verification.
+* Fixed hCaptcha submission for SupportCandy registration, profiles, and ticket attachments.
+* Fixed hCaptcha submission and validation retries for Classified Listing forms.
+* Fixed password recovery in Easy Digital Downloads when WordPress password recovery protection is enabled.
+* Fixed Wordfence migration surface mapping.
+* Fixed Wordfence Login Security rejecting hCaptcha-protected WordPress logins when Wordfence reCAPTCHA was enabled, including logins with two-factor authentication.
+* Fixed login retries after an incorrect password by refreshing hCaptcha on the submitted form.
+* Fixed the Migration Wizard failing on the first use of an integration and leaving only some of the selected forms enabled.
+* Fixed migration of hCaptcha keys and enabled forms when updating directly from 1.19.0.
+
 = 5.5.0 =
 * Added compatibility with Contact Form 7 6.2.0.
 * Added support for Icegram Express Max.

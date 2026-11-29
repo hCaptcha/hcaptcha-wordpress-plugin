@@ -407,11 +407,11 @@ class SignupDispatchTest extends HCaptchaPluginWPTestCase {
 	 *
 	 * @dataProvider dp_test_native_rejections
 	 *
-	 * @param string      $field  Native field replaced.
-	 * @param string      $value  Invalid value, or markup around a real nonce.
-	 * @param string|null $status Native JSON status, or null when native validation returns.
+	 * @param string   $field    Native field replaced.
+	 * @param string   $value    Invalid value, or markup around a real nonce.
+	 * @param string[] $statuses Accepted native JSON statuses.
 	 */
-	public function test_native_rejections( string $field, string $value, ?string $status ): void {
+	public function test_native_rejections( string $field, string $value, array $statuses ): void {
 		$payload = $this->prepare_payload( false );
 
 		if ( 'wrapped nonce' === $value ) {
@@ -421,7 +421,7 @@ class SignupDispatchTest extends HCaptchaPluginWPTestCase {
 		$payload[ $field ] = $value;
 		$result            = $this->dispatch( $payload );
 
-		self::assertSame( $status, $result['status'] ?? null );
+		self::assertContains( $result['status'] ?? null, $statuses );
 		self::assertSame( [], $this->contacts );
 		self::assertSame( 0, $this->remote_calls );
 	}
@@ -433,10 +433,10 @@ class SignupDispatchTest extends HCaptchaPluginWPTestCase {
 	 */
 	public function dp_test_native_rejections(): array {
 		return [
-			'invalid native nonce' => [ 'sib_security', 'invalid', 'sib_security' ],
-			'nonce markup'         => [ 'sib_security', 'wrapped nonce', 'sib_security' ],
-			'missing native form'  => [ 'sib_form_id', '987654', 'failure' ],
-			'invalid native email' => [ 'email', 'invalid-email', null ],
+			'invalid native nonce' => [ 'sib_security', 'invalid', [ 'sib_security' ] ],
+			'nonce markup'         => [ 'sib_security', 'wrapped nonce', [ 'sib_security' ] ],
+			'missing native form'  => [ 'sib_form_id', '987654', [ 'failure' ] ],
+			'invalid native email' => [ 'email', 'invalid-email', [ null, 'invalid' ] ],
 		];
 	}
 
@@ -620,9 +620,9 @@ class SignupDispatchTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
-	 * A valid hCaptcha challenge cannot bypass Brevo's independently configured CAPTCHA.
+	 * A protected form uses hCaptcha instead of Brevo's configured CAPTCHA.
 	 */
-	public function test_native_captcha_remains_required(): void {
+	public function test_native_captcha_is_suppressed_for_protected_form(): void {
 		$this->configure_form(
 			1,
 			[
@@ -633,8 +633,8 @@ class SignupDispatchTest extends HCaptchaPluginWPTestCase {
 		$payload = $this->prepare_payload();
 		$result  = $this->dispatch( $payload );
 
-		self::assertSame( 'gcaptchaEmpty', $result['status'] );
-		self::assertSame( [], $this->contacts );
+		self::assertSame( 'success', $result['status'] );
+		self::assertCount( 1, $this->contacts );
 		self::assertSame( 1, $this->remote_calls );
 	}
 

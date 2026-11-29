@@ -98,6 +98,30 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * A saved Google CAPTCHA field renders only our hCaptcha when integration is on.
+	 */
+	public function test_live_recaptcha_form_render(): void {
+		global $frm_settings, $wpdb;
+
+		$settings                 = FrmAppHelper::get_settings();
+		$settings->active_captcha = 'recaptcha';
+		$settings->store();
+		hcaptcha()->settings()->set( 'formidable_forms_status', [ 'form' ] );
+		new Form();
+		$frm_settings  = null;
+		$form_id       = $this->create_formidable_form();
+		$field         = FrmFieldsHelper::setup_new_vars( 'captcha', $form_id );
+		$field['name'] = 'Captcha';
+
+		self::assertIsInt( FrmField::create( $field ), $wpdb->last_error );
+
+		$html = do_shortcode( '[formidable id="' . $form_id . '"]' );
+
+		self::assertStringContainsString( 'hcaptcha_formidable_forms_nonce', $html );
+		self::assertStringNotContainsString( 'class="g-recaptcha"', $html );
+	}
+
+	/**
 	 * Tear down the test.
 	 *
 	 * @return void
@@ -167,6 +191,28 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		);
 
 		self::assertEquals( $expected, $subject->get_option( $value, $option ) );
+	}
+
+	/**
+	 * Competing Formidable CAPTCHA providers are replaced on protected forms only.
+	 */
+	public function test_get_option_replaces_other_provider_at_runtime(): void {
+		hcaptcha()->settings()->set( 'formidable_forms_status', [ 'form' ] );
+		$subject                = new Form();
+		$native                 = new FrmSettings();
+		$native->active_captcha = 'recaptcha';
+		$filtered               = $subject->get_option( $native, 'frm_options' );
+
+		self::assertSame( 'hcaptcha', $filtered->active_captcha );
+		self::assertSame( 'recaptcha', $native->active_captcha );
+
+		set_current_screen( 'settings_page_formidable' );
+
+		try {
+			self::assertSame( $native, $subject->get_option( $native, 'frm_options' ) );
+		} finally {
+			unset( $GLOBALS['current_screen'] );
+		}
 	}
 
 	/**

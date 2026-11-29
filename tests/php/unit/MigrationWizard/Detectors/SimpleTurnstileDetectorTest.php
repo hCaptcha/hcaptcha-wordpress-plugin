@@ -67,6 +67,8 @@ class SimpleTurnstileDetectorTest extends HCaptchaTestCase {
 	 */
 	public function test_detect_with_enabled_options(): void {
 		$enabled = [
+			'cfturnstile_key'              => 'site-key',
+			'cfturnstile_secret'           => 'secret-key',
 			'cfturnstile_login'            => '1',
 			'cfturnstile_register'         => '1',
 			'cfturnstile_reset'            => '1',
@@ -139,5 +141,19 @@ class SimpleTurnstileDetectorTest extends HCaptchaTestCase {
 		$detector = new SimpleTurnstileDetector();
 
 		self::assertSame( [], $detector->detect() );
+	}
+
+	/**
+	 * A toggle without configured Turnstile keys is not active protection.
+	 */
+	public function test_detect_without_keys(): void {
+		WP_Mock::userFunction( 'get_option' )
+			->andReturnUsing(
+				static function ( $option, $fallback = '' ) {
+					return 'cfturnstile_login' === $option ? '1' : $fallback;
+				}
+			);
+
+		self::assertSame( [], ( new SimpleTurnstileDetector() )->detect() );
 	}
 }

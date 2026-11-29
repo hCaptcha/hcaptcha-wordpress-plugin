@@ -44,8 +44,9 @@ When rules conflict, use this order:
 - Use `vendor/bin/phpcs --standard=phpcs.xml <modified PHP files>` for targeted PHP style checks.
 - Use `yarn lint <modified JS files>` for targeted JS lint checks.
 - Use `composer phpcs` and `yarn lint` for full PHP/JS checks when a full run is needed.
-- Keep compatibility targets from the rules (`PHP 7.4+`, `WordPress 6.0+`).
+- Keep compatibility targets from the rules (`PHP 7.4+`, `WordPress 6.1+`).
 - Follow WordPress security/i18n/escaping/sanitization practices from the rules.
+- Do not introduce `filemtime()` in generated code or tests. Check the final diff for new calls.
 - Do not modify files outside the hCaptcha plugin root.
 
 ## Mockery in Unit Tests
@@ -60,5 +61,6 @@ $subject->shouldAllowMockingProtectedMethods();
 
 ## Changelog
 - When adding release notes about completed work, update the current version under `== Changelog ==` in `readme.txt`.
+- Do not add entries to the `readme.txt` Changelog section when working on security issues.
 - Do not edit `changelog.txt` manually. The pre-commit Git hook generates and stages it from the staged changelog in `readme.txt`. Composer install/update enables the hooks; run `composer hooks:install` when using an existing checkout or a new worktree without installing dependencies.
-- Before testing uncommitted release-note changes, run `composer changelog`. CI checks that `changelog.txt` is current without changing or pushing it.
+- Do not run `composer changelog` during routine task work. Leave `changelog.txt` generation and staging to the pre-commit hook.

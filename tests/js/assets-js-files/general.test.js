@@ -609,6 +609,15 @@ describe( 'hCaptchaLoaded event', () => {
 		// Re-query after clearMessage() replaces the element.
 		expect( $( '#hcaptcha-message' ).hasClass( 'notice-error' ) ).toBe( true );
 	} );
+
+	test( 'does not show JQMIGRATE warnings as hCaptcha errors', () => {
+		window.__generalTest.interceptConsoleLogs();
+		console.warn( "JQMIGRATE: Boolean attribute 'readonly' is not set to its lowercased name" );
+
+		document.dispatchEvent( new Event( 'hCaptchaLoaded' ) );
+
+		expect( $( '#hcaptcha-message' ).hasClass( 'notice-error' ) ).toBe( false );
+	} );
 } );
 
 describe( 'checkConfig click without solved captcha', () => {
@@ -1204,6 +1213,7 @@ describe( 'getCleanConsoleLogs (isolated)', () => {
 		// Emit mixed console messages
 		console.log( 'hello', { foo: 1 }, 'recaptchacompat disabled', 123 );
 		console.warn( 'warn-msg', [ 1, 2, 3 ] );
+		console.warn( "JQMIGRATE: Boolean attribute 'readonly' is not set to its lowercased name" );
 		console.info( 'info-msg' );
 		console.error( 'err-1', 'Missing sitekey - https://docs.hcaptcha.com/configuration#javascript-api', 'err-2' );
 		// A call with no string arguments should yield an empty line in the aggregated logs
@@ -1214,6 +1224,7 @@ describe( 'getCleanConsoleLogs (isolated)', () => {
 		// Should include only the non-ignored string arguments with proper prefixes
 		expect( out1 ).toContain( 'Console log: hello' );
 		expect( out1 ).toContain( 'Console warn: warn-msg' );
+		expect( out1 ).not.toContain( 'JQMIGRATE:' );
 		expect( out1 ).toContain( 'Console info: info-msg' );
 		// From error: includes the first string, skips the Missing sitekey line, includes trailing string
 		expect( out1 ).toContain( 'Console error: err-1' );

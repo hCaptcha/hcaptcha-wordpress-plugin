@@ -84,6 +84,7 @@ class Form {
 		add_action( 'admin_enqueue_scripts', [ $this, 'admin_enqueue_scripts' ] );
 
 		add_filter( 'forminator_field_markup', [ $this, 'replace_hcaptcha_field' ], 10, 3 );
+		add_filter( 'forminator_prepared_data', [ $this, 'remove_other_captcha_fields' ], 10, 2 );
 
 		add_action( 'wp_head', [ $this, 'print_inline_styles' ] );
 	}
@@ -184,6 +185,9 @@ class Form {
 			return;
 		}
 
+		wp_dequeue_script( 'forminator-google-recaptcha' );
+		wp_dequeue_script( 'forminator-turnstile' );
+
 		$min = hcap_min_suffix();
 
 		wp_enqueue_script(
@@ -245,11 +249,40 @@ class Form {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function replace_hcaptcha_field( $html, array $field, Forminator_CForm_Front $front_instance ) {
+		if ( $this->is_other_captcha_field( $field ) ) {
+			return '';
+		}
+
 		if ( ! $this->is_hcaptcha_field( $field ) ) {
 			return $html;
 		}
 
 		return $this->get_hcaptcha();
+	}
+
+	/**
+	 * Remove competing CAPTCHA fields before Forminator builds its validation data.
+	 *
+	 * @param array|mixed  $data   Prepared submission data.
+	 * @param object|mixed $module Forminator form model.
+	 * @return array|mixed
+	 */
+	public function remove_other_captcha_fields( $data, $module ) {
+		if ( ! is_object( $module ) || ! isset( $module->fields ) || ! is_array( $module->fields ) ) {
+			return $data;
+		}
+
+		foreach ( $module->fields as $key => $field ) {
+			if ( ! is_object( $field ) || ! isset( $field->raw ) || ! is_array( $field->raw ) ) {
+				continue;
+			}
+
+			if ( $this->is_other_captcha_field( $field->raw ) ) {
+				unset( $module->fields[ $key ] );
+			}
+		}
+
+		return $data;
 	}
 
 	/**
@@ -334,6 +367,16 @@ class Form {
 	 */
 	private function is_hcaptcha_field( array $field ): bool {
 		return ( 'captcha' === $field['type'] && 'hcaptcha' === $field['captcha_provider'] );
+	}
+
+	/**
+	 * Whether a field belongs to a competing CAPTCHA provider.
+	 *
+	 * @param array $field Forminator field.
+	 * @return bool
+	 */
+	private function is_other_captcha_field( array $field ): bool {
+		return 'captcha' === ( $field['type'] ?? '' ) && in_array( $field['captcha_provider'] ?? 'recaptcha', [ 'recaptcha', 'turnstile' ], true );
 	}
 
 	/**

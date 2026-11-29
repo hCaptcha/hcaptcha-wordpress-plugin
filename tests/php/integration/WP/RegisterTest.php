@@ -34,7 +34,7 @@ class RegisterTest extends HCaptchaWPTestCase {
 	 */
 	public function tearDown(): void {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		unset( $_SERVER['REQUEST_METHOD'], $_SERVER['REQUEST_URI'], $_GET['action'], $_POST['action'] );
+		unset( $_SERVER['REQUEST_METHOD'], $_SERVER['REQUEST_URI'], $_GET['action'], $_GET['aios-login'], $_POST['action'] );
 		delete_transient( AutoVerify::TRANSIENT );
 
 		parent::tearDown();
@@ -101,6 +101,89 @@ class RegisterTest extends HCaptchaWPTestCase {
 		$subject->add_captcha();
 
 		self::assertSame( $expected, ob_get_clean() );
+	}
+
+	/**
+	 * Test add_captcha() on a login URL renamed by AIOS.
+	 */
+	public function test_add_captcha_with_aios_renamed_login_url(): void {
+		$_SERVER['REQUEST_URI'] = '/aios-login/?action=register';
+		$_GET['action']         = 'register';
+
+		$filter = static function ( $url ) {
+			return false !== strpos( $url, 'wp-login.php' ) ? home_url( '/aios-login/' ) : $url;
+		};
+
+		add_filter( 'site_url', $filter );
+
+		FunctionMocker::replace(
+			'function_exists',
+			static function ( $function_name ) {
+				return 'perfmatters_login_url' !== $function_name;
+			}
+		);
+		FunctionMocker::replace(
+			'class_exists',
+			static function ( $function_name ) {
+				return Plugin::class !== $function_name;
+			}
+		);
+
+		try {
+			$subject = new Register();
+
+			ob_start();
+			$subject->add_captcha();
+
+			self::assertStringContainsString( 'hcaptcha_registration_nonce', ob_get_clean() );
+		} finally {
+			remove_filter( 'site_url', $filter );
+		}
+	}
+
+	/**
+	 * Test an AIOS login URL based on a query argument with plain permalinks.
+	 */
+	public function test_add_captcha_with_aios_query_login_url(): void {
+		$_SERVER['REQUEST_URI'] = '/?aios-login&action=register';
+		$_GET['aios-login']     = '';
+		$_GET['action']         = 'register';
+
+		$filter = static function ( $url ) {
+			return false !== strpos( $url, 'wp-login.php' ) ? home_url( '/?aios-login' ) : $url;
+		};
+
+		add_filter( 'site_url', $filter );
+
+		FunctionMocker::replace(
+			'function_exists',
+			static function ( $function_name ) {
+				return 'perfmatters_login_url' !== $function_name;
+			}
+		);
+		FunctionMocker::replace(
+			'class_exists',
+			static function ( $function_name ) {
+				return Plugin::class !== $function_name;
+			}
+		);
+
+		try {
+			$subject = new Register();
+
+			ob_start();
+			$subject->add_captcha();
+			self::assertStringContainsString( 'hcaptcha_registration_nonce', ob_get_clean() );
+
+			$_SERVER['REQUEST_URI'] = '/?action=register';
+			unset( $_GET['aios-login'] );
+
+			ob_start();
+			$subject->add_captcha();
+			self::assertSame( '', ob_get_clean() );
+		} finally {
+			remove_filter( 'site_url', $filter );
+		}
 	}
 
 	/**

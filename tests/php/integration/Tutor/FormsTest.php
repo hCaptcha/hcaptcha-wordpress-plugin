@@ -99,6 +99,7 @@ class FormsTest extends HCaptchaPluginWPTestCase {
 	 */
 	public function test_lite_registration_forms(): void {
 		update_option( 'users_can_register', 1 );
+		tutor_utils()->update_option( 'enable_become_instructor_btn', true );
 		hcaptcha()->settings()->set( 'tutor_status', 'register' );
 		new Register();
 		add_filter( 'hcap_delay_api_event', '__return_true' );

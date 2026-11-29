@@ -12,6 +12,7 @@ use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Helpers\Utils;
 use HCaptcha\Settings\Integrations;
 use HCaptcha\Settings\SettingsTransfer;
+use WP_Ability;
 use WP_Error;
 
 /**
@@ -142,7 +143,7 @@ class Abilities {
 			self::CATEGORY,
 			[
 				'label'       => __( 'hCaptcha', 'hcaptcha-for-forms-and-more' ),
-				'description' => __( 'hCaptcha plugin abilities for AI agents.', 'hcaptcha-for-forms-and-more' ),
+				'description' => __( 'Inspect hCaptcha threat activity and manage plugin settings through WordPress Abilities.', 'hcaptcha-for-forms-and-more' ),
 			]
 		);
 	}
@@ -157,15 +158,18 @@ class Abilities {
 			return;
 		}
 
+		$supports_required_capabilities = method_exists( WP_Ability::class, 'get_required_capabilities' );
+
 		// phpcs:disable WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned
 		wp_register_ability(
 			self::ABILITY_GET_THREAT_SNAPSHOT,
 			[
 				'label'               => __( 'Get Threat Snapshot', 'hcaptcha-for-forms-and-more' ),
-				'description'         => __( 'Returns a threat snapshot for the requested time window.', 'hcaptcha-for-forms-and-more' ),
+				'description'         => __( 'Returns aggregated hCaptcha verification events and hashed offender IDs for a time window. Requires Statistics to be enabled.', 'hcaptcha-for-forms-and-more' ),
 				'category'            => self::CATEGORY,
 				'input_schema'        => [
 					'type'                 => 'object',
+					'default'              => [],
 					'properties'           => [
 						'window' => [
 							'type'        => 'string',
@@ -296,7 +300,6 @@ class Abilities {
 					],
 					'additionalProperties' => false,
 				],
-				'permission_callback' => [ $this, 'can_get_threat_snapshot' ],
 				'execute_callback'    => [ $this, 'get_threat_snapshot' ],
 				'meta'                => [
 					'annotations'  => [
@@ -306,17 +309,19 @@ class Abilities {
 					],
 					'show_in_rest' => true,
 				],
-			]
+			] + ( $supports_required_capabilities
+				? [ 'required_capabilities' => [ 'manage_options' ] ]
+				: [ 'permission_callback' => [ $this, 'can_get_threat_snapshot' ] ] )
 		);
 		// phpcs:enable WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned
 
 		wp_register_ability(
 			self::ABILITY_BLOCK_OFFENDERS,
 			[
-				'label'               => __( 'Block Offenders', 'hcaptcha-for-forms-and-more' ),
-				'description'         => __( 'Blocks offender IDs returned by threat snapshots.', 'hcaptcha-for-forms-and-more' ),
-				'category'            => self::CATEGORY,
-				'input_schema'        => [
+				'label'            => __( 'Block Offenders', 'hcaptcha-for-forms-and-more' ),
+				'description'      => __( 'Temporarily blocks specified offender IDs from submitting protected forms. Use hashed IDs from threat snapshots.', 'hcaptcha-for-forms-and-more' ),
+				'category'         => self::CATEGORY,
+				'input_schema'     => [
 					'type'                 => 'object',
 					'properties'           => [
 						'offender_ids' => [
@@ -340,7 +345,7 @@ class Abilities {
 					'required'             => [ 'offender_ids' ],
 					'additionalProperties' => false,
 				],
-				'output_schema'       => [
+				'output_schema'    => [
 					'type'                 => 'object',
 					'properties'           => [
 						'blocked'         => [
@@ -359,9 +364,8 @@ class Abilities {
 					'required'             => [ 'blocked', 'already_blocked', 'effective_until' ],
 					'additionalProperties' => false,
 				],
-				'permission_callback' => [ $this, 'can_block_offenders' ],
-				'execute_callback'    => [ $this, 'block_offenders' ],
-				'meta'                => [
+				'execute_callback' => [ $this, 'block_offenders' ],
+				'meta'             => [
 					'show_in_rest' => true,
 					'annotations'  => [
 						'readonly'    => false,
@@ -369,17 +373,20 @@ class Abilities {
 						'destructive' => true,
 					],
 				],
-			]
+			] + ( $supports_required_capabilities
+				? [ 'required_capabilities' => [ 'manage_options' ] ]
+				: [ 'permission_callback' => [ $this, 'can_block_offenders' ] ] )
 		);
 
 		wp_register_ability(
 			self::ABILITY_EXPORT_SETTINGS,
 			[
 				'label'               => __( 'Export Settings', 'hcaptcha-for-forms-and-more' ),
-				'description'         => __( 'Exports hCaptcha settings as JSON.', 'hcaptcha-for-forms-and-more' ),
+				'description'         => __( 'Exports hCaptcha settings as JSON for backup or migration. Site and secret keys are included only when requested.', 'hcaptcha-for-forms-and-more' ),
 				'category'            => self::CATEGORY,
 				'input_schema'        => [
 					'type'                 => 'object',
+					'default'              => [],
 					'properties'           => [
 						'include_keys' => [
 							'type'        => 'boolean',
@@ -433,21 +440,28 @@ class Abilities {
 						'destructive' => false,
 					],
 				],
-			]
+			] + ( $supports_required_capabilities
+				? [ 'required_capabilities' => [ $this->get_settings_capability() ] ]
+				: [] )
 		);
 
 		wp_register_ability(
 			self::ABILITY_IMPORT_SETTINGS,
 			[
 				'label'               => __( 'Import Settings', 'hcaptcha-for-forms-and-more' ),
-				'description'         => __( 'Imports hCaptcha settings from JSON.', 'hcaptcha-for-forms-and-more' ),
+				'description'         => __( 'Validates or applies hCaptcha settings from a JSON payload or WP-CLI file. Keys are applied only when allowed.', 'hcaptcha-for-forms-and-more' ),
 				'category'            => self::CATEGORY,
 				'input_schema'        => [
 					'type'                 => 'object',
 					'properties'           => [
 						'input_file' => [
 							'type'        => 'string',
-							'description' => __( 'Path to a JSON file containing settings payload.', 'hcaptcha-for-forms-and-more' ),
+							'description' => __( 'Path to a JSON file containing settings payload (WP-CLI only).', 'hcaptcha-for-forms-and-more' ),
+						],
+						'payload'    => [
+							'type'                 => 'object',
+							'description'          => __( 'Settings payload for REST requests.', 'hcaptcha-for-forms-and-more' ),
+							'additionalProperties' => true,
 						],
 						'allow_keys' => [
 							'type'        => 'boolean',
@@ -496,7 +510,9 @@ class Abilities {
 					'additionalProperties' => false,
 				],
 				'permission_callback' => [ $this, 'can_import_settings' ],
-				'execute_callback'    => [ $this, 'import_settings' ],
+				'execute_callback'    => defined( 'WP_CLI' ) && WP_CLI
+					? [ $this, 'import_settings' ]
+					: [ $this, 'import_settings_rest' ],
 				'meta'                => [
 					'show_in_rest' => true,
 					'annotations'  => [
@@ -505,7 +521,9 @@ class Abilities {
 						'destructive' => true,
 					],
 				],
-			]
+			] + ( $supports_required_capabilities
+				? [ 'required_capabilities' => [ $this->get_settings_capability() ] ]
+				: [] )
 		);
 	}
 
@@ -559,11 +577,19 @@ class Abilities {
 	 * @return bool
 	 */
 	private function can_manage_settings(): bool {
-		$settings_tab = hcaptcha()->settings()->get_tab( Integrations::class );
+		return current_user_can( $this->get_settings_capability() );
+	}
 
-		return $settings_tab
-			? $settings_tab->can_manage_settings()
-			: current_user_can( 'manage_options' );
+	/**
+	 * Get the capability required to manage the active settings scope.
+	 *
+	 * @return string
+	 */
+	private function get_settings_capability(): string {
+		$settings     = hcaptcha()->settings();
+		$settings_tab = $settings ? $settings->get_tab( Integrations::class ) : null;
+
+		return $settings_tab ? $settings_tab->get_settings_capability() : 'manage_options';
 	}
 
 	/**
@@ -636,7 +662,7 @@ class Abilities {
 		$allow_keys = ! empty( $input['allow_keys'] );
 		$dry_run    = ! empty( $input['dry_run'] );
 		$input_file = isset( $input['input_file'] ) ? realpath( trim( (string) $input['input_file'] ) ) : '';
-		$payload    = $input;
+		$payload    = $input['payload'] ?? $input;
 
 		unset( $payload['allow_keys'], $payload['dry_run'], $payload['input_file'] );
 
@@ -694,6 +720,38 @@ class Abilities {
 			],
 			'messages' => $messages,
 		];
+	}
+
+	/**
+	 * Import settings supplied in a REST request without reading server files.
+	 *
+	 * @param mixed $input Ability input.
+	 *
+	 * @return array|WP_Error
+	 */
+	public function import_settings_rest( $input ) {
+		$input = (array) $input;
+
+		if ( array_key_exists( 'input_file', $input ) ) {
+			return new WP_Error(
+				'hcaptcha_invalid_payload',
+				__( 'File paths cannot be used via REST API.', 'hcaptcha-for-forms-and-more' )
+			);
+		}
+
+		$payload = $input['payload'] ?? [];
+
+		if ( ! is_array( $payload ) || array_key_exists( 'input_file', $payload ) ) {
+			return new WP_Error(
+				'hcaptcha_invalid_payload',
+				__( 'Invalid settings payload.', 'hcaptcha-for-forms-and-more' )
+			);
+		}
+
+		$payload['allow_keys'] = ! empty( $input['allow_keys'] );
+		$payload['dry_run']    = ! empty( $input['dry_run'] );
+
+		return $this->import_settings( $payload );
 	}
 
 	/**

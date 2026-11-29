@@ -11,6 +11,8 @@ use HCaptcha\Helpers\Request;
 use HCaptcha\Helpers\Utils;
 use HCaptcha\Settings\General;
 use HCaptcha\Settings\Integrations;
+use HCaptcha\Settings\Settings;
+use HCaptcha\Settings\SettingsStorage;
 use WP_Error;
 
 /**
@@ -159,7 +161,7 @@ class MigrationWizard {
 				<div class="wizard-step" data-step="welcome" style="display:none;">
 					<div class="wizard-step-content">
 						<p>
-							<?php esc_html_e( 'This wizard will scan your site for existing reCAPTCHA or Cloudflare Turnstile protection and help you migrate supported surfaces to hCaptcha.', 'hcaptcha-for-forms-and-more' ); ?>
+							<?php esc_html_e( 'This wizard will scan your site for existing reCAPTCHA, Cloudflare Turnstile, MTCaptcha, or Really Simple CAPTCHA protection and help you migrate supported surfaces to hCaptcha.', 'hcaptcha-for-forms-and-more' ); ?>
 						</p>
 						<ul class="wizard-info-list">
 							<li><?php esc_html_e( 'We will detect active CAPTCHA plugins and their settings.', 'hcaptcha-for-forms-and-more' ); ?></li>
@@ -188,7 +190,7 @@ class MigrationWizard {
 					<div class="wizard-step-content">
 						<h3><?php esc_html_e( 'Scan Results', 'hcaptcha-for-forms-and-more' ); ?></h3>
 						<div id="wizard-no-results" style="display:none;">
-							<p><?php esc_html_e( 'No existing reCAPTCHA or Turnstile configuration was detected on your site.', 'hcaptcha-for-forms-and-more' ); ?></p>
+							<p><?php esc_html_e( 'No existing reCAPTCHA, Turnstile, MTCaptcha, or Really Simple CAPTCHA configuration was detected on your site.', 'hcaptcha-for-forms-and-more' ); ?></p>
 							<p>
 								<?php
 
@@ -446,7 +448,55 @@ class MigrationWizard {
 			return new WP_Error( 'invalid_surfaces_data', __( 'Invalid surfaces data.', 'hcaptcha-for-forms-and-more' ) );
 		}
 
-		return $surfaces;
+		$scan_error = $this->get_unconfirmed_surface_error( $surfaces );
+
+		return $scan_error ?: $surfaces;
+	}
+
+	/**
+	 * Require every requested surface to match a migratable scan result.
+	 *
+	 * @param array $surfaces Requested surfaces.
+	 *
+	 * @return WP_Error|null Error when no matching scan result exists.
+	 */
+	private function get_unconfirmed_surface_error( array $surfaces ): ?WP_Error {
+		$state        = get_transient( self::STATE_TRANSIENT );
+		$scan_results = is_array( $state ) ? (array) ( $state['scan_data']['results'] ?? [] ) : [];
+		$confirmed    = [];
+
+		foreach ( $scan_results as $result ) {
+			if ( is_array( $result ) && ! empty( $result['is_migratable'] ) ) {
+				$confirmed[ $result['surface'] ][ $result['hcaptcha_option_key'] ][ $result['hcaptcha_option_value'] ] = true;
+			}
+		}
+
+		foreach ( $surfaces as $surface ) {
+			if ( ! is_array( $surface ) || ! $this->is_confirmed_surface( $surface, $confirmed ) ) {
+				return new WP_Error( 'unconfirmed_surface', __( 'Rescan your site before applying this migration.', 'hcaptcha-for-forms-and-more' ) );
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Match a submitted setting to one confirmed by the scan.
+	 *
+	 * @param array $surface   Submitted surface.
+	 * @param array $confirmed Confirmed surface settings.
+	 *
+	 * @return bool
+	 */
+	private function is_confirmed_surface( array $surface, array $confirmed ): bool {
+		$surface_id = $surface['surface'] ?? '';
+		$option_key = $surface['hcaptcha_option_key'] ?? '';
+		$option_val = $surface['hcaptcha_option_value'] ?? '';
+
+		return is_string( $surface_id ) &&
+			is_string( $option_key ) &&
+			is_string( $option_val ) &&
+			isset( $confirmed[ $surface_id ][ $option_key ][ $option_val ] );
 	}
 
 	/**
@@ -489,14 +539,10 @@ class MigrationWizard {
 		$failed   = [];
 		$settings = hcaptcha()->settings();
 
-		if ( ! $settings ) {
-			// @codeCoverageIgnoreStart
-			return [
-				'enabled' => [],
-				'failed'  => [],
-			];
-			// @codeCoverageIgnoreEnd
-		}
+		$network  = SettingsStorage::is_network_wide();
+		$stored   = SettingsStorage::get( $network );
+		$changes  = [];
+		$selected = [];
 
 		foreach ( $surfaces as $surface ) {
 			$surface_id = sanitize_text_field( $surface['surface'] ?? '' );
@@ -509,21 +555,78 @@ class MigrationWizard {
 				continue;
 			}
 
-			$current = $settings->get( $option_key );
+			$selected[] = $surface_id;
+			$changes    = $this->get_surface_changes( $surface_id, $changes + $stored ) + $changes;
+		}
 
-			if ( ! in_array( $option_val, $current, true ) ) {
-				$current[] = $option_val;
+		if ( $changes && $this->save_surface_changes( $settings, $changes, $network ) ) {
+			$stored = $changes + $stored;
+		}
 
-				$settings->update( $option_key, $current );
+		foreach ( $selected as $surface_id ) {
+			if ( $this->get_surface_changes( $surface_id, $stored ) ) {
+				$failed[] = $surface_id;
+			} else {
+				$enabled[] = $surface_id;
 			}
-
-			$enabled[] = $surface_id;
 		}
 
 		return [
 			'enabled' => $enabled,
 			'failed'  => $failed,
 		];
+	}
+
+	/**
+	 * Save all selected forms together and refresh the cached settings after a successful write.
+	 *
+	 * @param Settings $settings Plugin settings.
+	 * @param array    $changes  Changed integration settings.
+	 * @param bool     $network Whether the settings are network-wide.
+	 *
+	 * @return bool
+	 */
+	private function save_surface_changes( Settings $settings, array $changes, bool $network ): bool {
+		if ( $network && ! Request::is_cli() && ! current_user_can( 'manage_network_options' ) ) {
+			return false;
+		}
+
+		if ( ! SettingsStorage::update( $changes, [], $network ) ) {
+			return false;
+		}
+
+		foreach ( $changes as $key => $value ) {
+			// Initialize the cached field before setting its new value.
+			$settings->get( $key );
+			$settings->set( $key, $value );
+		}
+
+		return true;
+	}
+
+	/**
+	 * Get the settings still needed for a surface, including the Wordfence Login dependency.
+	 *
+	 * @param string $surface_id Validated surface identifier.
+	 * @param array  $settings   Current integration settings.
+	 *
+	 * @return array
+	 */
+	private function get_surface_changes( string $surface_id, array $settings ): array {
+		$changes  = [];
+		$surfaces = 'wordfence_login' === $surface_id ? [ $surface_id, 'wp_login' ] : [ $surface_id ];
+
+		foreach ( $surfaces as $id ) {
+			[ $key, $value ] = (array) SurfaceMapping::get( $id );
+			$current         = empty( $settings[ $key ] ) ? [] : (array) $settings[ $key ];
+
+			if ( ! in_array( $value, $current, true ) ) {
+				$current[]       = $value;
+				$changes[ $key ] = $current;
+			}
+		}
+
+		return $changes;
 	}
 
 	/**
@@ -585,6 +688,7 @@ class MigrationWizard {
 		$already_enabled = [];
 
 		foreach ( $scan_result->get_results() as $result ) {
+			$surface_id = $result->get_surface();
 			$option_key = $result->get_hcaptcha_option_key();
 			$option_val = $result->get_hcaptcha_option_value();
 
@@ -592,10 +696,13 @@ class MigrationWizard {
 				continue;
 			}
 
-			$current = isset( $hcaptcha_settings[ $option_key ] ) ? (array) $hcaptcha_settings[ $option_key ] : [];
+			$current = (array) ( $hcaptcha_settings[ $option_key ] ?? [] );
+			$enabled = 'wordfence_login' === $surface_id
+				? ! $this->get_surface_changes( $surface_id, $hcaptcha_settings )
+				: in_array( $option_val, $current, true );
 
-			if ( in_array( $option_val, $current, true ) ) {
-				$already_enabled[] = $result->get_surface();
+			if ( $enabled ) {
+				$already_enabled[] = $surface_id;
 			}
 		}
 
@@ -628,6 +735,9 @@ class MigrationWizard {
 			'alreadyEnabled'     => __( 'Already enabled in hCaptcha.', 'hcaptcha-for-forms-and-more' ),
 			'providerRecaptcha'  => __( 'reCAPTCHA', 'hcaptcha-for-forms-and-more' ),
 			'providerTurnstile'  => __( 'Turnstile', 'hcaptcha-for-forms-and-more' ),
+			'providerMtCaptcha'  => __( 'MTCaptcha', 'hcaptcha-for-forms-and-more' ),
+			'providerRsc'        => __( 'Really Simple CAPTCHA', 'hcaptcha-for-forms-and-more' ),
+			'providerProcaptcha' => __( 'Prosopo Procaptcha', 'hcaptcha-for-forms-and-more' ),
 			'confidenceHigh'     => __( 'High', 'hcaptcha-for-forms-and-more' ),
 			'confidenceMedium'   => __( 'Medium', 'hcaptcha-for-forms-and-more' ),
 			'confidenceLow'      => __( 'Low', 'hcaptcha-for-forms-and-more' ),

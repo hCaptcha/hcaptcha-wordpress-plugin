@@ -16,13 +16,6 @@ const hCaptchaMetForm = window.hCaptchaMetForm || ( function( window, $ ) {
 		},
 
 		bindEvents() {
-			$( '.hcaptcha-metform-placeholder[data-hcaptcha-html]' ).each( function() {
-				const placeholder = $( this );
-				const html = window.decodeURIComponent( placeholder.attr( 'data-hcaptcha-html' ) );
-
-				placeholder.html( html ).removeAttr( 'data-hcaptcha-html' );
-			} );
-
 			if ( typeof window.hCaptchaBindEvents === 'function' ) {
 				window.hCaptchaBindEvents();
 			}

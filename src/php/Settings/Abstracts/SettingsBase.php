@@ -340,7 +340,9 @@ abstract class SettingsBase {
 		}
 
 		if ( null === $args['position'] ) {
-			$hash           = hexdec( sha1( self::PREFIX ) );
+			// Seven hex digits fit in a 32-bit integer. Restore the original scale for the menu offset.
+			$digest         = sha1( self::PREFIX );
+			$hash           = hexdec( substr( $digest, 0, 7 ) ) * 16 ** ( strlen( $digest ) - 7 );
 			$pow            = floor( log10( $hash ) );
 			$position       = is_multisite() && $this->is_network_wide() ? self::NETWORK_WIDE_POSITION : self::POSITION;
 			$this->position = round( $position + $hash / 10 ** ( $pow + 4 ), 6, PHP_ROUND_HALF_UP );

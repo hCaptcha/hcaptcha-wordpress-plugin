@@ -1,3 +1,5 @@
+// noinspection JSUnresolvedReference
+
 /**
  * Tests for assets/js/migration-wizard.js
  */
@@ -37,6 +39,7 @@ const buildDOM = ( { hasSavedState = false, savedStateValue = '', hasKeys = '0',
 const i18n = {
 	providerRecaptcha: 'reCAPTCHA',
 	providerTurnstile: 'Turnstile',
+	providerMtCaptcha: 'MTCaptcha',
 	confidenceHigh: 'High',
 	confidenceMedium: 'Medium',
 	confidenceLow: 'Low',
@@ -104,6 +107,27 @@ describe( 'migration-wizard.js', () => {
 		loadModule();
 		const results = document.querySelector( '[data-step="results"]' );
 		expect( results.style.display ).toBe( '' );
+	} );
+
+	test( 'shows MTCaptcha as the MEC booking provider', () => {
+		const scanData = {
+			results: [ {
+				surface: 'mec_booking',
+				surface_label: 'Modern Events Calendar Booking',
+				provider: 'mtcaptcha',
+				source_name: 'Modern Events Calendar Pro',
+				confidence: 'high',
+				is_migratable: true,
+				hcaptcha_option_key: 'mec_status',
+				hcaptcha_option_value: 'booking',
+			} ],
+			already_enabled: [],
+			migratable: 1,
+		};
+		buildDOM( { hasSavedState: true, savedStateValue: JSON.stringify( { scan_data: scanData } ), hasKeys: '1' } );
+		loadModule();
+
+		expect( document.querySelector( '#wizard-supported-section tbody' ).textContent ).toContain( 'MTCaptcha' );
 	} );
 
 	test( 'shows welcome step when savedState has no scan_data', () => {

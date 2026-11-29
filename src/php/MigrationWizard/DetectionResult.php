@@ -29,7 +29,7 @@ class DetectionResult {
 	public const STATUS_UNKNOWN     = 'unknown';
 
 	/**
-	 * Provider identifier (recaptcha or turnstile).
+	 * Provider identifier (recaptcha, turnstile, or mtcaptcha).
 	 *
 	 * @var string
 	 */

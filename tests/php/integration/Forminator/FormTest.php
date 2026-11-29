@@ -543,6 +543,39 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * Competing fields are absent from both markup and submission validation.
+	 */
+	public function test_other_captcha_fields_are_removed(): void {
+		$subject        = new Form();
+		$front_instance = Mockery::mock( 'Forminator_CForm_Front' );
+		$recaptcha      = [
+			'type'             => 'captcha',
+			'captcha_provider' => 'recaptcha',
+		];
+		$turnstile      = [
+			'type'             => 'captcha',
+			'captcha_provider' => 'turnstile',
+		];
+		$hcaptcha       = [
+			'type'             => 'captcha',
+			'captcha_provider' => 'hcaptcha',
+		];
+		$module         = (object) [
+			'fields' => [
+				(object) [ 'raw' => $recaptcha ],
+				(object) [ 'raw' => $turnstile ],
+				(object) [ 'raw' => $hcaptcha ],
+			],
+		];
+
+		self::assertSame( '', $subject->replace_hcaptcha_field( 'native widget', $recaptcha, $front_instance ) );
+		self::assertSame( '', $subject->replace_hcaptcha_field( 'native widget', $turnstile, $front_instance ) );
+		self::assertSame( [], $subject->remove_other_captcha_fields( [], $module ) );
+		self::assertCount( 1, $module->fields );
+		self::assertSame( $hcaptcha, end( $module->fields )->raw );
+	}
+
+	/**
 	 * Prepare hCaptcha widget id.
 	 *
 	 * @param int   $form_id Form id.

@@ -20,6 +20,9 @@ function getDom() {
 					<h5 style="display: none;"></h5>
 					<p style="display: none;"></p>
 				</div>
+				<input aria-label="Site Key">
+				<input aria-label="Secret Key">
+				<button>Save Settings</button>
 			</div>
 		</div>
 	`;
@@ -58,6 +61,11 @@ describe( 'admin-fluentform', () => {
 		expect( $h5.css( 'display' ) ).toBe( 'block' );
 		expect( $p.html() ).toBe( global.HCaptchaFluentFormObject.noticeDescription );
 		expect( $p.css( 'display' ) ).toBe( 'block' );
+		expect( $hCaptchaWrap.find( 'input:disabled, button:disabled' ) ).toHaveLength( 3 );
+
+		$hCaptchaWrap.append( '<input aria-label="New key">' );
+		await Promise.resolve();
+		expect( $hCaptchaWrap.find( 'input:disabled, button:disabled' ) ).toHaveLength( 4 );
 
 		// Reset hCaptcha wrap.
 		$h5.html( '' ).css( 'display', 'none' );
@@ -80,6 +88,7 @@ describe( 'admin-fluentform', () => {
 		expect( $h5.css( 'display' ) ).toBe( 'block' );
 		expect( $p.html() ).toBe( global.HCaptchaFluentFormObject.noticeDescription );
 		expect( $p.css( 'display' ) ).toBe( 'block' );
+		expect( $hCaptchaWrap.find( 'input:disabled, button:disabled' ) ).toHaveLength( 4 );
 	} );
 
 	test( 'updateHCaptchaWrap does not works on the admin page', () => {

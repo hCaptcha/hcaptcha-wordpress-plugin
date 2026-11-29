@@ -13,7 +13,10 @@
 namespace HCaptcha\Tests\Unit\AntiSpam;
 
 use HCaptcha\AntiSpam\Honeypot;
+use HCaptcha\CF7\CF7;
 use HCaptcha\Main;
+use HCaptcha\MEC\Booking;
+use HCaptcha\MEC\FrontendEventSubmission;
 use HCaptcha\Settings\Settings;
 use HCaptcha\Tests\Unit\HCaptchaTestCase;
 use Mockery;
@@ -69,6 +72,8 @@ class HoneypotTest extends HCaptchaTestCase {
 		self::assertSame( $fst, [] !== $result['fst'] );
 		self::assertSame( $honeypot, isset( $result['honeypot']['wp_status'] ) );
 		self::assertSame( $fst, isset( $result['fst']['wp_status'] ) );
+		self::assertSame( $honeypot ? [ 'booking', 'fes' ] : null, $result['honeypot']['mec_status'] ?? null );
+		self::assertSame( $fst ? [ 'booking', 'fes' ] : null, $result['fst']['mec_status'] ?? null );
 
 		if ( $honeypot ) {
 			self::assertContains( 'order_withdrawal', $result['honeypot']['woocommerce_status'] );
@@ -245,6 +250,50 @@ class HoneypotTest extends HCaptchaTestCase {
 				$result['fst']['users_wp_status']
 			);
 		}
+	}
+
+	/**
+	 * Supported forms keep minimum submit time when honeypot is disabled.
+	 *
+	 * @param array  $status_form       Integration status and form.
+	 * @param string $plugin_file       Integration plugin file.
+	 * @param string $integration_class Integration class.
+	 * @dataProvider dp_supported_form_without_honeypot
+	 * @return void
+	 */
+	public function test_supported_form_keeps_fst_without_honeypot( array $status_form, string $plugin_file, string $integration_class ): void {
+		$settings = Mockery::mock( Settings::class )->makePartial();
+		$settings->shouldReceive( 'is_on' )->with( 'honeypot' )->once()->andReturn( false );
+		$settings->shouldReceive( 'is_on' )->with( 'set_min_submit_time' )->once()->andReturn( true );
+		$settings->shouldReceive( 'get_plugin_name' )->once()->andReturn( 'hcaptcha-for-forms-and-more' );
+		$settings->shouldNotReceive( 'set' );
+
+		$main          = Mockery::mock( Main::class )->makePartial();
+		$main->modules = [
+			'Supported form' => [
+				$status_form,
+				$plugin_file,
+				$integration_class,
+			],
+		];
+		$main->shouldReceive( 'settings' )->twice()->andReturn( $settings );
+
+		WP_Mock::userFunction( 'hcaptcha' )->with()->twice()->andReturn( $main );
+
+		self::assertTrue( $main->allow_honeypot_and_fst( true, [ $plugin_file ], 123 ) );
+	}
+
+	/**
+	 * Data provider for supported forms without honeypot.
+	 *
+	 * @return array
+	 */
+	public function dp_supported_form_without_honeypot(): array {
+		return [
+			'Modern Events Calendar Booking' => [ [ 'mec_status', 'booking' ], 'modern-events-calendar/mec.php', Booking::class ],
+			'Modern Events Calendar FES'     => [ [ 'mec_status', 'fes' ], 'modern-events-calendar/mec.php', FrontendEventSubmission::class ],
+			'Contact Form 7'                 => [ [ 'cf7_status', 'form' ], 'contact-form-7/wp-contact-form-7.php', CF7::class ],
+		];
 	}
 
 	/**

@@ -86,6 +86,8 @@ const forminator = window.hCaptchaForminator || ( function( document, window, $ 
 				.html( HCaptchaForminatorObject.noticeLabel ).css( 'display', 'block' );
 			$hcaptchaTab.find( '.sui-description' ).first()
 				.html( HCaptchaForminatorObject.noticeDescription ).css( 'display', 'block' );
+			$hcaptchaTab.find( '#hcaptcha_key, #hcaptcha_secret' )
+				.prop( 'readOnly', true ).css( 'opacity', '0.4' );
 		},
 
 		// jQuery ajaxSuccess handler.

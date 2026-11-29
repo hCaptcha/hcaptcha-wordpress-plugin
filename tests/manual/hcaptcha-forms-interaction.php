@@ -49,19 +49,19 @@
 // Elementor Pro forms handled here:
 // - Form widget containing an hCaptcha field.
 
-// Fluent Forms forms handled here:
+// `Fluent Forms` forms handled here:
 // - Login form.
 // - Multi-Step form.
 // - Regular form.
 
-// Formidable Forms forms handled here:
+// `Formidable Forms` forms handled here:
 // - Form containing an hCaptcha field.
 
 // Forminator forms handled here:
 // - Multi-Step form.
 // - Regular form.
 
-// Gravity Forms forms handled here:
+// `Gravity Forms` forms handled here:
 // - Form using automatic or embedded hCaptcha mode.
 // - Gravity Perks Nested Form.
 
@@ -72,7 +72,7 @@
 // MetForm forms handled here:
 // - Form.
 
-// Ninja Forms forms handled here:
+// `Ninja Forms` forms handled here:
 // - Form containing an hCaptcha field.
 
 // Otter Blocks forms handled here:
@@ -968,6 +968,10 @@ add_filter( 'render_block', 'hcap_forms_mark_spectra_form', 0, 2 );
  * @return bool|string
  */
 function hcap_forms_delay_api_event( $delay_api_event ) {
+	if ( ! empty( $GLOBALS['hcap_forms_has_fluent_conversational_form'] ) || '' !== trim( (string) $delay_api_event ) ) {
+		return $delay_api_event;
+	}
+
 	if (
 		! empty( $GLOBALS['hcap_forms_has_acfe_form'] ) ||
 		! empty( $GLOBALS['hcap_forms_has_bbpress_form'] ) ||
@@ -983,10 +987,7 @@ function hcap_forms_delay_api_event( $delay_api_event ) {
 		! empty( $GLOBALS['hcap_forms_has_cf7_form'] ) ||
 		! empty( $GLOBALS['hcap_forms_has_coblocks_form'] ) ||
 		! empty( $GLOBALS['hcap_forms_has_elementor_pro_form'] ) ||
-		(
-			! empty( $GLOBALS['hcap_forms_has_fluent_form'] ) &&
-			empty( $GLOBALS['hcap_forms_has_fluent_conversational_form'] )
-		) ||
+		! empty( $GLOBALS['hcap_forms_has_fluent_form'] ) ||
 		! empty( $GLOBALS['hcap_forms_has_formidable_form'] ) ||
 		! empty( $GLOBALS['hcap_forms_has_forminator_form'] ) ||
 		! empty( $GLOBALS['hcap_forms_has_gravity_form'] ) ||
@@ -1019,7 +1020,7 @@ function hcap_forms_delay_api_event( $delay_api_event ) {
 	// phpcs:ignore WordPress.Security.NonceVerification.Recommended
 	$action = isset( $_GET['action'] ) ? sanitize_key( wp_unslash( $_GET['action'] ) ) : 'login';
 
-	if ( ! in_array( $action, [ 'login', 'lostpassword', 'register' ], true ) ) {
+	if ( ! in_array( $action, [ 'login', 'lostpassword', 'retrievepassword', 'register' ], true ) ) {
 		return $delay_api_event;
 	}
 

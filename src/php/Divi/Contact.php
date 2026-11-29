@@ -721,6 +721,9 @@ class Contact {
 			if ( null !== $error_message ) {
 				// Simulate captcha error.
 				$this->captcha = 'on';
+
+				// Divi 4 and 5 reject an empty spam token, even without a configured provider.
+				unset( $_POST['token'] );
 			}
 		}
 	}

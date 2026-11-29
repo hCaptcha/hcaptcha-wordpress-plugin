@@ -2,55 +2,93 @@
 
 import { helper } from './hcaptcha-helper.js';
 
-( function( $ ) {
-	// noinspection JSCheckFunctionSignatures
-	$.ajaxPrefilter( function( options ) {
-		const action = 'brizy_submit_form';
-		const params = new URLSearchParams( options.url.split( '?' )[ 1 ] );
+const action = 'brizy_submit_form';
+const formSelector = '.brz-form';
 
-		if ( params.get( 'action' ) !== action ) {
-			return;
+wp.hooks.addFilter(
+	'hcaptcha.submitButtonSelector',
+	'hcaptcha',
+	( selector ) => selector + `, ${ formSelector } button.brz-btn-submit`,
+);
+
+wp.hooks.addFilter(
+	'hcaptcha.honeypotInputs',
+	'hcaptcha',
+	// Brizy serializes only the first control in each field wrapper.
+	( inputs ) => inputs.filter( ( input ) => ! input.closest( '.brz-form .brz-forms__item, .brz-form .brz-forms2__item' ) ),
+);
+
+const isBrizyRequest = ( url ) => {
+	const query = ( typeof url === 'string' ? url : url?.url ?? '' ).split( '?' )[ 1 ];
+	return new URLSearchParams( query ).get( 'action' ) === action;
+};
+
+const addHCaptchaData = ( body ) => {
+	if ( ! ( body instanceof FormData ) ) {
+		return;
+	}
+
+	let fields;
+	try {
+		fields = JSON.parse( body.get( 'data' ) );
+	} catch {
+		return;
+	}
+
+	if ( ! Array.isArray( fields ) ) {
+		return;
+	}
+
+	const forms = [ ...document.querySelectorAll( formSelector ) ];
+	const formId = body.get( 'form_id' );
+	const form = forms.find( ( item ) => item.dataset.brzFormId === formId ) ??
+		( ! formId && forms.length === 1 ? forms[ 0 ] : null );
+
+	if ( ! form?.querySelector( '.h-captcha:not(.hcaptcha-widget-id)' ) ) {
+		return;
+	}
+
+	for ( const [ name, value ] of Object.entries( helper.getHCaptchaData( form, 'hcaptcha_brizy_nonce' ) ) ) {
+		const existingField = fields.find( ( field ) => field?.name === name );
+
+		if ( existingField ) {
+			existingField.value = value;
+		} else {
+			fields.push( { name, value, required: false } );
 		}
+	}
 
-		const data = JSON.parse( options.data.get( 'data' ) );
-		const nonceName = 'hcaptcha_brizy_nonce';
-		const $node = $( '.brz-form' );
-		const hCaptchaData = helper.getHCaptchaData( $node, nonceName );
+	body.set( 'data', JSON.stringify( fields ) );
+};
 
-		// The hcaptcha-widget-id is already in the data object.
-		for ( const [ name, value ] of Object.entries( hCaptchaData ) ) {
-			if ( name === 'hcaptcha-widget-id' ) {
-				continue;
-			}
+const refresh = () => {
+	window.hCaptchaBindEvents();
 
-			const existingField = data.find( ( field ) => field.name === name );
+	if ( typeof window.hCaptchaFST?.getToken === 'function' ) {
+		window.hCaptchaFST.getToken();
+	}
+};
 
-			if ( existingField ) {
-				existingField.value = value;
-				continue;
-			}
+jQuery.ajaxPrefilter( ( options ) => {
+	if ( isBrizyRequest( options.url ) ) {
+		addHCaptchaData( options.data );
+	}
+} );
 
-			data.push( {
-				name,
-				value,
-				required: false,
-			} );
-		}
+jQuery( document ).on( 'ajaxComplete', ( event, xhr, settings ) => {
+	if ( isBrizyRequest( settings.url ) ) {
+		refresh();
+	}
+} );
 
-		options.data.set( 'data', JSON.stringify( data ) );
-	} );
-
-	$( document ).on( 'ajaxComplete', function( event, xhr, settings ) {
-		const params = new URLSearchParams( settings.url.split( '?' )[ 1 ] );
-
-		if ( params.get( 'action' ) !== 'brizy_submit_form' ) {
-			return;
-		}
-
-		window.hCaptchaBindEvents();
-
-		if ( typeof window.hCaptchaFST?.getToken === 'function' ) {
-			window.hCaptchaFST.getToken();
-		}
-	} );
-}( jQuery ) );
+helper.installFetchEvents();
+window.addEventListener( 'hCaptchaFetch:before', ( { detail: { args: [ resource, options ] } } ) => {
+	if ( isBrizyRequest( resource ) ) {
+		addHCaptchaData( options?.body );
+	}
+} );
+window.addEventListener( 'hCaptchaFetch:complete', ( { detail: { args: [ resource ] } } ) => {
+	if ( isBrizyRequest( resource ) ) {
+		refresh();
+	}
+} );

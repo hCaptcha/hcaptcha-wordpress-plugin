@@ -38,6 +38,23 @@ class MigrationsTest extends HCaptchaWPTestCase {
 
 		delete_option( 'hcaptcha_settings' );
 
+		// Creating the events table can commit legacy fixtures across test transactions.
+		$legacy_options = [
+			'hcaptcha_api_key',
+			'hcaptcha_secret_key',
+			'hcaptcha_cmf_status',
+			'hcaptcha_lf_status',
+			'hcaptcha_rf_status',
+			'hcaptcha_size',
+			'hcaptcha_wpforms_status',
+			'hcaptcha_wpforms_pro_status',
+			'hcaptcha_cf7_status',
+		];
+		foreach ( $legacy_options as $name ) {
+			delete_option( $name );
+		}
+		delete_option( Migrations::LEGACY_OPTIONS_CHECKED );
+
 		// Disable temporary tables creating.
 		remove_all_filters( 'query', 10 );
 
@@ -113,14 +130,15 @@ class MigrationsTest extends HCaptchaWPTestCase {
 			$plugin_major_version => $time,
 		];
 		$expected_settings    = [
-			'site_key'                        => '',
-			'secret_key'                      => '',
+			Events::TABLE_CREATED_OPTION_NAME => 'on',
+			'site_key'                        => 'legacy-site-key',
+			'secret_key'                      => 'legacy-secret-key',
 			'theme'                           => '',
 			'size'                            => $size,
 			'language'                        => '',
 			'off_when_logged_in'              => [],
 			'recaptcha_compat_off'            => [],
-			'wp_status'                       => [],
+			'wp_status'                       => [ 'comment', 'login' ],
 			'bbp_status'                      => [],
 			'bp_status'                       => [],
 			'cf7_status'                      => [ 'live' ],
@@ -138,7 +156,6 @@ class MigrationsTest extends HCaptchaWPTestCase {
 			'woocommerce_wishlists_status'    => [],
 			'wpforms_status'                  => [ 'form' ],
 			'wpforo_status'                   => [],
-			Events::TABLE_CREATED_OPTION_NAME => 'on',
 		];
 
 		if ( version_compare( '5.0.0', $plugin_major_version, '<=' ) ) {
@@ -155,16 +172,19 @@ class MigrationsTest extends HCaptchaWPTestCase {
 
 		uksort( $expected_option, 'version_compare' );
 
+		set_current_screen( 'plugins' );
+		delete_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME );
+		update_option( 'hcaptcha_api_key', 'legacy-site-key' );
+		update_option( 'hcaptcha_secret_key', 'legacy-secret-key' );
+		update_option( 'hcaptcha_cmf_status', 'on' );
+		update_option( 'hcaptcha_lf_status', 'on' );
+		update_option( 'hcaptcha_rf_status', 'off' );
 		update_option( 'hcaptcha_size', $size );
 		update_option( 'hcaptcha_wpforms_status', 'on' );
 
 		self::assertSame( [], get_option( 'hcaptcha_settings', [] ) );
 
 		$subject = new Migrations();
-
-		delete_option( $subject::MIGRATED_VERSIONS_OPTION_NAME );
-
-		self::assertSame( [], get_option( $subject::MIGRATED_VERSIONS_OPTION_NAME, [] ) );
 
 		// Do not run async migrations via Action Scheduler.
 		set_transient( 'hcaptcha_async_migrate_4_11_0', Migrations::COMPLETED );
@@ -176,10 +196,14 @@ class MigrationsTest extends HCaptchaWPTestCase {
 
 		self::assertSame( 10, has_action( 'init', [ $subject, 'send_plugin_stats' ] ) );
 
-		self::assertTrue( $this->compare_migrated( $expected_option, get_option( $subject::MIGRATED_VERSIONS_OPTION_NAME, [] ) ) );
+		$history = get_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME, [] );
+		self::assertGreaterThan( 0, $history['2.0.0'] );
+		self::assertTrue( $this->compare_migrated( $expected_option, $history ) );
 		self::assertSame( $expected_settings, get_option( 'hcaptcha_settings', [] ) );
 		self::assertTrue( Events::table_exists() );
 		self::assertFalse( get_option( 'hcaptcha_size' ) );
+		self::assertFalse( get_option( 'hcaptcha_api_key' ) );
+		self::assertFalse( get_option( 'hcaptcha_secret_key' ) );
 		self::assertFalse( get_option( 'hcaptcha_wpforms_status' ) );
 
 		// No migrations on the second run.
@@ -187,7 +211,117 @@ class MigrationsTest extends HCaptchaWPTestCase {
 
 		$subject->migrate();
 
-		self::assertTrue( $this->compare_migrated( $expected_option, get_option( $subject::MIGRATED_VERSIONS_OPTION_NAME, [] ) ) );
+		self::assertSame( $history, get_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME ) );
+		self::assertSame( $expected_settings, get_option( PluginSettingsBase::OPTION_NAME ) );
+	}
+
+	/**
+	 * A clean installation skips historical migrations and keeps current defaults.
+	 */
+	public function test_fresh_install_skips_legacy_migrations(): void {
+		set_current_screen( 'plugins' );
+		delete_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME );
+		$subject = new Migrations();
+		$subject->migrate();
+
+		$history = get_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME );
+		self::assertSame( 0, $history['2.0.0'] );
+		self::assertSame( 0, $history['3.6.0'] );
+		self::assertSame( 0, $history['4.6.0'] );
+		self::assertArrayNotHasKey( 'site_key', get_option( PluginSettingsBase::OPTION_NAME ) );
+		self::assertNotEmpty( get_option( Migrations::LEGACY_OPTIONS_CHECKED ) );
+	}
+
+	/**
+	 * Recover a skipped import without replacing settings the administrator has since saved.
+	 */
+	public function test_recovers_skipped_legacy_import(): void {
+		set_current_screen( 'plugins' );
+		update_option(
+			Migrations::MIGRATED_VERSIONS_OPTION_NAME,
+			[
+				'2.0.0' => 0,
+				'3.6.0' => 0,
+				'4.0.0' => 0,
+				'4.6.0' => 0,
+			]
+		);
+		update_option(
+			PluginSettingsBase::OPTION_NAME,
+			[
+				'site_key'   => 'modern-key',
+				'cf7_status' => [],
+			]
+		);
+		update_option( 'hcaptcha_api_key', 'old-key' );
+		update_option( 'hcaptcha_secret_key', 'old-secret' );
+		update_option( 'hcaptcha_wpforms_pro_status', 'on' );
+		update_option( 'hcaptcha_cf7_status', 'on' );
+
+		$subject = new Migrations();
+		$subject->migrate();
+
+		$settings = get_option( PluginSettingsBase::OPTION_NAME );
+		$history  = get_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME );
+		self::assertSame( 'modern-key', $settings['site_key'] );
+		self::assertSame( 'old-secret', $settings['secret_key'] );
+		self::assertSame( [ 'form' ], $settings['wpforms_status'] );
+		self::assertSame( [], $settings['cf7_status'] );
+		self::assertGreaterThan( 0, $history['2.0.0'] );
+		self::assertSame( 0, $history['4.0.0'] );
+		self::assertSame( 0, $history['4.6.0'] );
+	}
+
+	/**
+	 * A rejected settings write preserves the 1.x data and retries dependent migrations in order.
+	 *
+	 * @param bool $partial_write Whether the filter accepts only some fields.
+	 *
+	 * @dataProvider dp_failed_legacy_write
+	 */
+	public function test_legacy_import_retries_after_failed_write( bool $partial_write ): void {
+		set_current_screen( 'plugins' );
+		delete_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME );
+		add_option( 'hcaptcha_wpforms_status', 'on', '', false );
+		$subject = new Migrations();
+		$reject  = static function ( $value, $old_value ) use ( $partial_write ) {
+			if ( $partial_write ) {
+				unset( $value['wpforms_status'] );
+				return $value;
+			}
+
+			return $old_value;
+		};
+		$hook    = 'pre_update_option_' . PluginSettingsBase::OPTION_NAME;
+		add_filter( $hook, $reject, PHP_INT_MAX, 2 );
+		try {
+			$subject->migrate();
+		} finally {
+			remove_filter( $hook, $reject, PHP_INT_MAX );
+		}
+
+		$history = get_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME );
+		self::assertSame( Migrations::FAILED, $history['2.0.0'] );
+		self::assertArrayNotHasKey( '3.6.0', $history );
+		self::assertSame( 'on', get_option( 'hcaptcha_wpforms_status' ) );
+
+		$subject = new Migrations();
+		$subject->migrate();
+		self::assertGreaterThan( 0, get_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME )['2.0.0'] );
+		self::assertSame( [ 'form' ], get_option( PluginSettingsBase::OPTION_NAME )['wpforms_status'] );
+		self::assertFalse( get_option( 'hcaptcha_wpforms_status' ) );
+	}
+
+	/**
+	 * Rejected writes to the consolidated settings.
+	 *
+	 * @return array
+	 */
+	public function dp_failed_legacy_write(): array {
+		return [
+			'full rejection'    => [ false ],
+			'partial rejection' => [ true ],
+		];
 	}
 
 	/**

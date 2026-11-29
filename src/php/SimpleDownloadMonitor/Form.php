@@ -77,6 +77,7 @@ class Form {
 	 * Verify Simple Download Monitor captcha.
 	 *
 	 * @noinspection ForgottenDebugOutputInspection
+	 * @noinspection PhpUnreachableStatementInspection
 	 */
 	public function verify(): void {
 		// The native action fires after Simple Download Monitor selects a download request,
@@ -84,8 +85,18 @@ class Form {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$download_id = isset( $_REQUEST['download_id'] ) ? absint( $_REQUEST['download_id'] ) : 0;
 		$expected_id = $this->get_id( $download_id );
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		$error_message = API::verify_post_data( self::NONCE, self::ACTION, $_GET, $expected_id );
+		$method      = isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing -- The hCaptcha nonce is verified below.
+		$data = 'POST' === $method ? $_POST : $_GET;
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Checking whether an unsigned direct link needs a challenge.
+		if ( 'GET' === $method && ! isset( $data[ self::NONCE ] ) && $download_id ) {
+			$this->show_direct_download_challenge( $download_id );
+
+			return; // For testing purposes.
+		}
+
+		$error_message = API::verify_post_data( self::NONCE, self::ACTION, $data, $expected_id );
 
 		if ( null === $error_message ) {
 			return;
@@ -99,6 +110,53 @@ class Form {
 				'response'  => 403,
 			]
 		);
+	}
+
+	/**
+	 * Show a challenge for an unprotected direct download link.
+	 *
+	 * @param int $download_id Download ID.
+	 *
+	 * @return void
+	 */
+	private function show_direct_download_challenge( int $download_id ): void {
+		$url    = add_query_arg(
+			[
+				'sdm_process_download' => 1,
+				'download_id'          => $download_id,
+			],
+			home_url( '/' )
+		);
+		$widget = HCaptcha::form(
+			[
+				'action' => self::ACTION,
+				'name'   => self::NONCE,
+				'id'     => $this->get_id( $download_id ),
+			]
+		);
+
+		status_header( 200 );
+		nocache_headers();
+		echo '<!doctype html><html ';
+		language_attributes();
+		echo '><head><meta charset="';
+		bloginfo( 'charset' );
+		echo '"><meta name="viewport" content="width=device-width, initial-scale=1">';
+		wp_head();
+		echo '</head><body ';
+		body_class();
+		echo '><main class="sdm_dl_request_intermediate_page_content"><h1>';
+		esc_html_e( 'Verify to download', 'hcaptcha-for-forms-and-more' );
+		echo '</h1><form class="hcaptcha-sdm-direct-download" method="post" action="' . esc_url( $url ) . '">';
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- HCaptcha::form() returns trusted widget markup.
+		echo $widget;
+		echo '<button type="submit">';
+		esc_html_e( 'Download', 'hcaptcha-for-forms-and-more' );
+		echo '</button></form></main>';
+		wp_footer();
+		echo '</body></html>';
+
+		exit;
 	}
 
 	/**

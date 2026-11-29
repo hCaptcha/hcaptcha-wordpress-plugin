@@ -9,8 +9,14 @@ namespace HCaptcha\Tests\Unit\MigrationWizard;
 
 use HCaptcha\MigrationWizard\DetectionResult;
 use HCaptcha\MigrationWizard\Detectors\EssentialBlocksDetector;
+use HCaptcha\MigrationWizard\Detectors\ClassifiedListingDetector;
+use HCaptcha\MigrationWizard\Detectors\EasyDigitalDownloadsDetector;
+use HCaptcha\MigrationWizard\Detectors\GiveWPDetector;
 use HCaptcha\MigrationWizard\Detectors\MetFormDetector;
+use HCaptcha\MigrationWizard\Detectors\MECDetector;
 use HCaptcha\MigrationWizard\Detectors\TutorLMSDetector;
+use HCaptcha\MigrationWizard\Detectors\SupportCandyDetector;
+use HCaptcha\MigrationWizard\Detectors\WPForoDetector;
 use HCaptcha\MigrationWizard\Scanner;
 use HCaptcha\MigrationWizard\SourceDetectorInterface;
 use HCaptcha\Tests\Unit\HCaptchaTestCase;
@@ -110,8 +116,14 @@ class ScannerTest extends HCaptchaTestCase {
 		$detectors = array_map( 'get_class', $scanner->get_detectors() );
 
 		self::assertContains( MetFormDetector::class, $detectors );
+		self::assertContains( MECDetector::class, $detectors );
 		self::assertContains( EssentialBlocksDetector::class, $detectors );
 		self::assertContains( TutorLMSDetector::class, $detectors );
+		self::assertContains( ClassifiedListingDetector::class, $detectors );
+		self::assertContains( EasyDigitalDownloadsDetector::class, $detectors );
+		self::assertContains( GiveWPDetector::class, $detectors );
+		self::assertContains( SupportCandyDetector::class, $detectors );
+		self::assertContains( WPForoDetector::class, $detectors );
 	}
 
 	/**

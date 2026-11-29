@@ -33,9 +33,16 @@ use HCaptcha\Divi\Contact;
 use HCaptcha\Divi\EmailOptin;
 use HCaptcha\DownloadManager\DownloadManager;
 use HCaptcha\FluentForm\Form;
+use HCaptcha\Helpers\FormSubmitTime;
 use HCaptcha\Main;
 use HCaptcha\ElementorPro\HCaptchaHandler;
 use HCaptcha\NF\NF;
+use HCaptcha\NativeCaptcha\Brevo as NativeBrevo;
+use HCaptcha\NativeCaptcha\ContactForm7Addon;
+use HCaptcha\NativeCaptcha\EssentialAddons;
+use HCaptcha\NativeCaptcha\MailchimpProcaptcha;
+use HCaptcha\NativeCaptcha\MailPoet as NativeMailPoet;
+use HCaptcha\NativeCaptcha\OptionFilter;
 use HCaptcha\Quform\Quform;
 use HCaptcha\Sendinblue\Sendinblue;
 use HCaptcha\Settings\AntiSpamPage;
@@ -53,6 +60,7 @@ use HCaptcha\WP\Register;
 use HCaptcha\WPDiscuz\Subscribe;
 use JsonException;
 use Mockery;
+use ReflectionClass;
 use ReflectionException;
 use RuntimeException;
 use tad\FunctionMocker\FunctionMocker;
@@ -108,6 +116,79 @@ class AAAMainTest extends HCaptchaWPTestCase {
 		return [
 			'enabled'  => [ true ],
 			'disabled' => [ false ],
+		];
+	}
+
+	/**
+	 * Form submissions through XML-RPC still need their integration verifiers.
+	 *
+	 * @param array $scenario Request source and integration.
+	 *
+	 * @dataProvider dp_test_xml_rpc_form_request_sources
+	 */
+	public function test_xml_rpc_form_request_loads_modules( array $scenario ): void {
+		update_option( 'hcaptcha_settings', [ $scenario['setting'] => [ 'login' ] ] );
+		FunctionMocker::replace( 'HCaptcha\Helpers\Request::is_xml_rpc', true );
+		add_filter( 'hcap_activate', '__return_true' );
+		$plugin_filter = static function () use ( $scenario ): array {
+			return [ $scenario['plugin'] ];
+		};
+		add_filter( 'pre_option_active_plugins', $plugin_filter );
+
+		if ( 'post' === $scenario['source'] ) {
+			$_POST['login'] = 'Log in';
+		} else {
+			$_GET['edd_action'] = 'user_login';
+		}
+
+		try {
+			$subject = new Main();
+			$subject->init_hooks();
+
+			self::assertSame( Main::LOAD_PRIORITY + 10, has_action( 'plugins_loaded', [ $subject, 'load_modules' ] ) );
+			self::assertInstanceOf( FormSubmitTime::class, $subject->get( FormSubmitTime::class ) );
+
+			$subject->load_modules();
+			$component = $subject->get( $scenario['component'] );
+			self::assertInstanceOf( $scenario['component'], $component );
+			self::assertSame( $scenario['priority'], has_action( $scenario['hook'], [ $component, 'verify' ] ) );
+
+			// Later module tests track classes already included in this PHP process.
+			self::$included_components[] = $this->normalize_path( ( new ReflectionClass( $component ) )->getFileName() );
+		} finally {
+			unset( $_POST['login'], $_GET['edd_action'] );
+			remove_filter( 'pre_option_active_plugins', $plugin_filter );
+			remove_filter( 'hcap_activate', '__return_true' );
+		}
+	}
+
+	/**
+	 * Request sources that can dispatch forms during XML-RPC bootstrap.
+	 *
+	 * @return array
+	 */
+	public function dp_test_xml_rpc_form_request_sources(): array {
+		return [
+			'post' => [
+				[
+					'source'    => 'post',
+					'setting'   => 'woocommerce_status',
+					'plugin'    => 'woocommerce/woocommerce.php',
+					'component' => \HCaptcha\WC\Login::class,
+					'hook'      => 'woocommerce_process_login_errors',
+					'priority'  => 10,
+				],
+			],
+			'get'  => [
+				[
+					'source'    => 'get',
+					'setting'   => 'easy_digital_downloads_status',
+					'plugin'    => 'easy-digital-downloads/easy-digital-downloads.php',
+					'component' => \HCaptcha\EasyDigitalDownloads\Login::class,
+					'hook'      => 'edd_user_login',
+					'priority'  => 9,
+				],
+			],
 		];
 	}
 
@@ -534,7 +615,7 @@ class AAAMainTest extends HCaptchaWPTestCase {
 		];
 		$expected = [
 			'//s.w.org',
-			'https://hcaptcha.com',
+			'https://js.hcaptcha.com',
 		];
 
 		$subject = new Main();
@@ -546,6 +627,28 @@ class AAAMainTest extends HCaptchaWPTestCase {
 
 		self::assertSame( $urls, $subject->prefetch_hcaptcha_dns( $urls, 'some-type' ) );
 		self::assertSame( $urls, $subject->prefetch_hcaptcha_dns( $urls, 'dns-prefetch' ) );
+	}
+
+	/**
+	 * Test that DNS prefetch follows the filtered API source.
+	 */
+	public function test_prefetch_hcaptcha_dns_with_custom_api_src(): void {
+		$api_src_filter = static function (): string {
+			return 'https://cdn.example.com/1/api.js';
+		};
+
+		add_filter( 'hcap_api_src', $api_src_filter );
+
+		try {
+			$subject = new Main();
+
+			self::assertSame(
+				[ 'https://cdn.example.com' ],
+				$subject->prefetch_hcaptcha_dns( [], 'dns-prefetch' )
+			);
+		} finally {
+			remove_filter( 'hcap_api_src', $api_src_filter );
+		}
 	}
 
 	/**
@@ -1232,6 +1335,10 @@ CSS;
 			[ 'cn1.hcaptcha.com', 'https://cn1.hcaptcha.com/1/api.js' ],
 			[ 'http://cn1.hcaptcha.com', 'https://cn1.hcaptcha.com/1/api.js' ],
 			[ 'https://cn1.hcaptcha.com', 'https://cn1.hcaptcha.com/1/api.js' ],
+			[ 'https://captcha.customer.example/', 'https://captcha.customer.example/1/api.js' ],
+			[ "x'+alert(document.domain)+'", 'https://js.hcaptcha.com/1/api.js' ],
+			[ 'https://js.hcaptcha.com@attacker.example', 'https://js.hcaptcha.com/1/api.js' ],
+			[ 'captcha.customer.example/path', 'https://js.hcaptcha.com/1/api.js' ],
 		];
 	}
 
@@ -1375,6 +1482,7 @@ CSS;
 		$hcaptcha = hcaptcha();
 
 		$hcaptcha->form_shown = true;
+		$encoded_script_src   = str_replace( '&', '\\u0026', $expected_script_src );
 
 		$expected_scripts = "
 	( () => {
@@ -1402,7 +1510,18 @@ CSS;
 			const s = document.createElement( 'script' );
 			s.type  = 'text/javascript';
 			s.id = 'hcaptcha-api';
-			s['src'] = '$expected_script_src';
+
+			// noinspection JSAnnotator
+			const scriptArgs = {\"src\":\"$encoded_script_src\"};
+			for ( const [ key, value ] of Object.entries( scriptArgs ) ) {
+				if ( 'data' === key ) {
+					for ( const [ dataKey, dataValue ] of Object.entries( value ) ) {
+						s.setAttribute( 'data-' + dataKey, dataValue );
+					}
+					continue;
+				}
+				s[ key ] = value;
+			}
 			s.async = true;
 			t.parentNode.insertBefore( s, t );
 		}
@@ -1639,6 +1758,7 @@ CSS;
 			$hcaptcha = hcaptcha();
 
 			$hcaptcha->form_shown = true;
+			$hcaptcha->enable_form_interaction();
 
 			$hcaptcha->init_hooks();
 
@@ -1660,6 +1780,53 @@ CSS;
 		} finally {
 			remove_filter( 'hcap_delay_api_event', $delay_api_event_filter );
 		}
+	}
+
+	/**
+	 * Test the default delay can be restored explicitly or for a conversational form.
+	 */
+	public function test_get_delay_api_event_can_use_the_regular_delay(): void {
+		$subject = new Main();
+		$subject->enable_form_interaction();
+
+		self::assertSame( 'hCaptchaFormInteraction', $subject->get_delay_api_event() );
+
+		add_filter( 'hcap_delay_api_event', '__return_false' );
+		self::assertSame( '', $subject->get_delay_api_event() );
+		remove_filter( 'hcap_delay_api_event', '__return_false' );
+
+		// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Third-party hook name.
+		do_action( 'fluentform/conversational_enqueue_assets' );
+		self::assertSame( '', $subject->get_delay_api_event() );
+	}
+
+	/**
+	 * Test Colorlib enables interaction only for its enabled WordPress login form.
+	 */
+	public function test_register_form_interaction_for_colorlib_login(): void {
+		$subject = new Main();
+		$id      = [
+			'source'  => [ 'WordPress' ],
+			'form_id' => 'login',
+		];
+
+		$this->set_protected_property(
+			$subject,
+			'loaded_classes',
+			[ \HCaptcha\ColorlibCustomizer\Login::class => (object) [] ]
+		);
+		$subject->register_form_interaction( $id );
+		self::assertSame( '', $subject->get_delay_api_event() );
+
+		ob_start();
+		do_action( 'login_head' );
+		ob_end_clean();
+
+		$subject->register_form_interaction( array_merge( $id, [ 'form_id' => 'register' ] ) );
+		self::assertSame( '', $subject->get_delay_api_event() );
+
+		$subject->register_form_interaction( $id );
+		self::assertSame( 'hCaptchaFormInteraction', $subject->get_delay_api_event() );
 	}
 
 	/**
@@ -2144,6 +2311,15 @@ CSS;
 		// Activate hCaptcha.
 		$activate = true;
 		$subject->init_hooks();
+		array_push(
+			$expected_loaded_classes,
+			OptionFilter::class,
+			NativeBrevo::class,
+			NativeMailPoet::class,
+			EssentialAddons::class,
+			ContactForm7Addon::class,
+			MailchimpProcaptcha::class
+		);
 
 		$plugin_path = '';
 		$template    = '';
@@ -2561,7 +2737,7 @@ CSS;
 			'Support Candy Form'                => [
 				[ 'supportcandy_status', 'form' ],
 				'supportcandy/supportcandy.php',
-				\HCaptcha\SupportCandy\Form::class,
+				[ \HCaptcha\SupportCandy\Portal::class, \HCaptcha\SupportCandy\Form::class ],
 			],
 			'Theme My Login Login'              => [
 				[ 'theme_my_login_status', 'login' ],
@@ -2627,6 +2803,11 @@ CSS;
 				[ 'woocommerce_status', 'lost_pass' ],
 				'woocommerce/woocommerce.php',
 				[ LostPassword::class, \HCaptcha\WC\LostPassword::class ],
+			],
+			'WooCommerce Pay for Order'         => [
+				[ 'woocommerce_status', 'order_pay' ],
+				'woocommerce/woocommerce.php',
+				\HCaptcha\WC\OrderPay::class,
 			],
 			'WooCommerce Order Tracking'        => [
 				[ 'woocommerce_status', 'order_tracking' ],

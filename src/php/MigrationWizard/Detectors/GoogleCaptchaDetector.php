@@ -26,13 +26,12 @@ class GoogleCaptchaDetector extends AbstractDetector {
 	/**
 	 * Surface map: a plugin option key => normalized surface id.
 	 */
-	private const SURFACE_MAP = [
+	public const SURFACE_MAP = [
 		'login_form'        => 'wp_login',
 		'registration_form' => 'wp_register',
 		'reset_pwd_form'    => 'wp_lost_password',
 		'password_form'     => 'wp_password_protected',
 		'comments_form'     => 'wp_comment',
-		'contact_form'      => 'cf7_form',
 	];
 
 	/**
@@ -59,7 +58,8 @@ class GoogleCaptchaDetector extends AbstractDetector {
 	 * @return bool
 	 */
 	public function is_applicable(): bool {
-		return $this->is_plugin_active( $this->get_source_plugin() );
+		return $this->is_plugin_active( $this->get_source_plugin() )
+			&& ! $this->is_plugin_active( 'google-captcha-pro/google-captcha-pro.php' );
 	}
 
 	/**
@@ -71,20 +71,35 @@ class GoogleCaptchaDetector extends AbstractDetector {
 		$options = get_option( self::OPTION_NAME, [] );
 		$results = [];
 
-		if ( ! is_array( $options ) || empty( $options ) ) {
+		if (
+			! is_array( $options ) ||
+			empty( $options['public_key'] ) ||
+			empty( $options['private_key'] )
+		) {
 			return $results;
 		}
 
-		foreach ( self::SURFACE_MAP as $option_key => $surface_id ) {
+		foreach ( $this->get_surface_map() as $option_key => $surface_ids ) {
 			if ( ! empty( $options[ $option_key ] ) && 1 === (int) $options[ $option_key ] ) {
-				$results[] = $this->build_result(
-					'recaptcha',
-					$surface_id,
-					DetectionResult::CONFIDENCE_HIGH
-				);
+				foreach ( (array) $surface_ids as $surface_id ) {
+					$results[] = $this->build_result(
+						'recaptcha',
+						$surface_id,
+						DetectionResult::CONFIDENCE_HIGH
+					);
+				}
 			}
 		}
 
 		return $results;
+	}
+
+	/**
+	 * Get the supported source form mappings.
+	 *
+	 * @return array
+	 */
+	public function get_surface_map(): array {
+		return self::SURFACE_MAP;
 	}
 }

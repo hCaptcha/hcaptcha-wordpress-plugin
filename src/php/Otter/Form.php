@@ -15,7 +15,6 @@ namespace HCaptcha\Otter;
 use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
-use HCaptcha\Helpers\Request;
 use ThemeIsle\GutenbergBlocks\Integration\Form_Data_Request;
 use WP_Block;
 use WP_Error;
@@ -80,26 +79,11 @@ class Form {
 	 * @return void
 	 */
 	public function init_hooks(): void {
-		add_filter( 'render_block', [ $this, 'add_hcaptcha' ], 10, 3 );
-		add_filter( 'otter_form_anti_spam_validation', array( $this, 'verify' ) );
+		// Otter resolves the rendered settings key at priority 10.
+		add_filter( 'render_block_themeisle-blocks/form', [ $this, 'add_hcaptcha' ], 20, 3 );
+		add_filter( 'otter_form_anti_spam_validation', [ $this, 'verify' ], 9 );
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
 		add_filter( 'script_loader_tag', [ $this, 'add_type_module' ], 10, 3 );
-
-		if ( ! Request::is_frontend() ) {
-			return;
-		}
-
-		add_filter( 'option_themeisle_google_captcha_api_site_key', [ $this, 'replace_site_key' ], 10, 2 );
-		add_filter( 'default_option_themeisle_google_captcha_api_site_key', [ $this, 'replace_site_key' ], 99, 3 );
-	}
-
-	/**
-	 * Block enqueuing a Google reCaptcha script by replacing Site Key.
-	 *
-	 * @return string
-	 */
-	public function replace_site_key(): string {
-		return '';
 	}
 
 	/**
@@ -119,6 +103,12 @@ class Form {
 			return $block_content;
 		}
 
+		// Otter saves the submit button after the inner blocks. Older forms omit its type.
+		if ( ! preg_match_all( '~<div class="wp-block-button(?: [^"]*)?">\s*<(?:button\b|input\b[^>]*\stype="submit")~i', $block_content, $buttons, PREG_OFFSET_CAPTURE ) ) {
+			return $block_content;
+		}
+
+		$submit      = end( $buttons[0] );
 		$form_id     = 0;
 		$opening_tag = '';
 
@@ -134,7 +124,7 @@ class Form {
 			$form_nonce = wp_create_nonce( $this->get_form_nonce_action( (string) $form_id, $form_option ) );
 		}
 
-		$args    = [
+		$args   = [
 			'action' => self::ACTION,
 			'name'   => self::NONCE,
 			'id'     => [
@@ -142,17 +132,21 @@ class Form {
 				'form_id' => $form_id,
 			],
 		];
-		$button  = '<div class="wp-block-button">';
-		$search  = [
-			'/class="(.*?)has-captcha(.*?)"/',
-			"/$button/",
-		];
-		$replace = [
-			'class="$1$2"',
-			HCaptcha::form( $args ) . "\n" . '<input type="hidden" name="' . esc_attr( self::FORM_NONCE ) . '" value="' . esc_attr( $form_nonce ) . '">' . "\n" . $button,
-		];
+		$widget = HCaptcha::form( $args );
+		$html   = $widget . "\n" . '<input type="hidden" name="' . self::FORM_NONCE . '" value="' . esc_attr( $form_nonce ) . '">' . "\n";
+		$html   = substr_replace( $block_content, $html, $submit[1], 0 );
 
-		return preg_replace( $search, $replace, $block_content );
+		if ( false === strpos( $widget, '<h-captcha' ) ) {
+			return $html;
+		}
+
+		// Otter detects legacy CAPTCHA by the wrapper class and modern providers by the child block.
+		if ( '' !== $opening_tag ) {
+			$wrapper = preg_replace( '~(\sclass="(?:[^"]*?\s)?)has-captcha(?=[\s"])~', '$1', $opening_tag );
+			$html    = str_replace( $opening_tag, $wrapper ?? $opening_tag, $html );
+		}
+
+		return preg_replace( '~<div class="o-form-captcha"[^>]*>.*?</div>~s', '', $html ) ?? $html;
 	}
 
 	/**
@@ -207,14 +201,24 @@ class Form {
 			? API::verify( $this->get_entry( $post_data ) )
 			: hcap_get_error_messages()['bad-signature'];
 
-		if ( null !== $this->error_message ) {
-			$this->error_code = array_search( $this->error_message, hcap_get_error_messages(), true ) ?: 'fail';
+		if ( null === $this->error_message ) {
+			$options = $form_data->get_wp_options();
+			$id      = $this->get_expected_id( $post_data['payload']['formId'] );
 
-			// Error processing in Otter is not very helpful.
-			$form_data->set_error( $this->error_code, $this->error_message );
+			// Only replace native CAPTCHA for this verified request. Exempt forms keep Otter's provider.
+			if ( $options && $options->form_has_captcha() && apply_filters( 'hcap_protect_form', true, $id['source'], $id['form_id'] ) ) {
+				$options->set_captcha( false );
+			}
 
-			add_filter( 'rest_request_after_callbacks', [ $this, 'filter_response' ], 10, 3 );
+			return $form_data;
 		}
+
+		$this->error_code = array_search( $this->error_message, hcap_get_error_messages(), true ) ?: 'fail';
+
+		// Error processing in Otter is not very helpful.
+		$form_data->set_error( $this->error_code, $this->error_message );
+
+		add_filter( 'rest_request_after_callbacks', [ $this, 'filter_response' ], 10, 3 );
 
 		return $form_data;
 	}

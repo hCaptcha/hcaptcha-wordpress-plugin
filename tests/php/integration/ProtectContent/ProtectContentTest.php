@@ -1389,7 +1389,10 @@ HTML;
 		$expected .= <<<'HTML'
 <script>
 (()=>{'use strict';let loaded=!1,scrolled=!1,timerId;function load(){if(loaded){return}
-loaded=!0;clearTimeout(timerId);window.removeEventListener('touchstart',load);document.body.removeEventListener('mouseenter',load);document.body.removeEventListener('click',load);window.removeEventListener('keydown',load);window.removeEventListener('scroll',scrollHandler);const t=document.getElementsByTagName('script')[0];const s=document.createElement('script');s.type='text/javascript';s.id='hcaptcha-api';s.src='https://js.hcaptcha.com/1/api.js?onload=hCaptchaOnLoad&render=explicit';s.async=!0;t.parentNode.insertBefore(s,t)}
+loaded=!0;clearTimeout(timerId);window.removeEventListener('touchstart',load);document.body.removeEventListener('mouseenter',load);document.body.removeEventListener('click',load);window.removeEventListener('keydown',load);window.removeEventListener('scroll',scrollHandler);const t=document.getElementsByTagName('script')[0];const s=document.createElement('script');s.type='text/javascript';s.id='hcaptcha-api';const scriptArgs={"src":"https://js.hcaptcha.com/1/api.js?onload=hCaptchaOnLoad\u0026render=explicit"};for(const[key,value]of Object.entries(scriptArgs)){if('data'===key){for(const[dataKey,dataValue]of Object.entries(value)){s.setAttribute('data-'+dataKey,dataValue)}
+continue}
+s[key]=value}
+s.async=!0;t.parentNode.insertBefore(s,t)}
 function scrollHandler(){if(!scrolled){scrolled=!0;return}
 load()}
 document.addEventListener('hCaptchaBeforeAPI',function(){const delay=-100;if(delay>=0){timerId=setTimeout(load,delay)}
@@ -1430,7 +1433,10 @@ HTML;
 
 		$subject->show_protection_page();
 
-		self::assertSame( $expected, ob_get_clean() );
+		$actual = ob_get_clean();
+		// WordPress 7.2 changes the order of these anchor attributes.
+		$actual = str_replace( 'rel="noopener noreferrer" target="_blank"', 'target="_blank" rel="noopener noreferrer"', $actual );
+		self::assertSame( $expected, $actual );
 	}
 
 	/**

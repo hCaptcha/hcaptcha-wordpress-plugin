@@ -1540,7 +1540,8 @@ class HCaptchaHandlerTest extends HCaptchaPluginWPTestCase {
 		background: transparent !important;
 	}
 
-	.elementor-field-type-hcaptcha .h-captcha {
+	.elementor-field-type-hcaptcha .h-captcha,
+	.hcaptcha-atomic-form .h-captcha {
 		margin-bottom: unset;
 	}
 CSS;
@@ -1668,5 +1669,53 @@ CSS;
 			'disposable' => [ true ],
 			'permanent'  => [ false ],
 		];
+	}
+
+	/**
+	 * Suppress a competing field only in a form with our hCaptcha field.
+	 */
+	public function test_hide_other_captcha_item(): void {
+		$subject = new HCaptchaHandler();
+		$item    = [
+			'field_type'  => 'recaptcha',
+			'field_label' => 'Captcha',
+		];
+		$widget  = new class() {
+			/**
+			 * Return Elementor form fields.
+			 *
+			 * @param string $key Settings key.
+			 *
+			 * @return array
+			 * @noinspection PhpUnused
+			 */
+			public function get_settings_for_display( string $key ): array {
+				return 'form_fields' === $key ? [ [ 'field_type' => 'hcaptcha' ] ] : [];
+			}
+		};
+
+		self::assertSame(
+			[
+				'field_type'  => 'hcap-disabled-native-captcha',
+				'field_label' => false,
+			],
+			$subject->hide_other_captcha_item( $item, 0, $widget )
+		);
+	}
+
+	/**
+	 * Native reCAPTCHA validation is removed from a submitted hCaptcha form.
+	 */
+	public function test_skip_other_captcha_validation(): void {
+		$handler = FormsModule::instance()->get_component( 'recaptcha' );
+		self::assertNotNull( $handler );
+		add_action( 'elementor_pro/forms/validation', [ $handler, 'validation' ], 10, 2 );
+
+		$record = Mockery::mock( Form_Record::class );
+		$record->shouldReceive( 'get_field' )->with( [ 'type' => 'hcaptcha' ] )->andReturn( [ [ 'id' => 'captcha' ] ] );
+
+		( new HCaptchaHandler() )->skip_other_captcha_validation( $record, null );
+
+		self::assertFalse( has_action( 'elementor_pro/forms/validation', [ $handler, 'validation' ] ) );
 	}
 }

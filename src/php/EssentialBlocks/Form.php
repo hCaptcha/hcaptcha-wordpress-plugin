@@ -66,9 +66,50 @@ class Form {
 		}
 
 		add_filter( 'render_block', [ $this, 'add_hcaptcha' ], 10, 3 );
+		add_filter( 'render_block_data', [ $this, 'disable_native_recaptcha_block' ] );
 		add_action( 'wp_head', [ $this, 'print_inline_styles' ] );
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
 		add_filter( 'script_loader_tag', [ $this, 'add_type_module' ], 10, 3 );
+	}
+
+	/**
+	 * Replace saved reCAPTCHA child blocks before their renderer enqueues scripts.
+	 *
+	 * @param array $block Parsed block.
+	 * @return array
+	 */
+	public function disable_native_recaptcha_block( array $block ): array {
+		if ( 'essential-blocks/form' === ( $block['blockName'] ?? '' ) ) {
+			$this->mask_recaptcha_children( $block['innerBlocks'] );
+		}
+
+		return $block;
+	}
+
+	/**
+	 * Keep inner block positions stable while removing native CAPTCHA output.
+	 *
+	 * @param array $children Parsed child blocks.
+	 */
+	private function mask_recaptcha_children( array &$children ): void {
+		foreach ( $children as &$child ) {
+			$name = $child['blockName'] ?? '';
+			if ( is_string( $name ) && false !== stripos( $name, 'recaptcha' ) ) {
+				$child = [
+					'blockName'    => 'core/html',
+					'attrs'        => [],
+					'innerBlocks'  => [],
+					'innerHTML'    => '',
+					'innerContent' => [],
+				];
+				continue;
+			}
+
+			if ( is_array( $child['innerBlocks'] ?? null ) ) {
+				$this->mask_recaptcha_children( $child['innerBlocks'] );
+			}
+		}
+		unset( $child );
 	}
 
 	/**

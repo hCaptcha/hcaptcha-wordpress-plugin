@@ -17,6 +17,8 @@ function getDom() {
 		<div id="hcaptcha-tab">
 			<div class="sui-settings-label">Original Label</div>
 			<div class="sui-description">Original Description</div>
+			<input id="hcaptcha_key" value="site">
+			<input id="hcaptcha_secret" value="secret">
 		</div>
 		<div id="forminator-modal-body--captcha">
 			<div class="sui-tabs-content">
@@ -112,6 +114,8 @@ describe( 'admin-forminator', () => {
 		expect( $label.css( 'display' ) ).toBe( 'block' );
 		expect( $description.first().html() ).toBe( global.HCaptchaForminatorObject.noticeDescription );
 		expect( $description.css( 'display' ) ).toBe( 'block' );
+		expect( document.getElementById( 'hcaptcha_key' ).readOnly ).toBe( true );
+		expect( document.getElementById( 'hcaptcha_secret' ).readOnly ).toBe( true );
 	} );
 
 	test( 'forminator ready function does not run when not on the Forminator settings page', () => {

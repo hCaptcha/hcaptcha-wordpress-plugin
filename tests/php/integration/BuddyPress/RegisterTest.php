@@ -12,9 +12,12 @@
 
 namespace HCaptcha\Tests\Integration\BuddyPress;
 
+use BP_REST_Signup_Endpoint;
 use HCaptcha\BuddyPress\Register;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
+use WP_Error;
+use WP_REST_Request;
 
 /**
  * Test Register.
@@ -86,7 +89,161 @@ class RegisterTest extends HCaptchaPluginWPTestCase {
 
 		self::assertSame( 10, has_action( 'bp_before_registration_submit_buttons', [ $subject, 'add_captcha' ] ) );
 		self::assertSame( 10, has_action( 'bp_signup_validate', [ $subject, 'verify' ] ) );
+		self::assertSame( 10, has_filter( 'bp_rest_signup_create_item_permissions_check', [ $subject, 'verify_rest' ] ) );
 		self::assertSame( 20, has_action( 'wp_head', [ $subject, 'print_inline_styles' ] ) );
+	}
+
+	/**
+	 * The REST signup permission check rejects a request without hCaptcha proof.
+	 */
+	public function test_rest_signup_requires_hcaptcha(): void {
+		new Register();
+		$request = new WP_REST_Request( 'POST', '/buddypress/v1/signup' );
+		$request->set_body_params(
+			[
+				'user_login' => 'testuser',
+				'user_email' => 'user@example.com',
+				'password'   => 'Password123!',
+			]
+		);
+
+		$result = ( new BP_REST_Signup_Endpoint() )->create_item_permissions_check( $request );
+
+		self::assertInstanceOf( WP_Error::class, $result );
+		self::assertSame( 400, $result->get_error_data()['status'] );
+	}
+
+	/**
+	 * The REST signup accepts a valid proof sent in the request body.
+	 *
+	 * @param string $transport Request transport.
+	 * @dataProvider dp_rest_transport
+	 */
+	public function test_rest_signup_accepts_valid_hcaptcha( string $transport ): void {
+		$this->prepare_verify_post( 'hcaptcha_bp_register_nonce', 'hcaptcha_bp_register' );
+		$this->prepare_widget_id();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Capture the test proof before moving it into the REST request.
+		$proof = $_POST;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Prove REST request parameters supply the proof.
+		$_POST = [];
+
+		$params  = array_merge(
+			[
+				'user_login' => 'testuser',
+				'user_email' => 'user@example.com',
+				'password'   => 'Password123!',
+			],
+			$proof
+		);
+		$request = new WP_REST_Request( 'POST', '/buddypress/v1/signup' );
+		if ( 'json' === $transport ) {
+			$request->set_header( 'Content-Type', 'application/json' );
+			$request->set_body( wp_json_encode( $params ) );
+		} else {
+			$request->set_body_params( $params );
+		}
+
+		new Register();
+
+		self::assertTrue( ( new BP_REST_Signup_Endpoint() )->create_item_permissions_check( $request ) );
+	}
+
+	/**
+	 * REST request transports.
+	 *
+	 * @return array
+	 */
+	public function dp_rest_transport(): array {
+		return [
+			'form body' => [ 'body' ],
+			'JSON body' => [ 'json' ],
+		];
+	}
+
+	/**
+	 * A proof signed for another BuddyPress form cannot authorize a signup.
+	 */
+	public function test_rest_signup_rejects_other_form_proof(): void {
+		$this->prepare_verify_post( 'hcaptcha_bp_register_nonce', 'hcaptcha_bp_register' );
+		$this->prepare_widget_id();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Build a forged REST proof from test data.
+		$proof = $_POST;
+		$proof = array_replace(
+			$proof,
+			[
+				HCaptcha::HCAPTCHA_WIDGET_ID => HCaptcha::widget_id_value(
+					[
+						'source'  => [ 'buddypress/bp-loader.php' ],
+						'form_id' => 'create_group',
+					]
+				),
+			]
+		);
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The REST proof must come from the request body.
+		$_POST = [];
+
+		$request = new WP_REST_Request( 'POST', '/buddypress/v1/signup' );
+		$request->set_body_params(
+			array_merge(
+				[
+					'user_login' => 'testuser',
+					'user_email' => 'user@example.com',
+				],
+				$proof
+			)
+		);
+		new Register();
+
+		self::assertInstanceOf( WP_Error::class, ( new BP_REST_Signup_Endpoint() )->create_item_permissions_check( $request ) );
+	}
+
+	/**
+	 * REST signup checks the native email instead of a spoofed generic email.
+	 */
+	public function test_rest_signup_uses_native_email_policy(): void {
+		add_filter(
+			'hcap_disposable_email_domains',
+			static function (): array {
+				return [ 'disposable.example' => true ];
+			}
+		);
+		$this->prepare_verify_post( 'hcaptcha_bp_register_nonce', 'hcaptcha_bp_register' );
+		$this->prepare_widget_id();
+		hcaptcha()->settings()->set( 'disposable_email', [ 'on' ] );
+		hcaptcha()->settings()->set( 'bp_status', [ 'registration' ] );
+		$this->set_protected_property( hcaptcha(), 'supported_forms', null );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Move the test proof into the REST request.
+		$proof = $_POST;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The REST proof must come from the request body.
+		$_POST = [];
+
+		$request = new WP_REST_Request( 'POST', '/buddypress/v1/signup' );
+		$request->set_body_params(
+			array_merge(
+				[
+					'user_login' => 'testuser',
+					'user_email' => 'user@disposable.example',
+					'email'      => 'safe@example.com',
+				],
+				$proof
+			)
+		);
+		new Register();
+
+		$result = ( new BP_REST_Signup_Endpoint() )->create_item_permissions_check( $request );
+
+		self::assertInstanceOf( WP_Error::class, $result );
+		self::assertSame( hcap_get_error_messages()['disposable-email'], $result->get_error_message() );
+	}
+
+	/**
+	 * An earlier permission denial is preserved.
+	 */
+	public function test_rest_signup_preserves_permission_denial(): void {
+		$request = new WP_REST_Request( 'POST', '/buddypress/v1/signup' );
+		$subject = new Register();
+
+		self::assertFalse( $subject->verify_rest( false, $request ) );
 	}
 
 	/**

@@ -5,7 +5,14 @@
  * @package HCaptcha\Tests
  */
 
+// phpcs:disable Generic.Commenting.DocComment.MissingShort
+/** @noinspection PhpUndefinedClassInspection */
+/** @noinspection PhpUndefinedNamespaceInspection */
+// phpcs:enable Generic.Commenting.DocComment.MissingShort
+
 namespace HCaptcha\Tests\Unit;
+
+use Symfony\Component\Finder\Finder;
 
 /**
  * Test patches applied after PHP-Scoper prefixes dependencies.
@@ -21,6 +28,11 @@ class ScoperTest extends HCaptchaTestCase {
 	 * @param string $expected Expected constructor class literal.
 	 */
 	public function test_js_constructor_callback( string $literal, string $expected ): void {
+		if ( ! class_exists( \Isolated\Symfony\Component\Finder\Finder::class ) ) {
+			// PHP-Scoper provides this alias in its PHAR runtime.
+			class_alias( Finder::class, \Isolated\Symfony\Component\Finder\Finder::class );
+		}
+
 		$config  = require dirname( __DIR__, 3 ) . '/.php-scoper/hcaptcha-wordpress-plugin-scoper.php';
 		$patcher = $config['patchers'][0];
 		$path    = 'vendor/matthiasmullie/minify/src/JS.php';

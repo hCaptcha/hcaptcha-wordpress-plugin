@@ -131,7 +131,7 @@ class Register {
 			EntryData::with_emails( [], [ $email ] )
 		);
 
-		return null !== $this->error_message;
+		return $error || null !== $this->error_message;
 	}
 
 	/**

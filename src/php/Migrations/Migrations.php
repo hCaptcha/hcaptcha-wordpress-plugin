@@ -28,6 +28,11 @@ class Migrations {
 	public const MIGRATED_VERSIONS_OPTION_NAME = 'hcaptcha_versions';
 
 	/**
+	 * Records that a site marked as not requiring migration has no 1.x options.
+	 */
+	public const LEGACY_OPTIONS_CHECKED = 'hcaptcha_legacy_options_checked';
+
+	/**
 	 * Plugin version.
 	 */
 	private const PLUGIN_VERSION = HCAPTCHA_VERSION;
@@ -169,6 +174,12 @@ class Migrations {
 			$migrated[ $upgrade_version ] = $result ? time() : static::FAILED;
 
 			$this->log_migration_message( $result, $upgrade_version );
+
+			if ( ! $result && '2.0.0' === $upgrade_version ) {
+				// Later migrations read the consolidated settings. Retry the import first.
+				update_option( self::MIGRATED_VERSIONS_OPTION_NAME, $migrated );
+				return;
+			}
 		}
 
 		// Set the current version update time if it does not exist.
@@ -209,7 +220,18 @@ class Migrations {
 	private function maybe_prepare_migration_option(): void {
 		$migrated = get_option( self::MIGRATED_VERSIONS_OPTION_NAME );
 
-		// If the option is an array, it means that it is already prepared.
+		// Earlier releases could mark an unexamined 1.x install as "not required" (zero).
+		if ( is_array( $migrated ) && ( 0 !== ( $migrated['2.0.0'] ?? null ) || get_option( self::LEGACY_OPTIONS_CHECKED ) ) ) {
+			return;
+		}
+
+		if ( $this->has_legacy_options() ) {
+			$this->prepare_legacy_migrations( is_array( $migrated ) ? $migrated : [] );
+			return;
+		}
+
+		update_option( self::LEGACY_OPTIONS_CHECKED, true, true );
+
 		if ( is_array( $migrated ) ) {
 			return;
 		}
@@ -229,6 +251,50 @@ class Migrations {
 
 		// Sort the array by version.
 		uksort( $migrated, 'version_compare' );
+
+		update_option( self::MIGRATED_VERSIONS_OPTION_NAME, $migrated );
+	}
+
+	/**
+	 * Check for any stored 1.x field, including disabled and non-autoloaded options.
+	 */
+	private function has_legacy_options(): bool {
+		$names = array_keys( $this->get_legacy_option_map() );
+
+		// WordPress 6.4+ can load the non-autoloaded options in one query.
+		if ( function_exists( 'wp_prime_option_caches' ) ) {
+			wp_prime_option_caches( $names );
+		}
+
+		foreach ( $names as $name ) {
+			if ( null !== get_option( $name, null ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Schedule the legacy import and any conversions needed by newly imported fields.
+	 *
+	 * @param array $migrated Existing migration history.
+	 */
+	private function prepare_legacy_migrations( array $migrated ): void {
+		$settings             = SettingsStorage::get( false );
+		$dependent_migrations = [
+			'wpforms_status' => '3.6.0',
+			'cf7_status'     => '4.6.0',
+		];
+
+		unset( $migrated['2.0.0'] );
+		foreach ( $dependent_migrations as $field => $version ) {
+			if ( array_key_exists( $field, $settings ) ) {
+				$migrated[ $version ] = $migrated[ $version ] ?? 0;
+			} else {
+				unset( $migrated[ $version ] );
+			}
+		}
 
 		update_option( self::MIGRATED_VERSIONS_OPTION_NAME, $migrated );
 	}
@@ -347,13 +413,12 @@ class Migrations {
 	}
 
 	/**
-	 * Migrate to 2.0.0
+	 * Map individual 1.x options to consolidated settings.
 	 *
-	 * @return bool|null
-	 * @noinspection PhpUnused
+	 * @return array
 	 */
-	protected function migrate_200(): ?bool {
-		$options_map = [
+	private function get_legacy_option_map(): array {
+		return [
 			'hcaptcha_api_key'                     => 'site_key',
 			'hcaptcha_secret_key'                  => 'secret_key',
 			'hcaptcha_theme'                       => 'theme',
@@ -395,7 +460,16 @@ class Migrations {
 			'hcaptcha_wpforo_new_topic_status'     => [ 'wpforo_status', 'new_topic' ],
 			'hcaptcha_wpforo_reply_status'         => [ 'wpforo_status', 'reply' ],
 		];
+	}
 
+	/**
+	 * Migrate to 2.0.0.
+	 *
+	 * @return bool|null
+	 * @noinspection PhpUnused
+	 */
+	protected function migrate_200(): ?bool {
+		$options_map = $this->get_legacy_option_map();
 		$new_options = [];
 
 		foreach ( $options_map as $old_option_name => $new_option_name ) {
@@ -416,8 +490,16 @@ class Migrations {
 		}
 
 		// Preserve existing modern settings while migrating missing local fields.
-		$options = SettingsStorage::get( false );
-		SettingsStorage::update( array_diff_key( $new_options, $options ), [], false );
+		$changes = array_diff_key( $new_options, SettingsStorage::get( false ) );
+
+		if ( $changes ) {
+			SettingsStorage::update( $changes, [], false );
+
+			// An option filter can reject all or part of the writing. Keep the originals for a retry.
+			if ( array_diff_key( $changes, SettingsStorage::get( false ) ) ) {
+				return false;
+			}
+		}
 
 		foreach ( array_keys( $options_map ) as $old_option_name ) {
 			delete_option( $old_option_name );

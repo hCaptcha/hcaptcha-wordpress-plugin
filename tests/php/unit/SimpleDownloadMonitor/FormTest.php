@@ -41,9 +41,51 @@ class FormTest extends HCaptchaTestCase {
 	 */
 	public function tearDown(): void {
 		$_GET     = [];
+		$_POST    = [];
 		$_REQUEST = [];
+		unset( $_SERVER['REQUEST_METHOD'] );
 
 		parent::tearDown();
+	}
+
+	/**
+	 * Direct-link challenge submissions must validate the POST body.
+	 *
+	 * @throws ReflectionException Reflection exception.
+	 * @noinspection PhpArrayWriteIsNotUsedInspection
+	 */
+	public function test_verify_direct_link_post(): void {
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_REQUEST                  = [ 'download_id' => '123' ];
+		$_POST                     = [ 'hcaptcha_simple_download_monitor_nonce' => 'signed-nonce' ];
+		$actual                    = [];
+
+		WP_Mock::passthruFunction( 'sanitize_text_field' );
+		WP_Mock::passthruFunction( 'wp_unslash' );
+		WP_Mock::userFunction( 'absint' )->with( '123' )->andReturn( 123 );
+		FunctionMocker::replace( '\HCaptcha\Helpers\HCaptcha::get_class_source', [ 'source' ] );
+		FunctionMocker::replace(
+			'\HCaptcha\Helpers\API::verify_post_data',
+			static function ( string $name, string $action, array $data, array $expected_id ) use ( &$actual ): ?string {
+				$actual = [ $data, $expected_id ];
+
+				return null;
+			}
+		);
+
+		$subject = ( new ReflectionClass( Form::class ) )->newInstanceWithoutConstructor();
+		$subject->verify();
+
+		self::assertSame(
+			[
+				[ 'hcaptcha_simple_download_monitor_nonce' => 'signed-nonce' ],
+				[
+					'source'  => [ 'source' ],
+					'form_id' => 123,
+				],
+			],
+			$actual
+		);
 	}
 
 	/**

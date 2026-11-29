@@ -108,6 +108,7 @@ class Contact5EmailPolicyTest extends HCaptchaWPTestCase {
 		$_POST['et_pb_contactform_submit_999']              = 'et_contact_proccess';
 		$_POST['et_pb_contact_et_number_999']               = 'bot';
 		$_POST[ 'et_pb_contact_et_number_' . $order_index ] = 'bot';
+		$_POST['token']                                     = 'forged';
 
 		// Divi 5 reaches the native submission hook using its nonce, even without the submit marker.
 		self::assertSame( [], $this->get_native_fields( $module ) );
@@ -127,6 +128,8 @@ class Contact5EmailPolicyTest extends HCaptchaWPTestCase {
 		self::assertSame( $order_index, $this->get_protected_property( $subject, 'render_count' ) );
 		self::assertSame( 'on', $this->get_protected_property( $subject, 'captcha' ) );
 		self::assertSame( 'on', $module->attrs['module']['advanced']['spamProtection']['desktop']['value']['enabled'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Assert that the forged token was removed before native validation.
+		self::assertArrayNotHasKey( 'token', $_POST );
 
 		$error   = null;
 		$capture = static function ( array $values, bool $native_error ) use ( &$error ): void {
@@ -159,6 +162,7 @@ class Contact5EmailPolicyTest extends HCaptchaWPTestCase {
 		unset( $_POST[ 'et_pb_contactform_submit_' . $order_index ] );
 		$_POST['et_pb_contactform_submit_999'] = 'et_contact_proccess';
 		$_POST['et_pb_contact_et_number_999']  = 'bot';
+		$_POST['token']                        = 'preserve';
 
 		$subject                               = new Contact();
 		$id                                    = $this->set_method_accessibility( $subject, 'get_expected_id' )->invoke( $subject );
@@ -176,6 +180,8 @@ class Contact5EmailPolicyTest extends HCaptchaWPTestCase {
 
 		self::assertSame( 'off', $this->get_protected_property( $subject, 'captcha' ) );
 		self::assertSame( 'off', $module->attrs['module']['advanced']['spamProtection']['desktop']['value']['enabled'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotValidated, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Assert the test token remains unchanged after successful verification.
+		self::assertSame( 'preserve', $_POST['token'] );
 		self::assertSame( [], $this->get_native_fields( $module ) );
 	}
 

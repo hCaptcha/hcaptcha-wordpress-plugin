@@ -74,6 +74,43 @@ describe( 'app.js', () => {
 		expect( afterCalled ).toBe( true );
 	} );
 
+	test( 'renders CF7 Apps with its own parameters and resets only the submitted form', () => {
+		window.hcaptcha = { render: jest.fn().mockReturnValue( 'cf7apps-widget' ), reset: jest.fn() };
+
+		try {
+			document.body.innerHTML = `
+				<form>
+					<h-captcha class="h-captcha" data-hcap-cf7apps
+						data-sitekey="cf7apps-key" data-size="compact" data-theme="dark" data-lang="fr"></h-captcha>
+				</form>
+				<form>
+					<h-captcha class="h-captcha" data-sitekey="hcaptcha-wp-key"></h-captcha>
+				</form>
+			`;
+			const [ cf7AppsWidget, pluginWidget ] = document.querySelectorAll( 'h-captcha' );
+			window.hCaptchaBindEvents( cf7AppsWidget );
+
+			expect( window.hcaptcha.render ).toHaveBeenCalledTimes( 1 );
+			expect( window.hcaptcha.render ).toHaveBeenCalledWith( cf7AppsWidget, {
+				sitekey: 'cf7apps-key',
+				size: 'compact',
+				theme: 'dark',
+				hl: 'fr',
+			} );
+			expect( hCaptcha.bindEvents ).toHaveBeenCalledTimes( 1 );
+			expect( hCaptcha.bindEvents ).toHaveBeenCalledWith( pluginWidget );
+
+			pluginWidget.closest( 'form' ).dispatchEvent( new CustomEvent( 'wpcf7submit', { bubbles: true } ) );
+			expect( window.hcaptcha.reset ).not.toHaveBeenCalled();
+
+			cf7AppsWidget.closest( 'form' ).dispatchEvent( new CustomEvent( 'wpcf7submit', { bubbles: true } ) );
+			expect( window.hcaptcha.reset ).toHaveBeenCalledWith( 'cf7apps-widget' );
+		} finally {
+			delete window.hcaptcha;
+			document.body.innerHTML = '';
+		}
+	} );
+
 	test( 'hCaptchaSubmit should call submit', () => {
 		window.hCaptchaSubmit();
 		expect( hCaptcha.submit ).toHaveBeenCalled();

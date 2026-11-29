@@ -96,13 +96,18 @@ class MigrationWizardTest extends HCaptchaTestCase {
 		$settings->shouldReceive( 'get' )->with( 'site_key' )->once()->andReturn( 'site-key' );
 		$settings->shouldReceive( 'get' )->with( 'secret_key' )->once()->andReturn( 'secret-key' );
 		$settings->shouldReceive( 'get' )->with( 'wp_status' )->once()->andReturn( [] );
-		$settings->shouldReceive( 'update' )->with( 'wp_status', [ 'login' ] )->once()->andReturn( true );
+		$settings->shouldReceive( 'set' )->with( 'wp_status', [ 'login' ] )->once()->andReturn( true );
 
 		$main = Mockery::mock( Main::class )->makePartial();
 		$main->shouldReceive( 'settings' )->twice()->andReturn( $settings );
 
 		WP_Mock::userFunction( 'hcaptcha' )->with()->twice()->andReturn( $main );
 		WP_Mock::userFunction( 'is_wp_error' )->with( null )->once()->andReturn( false );
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+		WP_Mock::userFunction( 'get_option' )->with( PluginSettingsBase::OPTION_NAME, [] )->andReturn( [] );
+		WP_Mock::userFunction( 'get_current_blog_id' )->andReturn( 1 );
+		WP_Mock::userFunction( 'get_current_network_id' )->andReturn( 1 );
+		WP_Mock::userFunction( 'update_option' )->with( PluginSettingsBase::OPTION_NAME, [ 'wp_status' => [ 'login' ] ] )->once()->andReturn( true );
 		WP_Mock::passthruFunction( 'sanitize_text_field' );
 
 		WP_Mock::userFunction( 'get_transient' )

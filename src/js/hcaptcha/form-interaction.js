@@ -1,3 +1,5 @@
+import { getFormSelector } from './form-selector';
+
 /**
  * Load the hCaptcha API after interaction with a protected form.
  */
@@ -13,7 +15,8 @@ class FormInteraction {
 		this.handleFocusIn = this.handleFocusIn.bind( this );
 		this.handleKeyDown = this.handleKeyDown.bind( this );
 		this.handleKeyUp = this.handleKeyUp.bind( this );
-		this.handlePointerDown = this.handlePointerDown.bind( this );
+		this.handleActivation = this.handleActivation.bind( this );
+		this.handleFrameLoad = this.handleFrameLoad.bind( this );
 	}
 
 	/**
@@ -27,14 +30,50 @@ class FormInteraction {
 		}
 
 		this.listening = true;
+		this.controller = new AbortController();
+		this.listenForInteraction( document );
 
-		document.addEventListener( 'focusin', this.handleFocusIn, true );
-		document.addEventListener( 'keydown', this.handleKeyDown, true );
-		document.addEventListener( 'keyup', this.handleKeyUp, true );
-		document.addEventListener( 'pointerdown', this.handlePointerDown, {
-			capture: true,
-			passive: true,
-		} );
+		document.addEventListener( 'load', this.handleFrameLoad, { capture: true, signal: this.controller.signal } );
+		document.querySelectorAll( 'iframe' ).forEach( ( frame ) => this.listenInFrame( frame ) );
+	}
+
+	/**
+	 * Listen in a document. Events inside an iframe do not bubble to its parent.
+	 *
+	 * @param {Document} targetDocument Document receiving interaction events.
+	 */
+	listenForInteraction( targetDocument ) {
+		const options = { capture: true, signal: this.controller.signal };
+
+		targetDocument.addEventListener( 'focusin', this.handleFocusIn, options );
+		targetDocument.addEventListener( 'keydown', this.handleKeyDown, options );
+		targetDocument.addEventListener( 'keyup', this.handleKeyUp, options );
+		targetDocument.addEventListener( 'pointerdown', this.handleActivation, { ...options, passive: true } );
+		targetDocument.addEventListener( 'mousedown', this.handleActivation, { ...options, passive: true } );
+		targetDocument.addEventListener( 'pointerup', this.handleActivation, { ...options, passive: true } );
+		targetDocument.addEventListener( 'click', this.handleActivation, options );
+	}
+
+	/**
+	 * Observe same-origin editor documents, including ones inserted or reloaded by AJAX.
+	 *
+	 * @param {Event} event Load event.
+	 */
+	handleFrameLoad( event ) {
+		if ( event.target instanceof HTMLIFrameElement ) {
+			this.listenInFrame( event.target );
+		}
+	}
+
+	/**
+	 * Observe an editor in a form.
+	 *
+	 * @param {HTMLIFrameElement} frame Iframe element.
+	 */
+	listenInFrame( frame ) {
+		if ( frame.contentDocument && frame.closest( getFormSelector( true ) ) ) {
+			this.listenForInteraction( frame.contentDocument );
+		}
 	}
 
 	/**
@@ -48,22 +87,22 @@ class FormInteraction {
 		}
 
 		this.listening = false;
-
-		document.removeEventListener( 'focusin', this.handleFocusIn, true );
-		document.removeEventListener( 'keydown', this.handleKeyDown, true );
-		document.removeEventListener( 'keyup', this.handleKeyUp, true );
-		document.removeEventListener( 'pointerdown', this.handlePointerDown, true );
+		this.controller.abort();
 	}
 
 	/**
-	 * Handle pointer interaction.
+	 * Handle pointer interaction and click activation from assistive technology.
 	 *
-	 * @param {PointerEvent} event Event.
+	 * @param {MouseEvent} event Event.
 	 *
 	 * @return {void}
 	 */
-	handlePointerDown( event ) {
-		this.loadForTarget( event.target );
+	handleActivation( event ) {
+		if ( 'click' === event.type && ! event.isTrusted ) {
+			return;
+		}
+
+		this.loadForEvent( event );
 	}
 
 	/**
@@ -75,7 +114,7 @@ class FormInteraction {
 	 */
 	handleKeyDown( event ) {
 		this.keyboardNavigation = 'Tab' === event.key;
-		this.loadForTarget( event.target );
+		this.loadForEvent( event );
 	}
 
 	/**
@@ -106,28 +145,34 @@ class FormInteraction {
 		}
 
 		this.keyboardNavigation = false;
-		this.loadForTarget( event.target );
+		this.loadForEvent( event );
 	}
 
 	/**
 	 * Dispatch the API event when the target belongs to a protected form.
 	 *
-	 * @param {EventTarget|null} target Event target.
+	 * @param {Event} event Interaction event.
 	 *
 	 * @return {void}
 	 */
-	loadForTarget( target ) {
+	loadForEvent( event ) {
+		const target = event.currentTarget?.defaultView?.frameElement ?? event.target;
+
 		if ( ! ( target instanceof Element ) ) {
 			return;
 		}
 
-		const formSelector = wp.hooks.applyFilters(
-			'hcaptcha.formSelector',
-			'form',
-		);
-		const form = target.closest( formSelector );
+		if ( ! wp.hooks.applyFilters( 'hcaptcha.formInteraction', true, target ) ) {
+			return;
+		}
 
-		if ( ! form?.querySelector( '.h-captcha.hcaptcha-api-delayed' ) ) {
+		const formSelector = getFormSelector( true );
+		const form = target.closest( formSelector ) ?? target.closest( 'button[form], input[form]' )?.form;
+
+		// The API is shared by every widget, including markup rendered before opt-in or via AJAX.
+		const widgets = form?.querySelectorAll( '.h-captcha:not(.hcaptcha-widget-id)' ) ?? [];
+
+		if ( ! Array.from( widgets ).some( ( widget ) => widget.closest( formSelector ) === form ) ) {
 			return;
 		}
 

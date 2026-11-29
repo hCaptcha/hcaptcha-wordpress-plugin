@@ -4,7 +4,7 @@ apply: always
 
 # hCaptcha ESLint Rules
 
-This document mirrors the ESLint configuration actually used in this repository and clarifies how it relates to the default WordPress rules. The canonical source of truth is `.eslintrc.json` in the project root. If this document and `.eslintrc.json` ever disagree, `.eslintrc.json` wins.
+This document mirrors the ESLint configuration actually used in this repository and clarifies how it relates to the default WordPress rules. The canonical source of truth is `eslint.config.cjs` in the project root. If this document and `eslint.config.cjs` ever disagree, `eslint.config.cjs` wins.
 
 ## Table of Contents
 1. [Overview](#overview)
@@ -19,41 +19,41 @@ This document mirrors the ESLint configuration actually used in this repository 
 
 ## Overview
 
-We rely on the official WordPress ESLint preset with formatting. No custom rules or additional plugins are defined in this repository beyond what the preset enables.
+We rely on the official WordPress ESLint preset with formatting. React and JSX accessibility configs are excluded because this project does not use React or JSX. No custom rules or additional plugins are defined beyond the remaining preset.
 
 ---
 
 ## Extends
 
-- `plugin:@wordpress/eslint-plugin/recommended-with-formatting` — WordPress recommended rules including formatting.
+- `wordpress.configs['recommended-with-formatting']` — WordPress recommended rules including formatting, excluding `wordpress.configs.react` and `wordpress.configs['jsx-a11y']`.
 
-There are no extra rule overrides in `.eslintrc.json` at the moment.
+There are no extra rule overrides in `eslint.config.cjs` at the moment.
 
 ---
 
 ## Environments
 
-Enabled environments in `.eslintrc.json`:
+Configured globals and syntax in `eslint.config.cjs`:
 
-- `browser: true` — browser globals are available.
-- `jest: true` — Jest testing globals are available.
-- `es2017: true` — enables ES2017 globals/features.
+- `globals.browser` — browser globals are available.
+- `globals.jest` — Jest testing globals are available.
+- `ecmaVersion: 2022` — enables syntax already used by the project, including optional chaining and optional catch binding.
 
-Note: The `node` and `jquery` environments are not enabled unless explicitly added in the config.
+The WordPress preset also supplies its own globals. jQuery is not added as a global in the project config.
 
 ---
 
 ## Parser options
 
-- `sourceType: "module"` — enables ES module syntax (`import`/`export`).
+- `sourceType: 'module'` — enables ES module syntax (`import`/`export`).
 
-No custom parser is configured; the default ESLint parser is used via the WordPress preset.
+No custom parser is configured; ESLint uses its default parser.
 
 ---
 
 ## Ignored files
 
-The following patterns are ignored by ESLint (from `.eslintrc.json`):
+The following patterns are ignored by ESLint (from `eslint.config.cjs`):
 
 - `assets/js/apps/*.js`
 - `assets/js/*.min.js`
@@ -67,13 +67,13 @@ These paths typically contain third‑party or compiled/minified assets and shou
 - Follow the WordPress coding style as enforced by the preset. Formatting rules from the preset are active.
 - Use tabs for indentation at the beginning of the line, per project guidelines.
 - Prefer concise arrow functions where appropriate.
-- When you introduce new ecosystems (e.g., React, TypeScript, JSDoc rules, Node tooling), update `.eslintrc.json` first and then reflect the changes here.
+- When you introduce new ecosystems (e.g., React, TypeScript, JSDoc rules, Node tooling), update `eslint.config.cjs` first and then reflect the changes here.
 
 ---
 
 ## Quick reference
 
-- Base: WordPress recommended with formatting; no extra custom rules.
-- Environments: `browser`, `jest`, `es2017`.
+- Base: WordPress recommended with formatting, without React or JSX accessibility configs; no extra custom rules.
+- Globals: browser and Jest; syntax: ES2022.
 - Modules: ES modules are enabled (`sourceType: module`).
 - Ignore: do not lint vendor/compiled/minified JS listed above.

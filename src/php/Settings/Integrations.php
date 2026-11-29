@@ -318,7 +318,10 @@ class Integrations extends PluginSettingsBase {
 				'label'   => 'Avada',
 				'type'    => 'checkbox',
 				'options' => [
-					'form' => __( 'Avada Form', 'hcaptcha-for-forms-and-more' ),
+					'form'      => __( 'Avada Form', 'hcaptcha-for-forms-and-more' ),
+					'login'     => __( 'User Login Form', 'hcaptcha-for-forms-and-more' ),
+					'lost_pass' => __( 'Lost Password Form', 'hcaptcha-for-forms-and-more' ),
+					'register'  => __( 'User Register Form', 'hcaptcha-for-forms-and-more' ),
 				],
 			],
 			'back_in_stock_notifier_status'  => [
@@ -344,8 +347,9 @@ class Integrations extends PluginSettingsBase {
 				'logo'    => 'svg',
 				'type'    => 'checkbox',
 				'options' => [
-					'contact' => __( 'Contact Form', 'hcaptcha-for-forms-and-more' ),
-					'login'   => __( 'Login Form', 'hcaptcha-for-forms-and-more' ),
+					'contact'   => __( 'Contact Form', 'hcaptcha-for-forms-and-more' ),
+					'login'     => __( 'Login Form', 'hcaptcha-for-forms-and-more' ),
+					'subscribe' => __( 'Subscribe Form', 'hcaptcha-for-forms-and-more' ),
 				],
 			],
 			'blocksy_status'                 => [
@@ -380,10 +384,12 @@ class Integrations extends PluginSettingsBase {
 				'label'   => 'Classified Listing',
 				'type'    => 'checkbox',
 				'options' => [
-					'contact'   => __( 'Contact Form', 'hcaptcha-for-forms-and-more' ),
-					'login'     => __( 'Login Form', 'hcaptcha-for-forms-and-more' ),
-					'lost_pass' => __( 'Lost Password Form', 'hcaptcha-for-forms-and-more' ),
-					'register'  => __( 'Register Form', 'hcaptcha-for-forms-and-more' ),
+					'contact'      => __( 'Contact Form', 'hcaptcha-for-forms-and-more' ),
+					'login'        => __( 'Login Form', 'hcaptcha-for-forms-and-more' ),
+					'listing'      => __( 'Listing Form', 'hcaptcha-for-forms-and-more' ),
+					'lost_pass'    => __( 'Lost Password Form', 'hcaptcha-for-forms-and-more' ),
+					'register'     => __( 'Register Form', 'hcaptcha-for-forms-and-more' ),
+					'report_abuse' => __( 'Report Abuse Form', 'hcaptcha-for-forms-and-more' ),
 				],
 			],
 			'coblocks_status'                => [
@@ -447,7 +453,9 @@ class Integrations extends PluginSettingsBase {
 				'label'   => 'Download Manager',
 				'type'    => 'checkbox',
 				'options' => [
-					'button' => __( 'Button', 'hcaptcha-for-forms-and-more' ),
+					'button'   => __( 'Button', 'hcaptcha-for-forms-and-more' ),
+					'login'    => __( 'Login Form', 'hcaptcha-for-forms-and-more' ),
+					'register' => __( 'Register Form', 'hcaptcha-for-forms-and-more' ),
 				],
 			],
 			'easy_digital_downloads_status'  => [
@@ -466,7 +474,7 @@ class Integrations extends PluginSettingsBase {
 				'logo'    => 'svg',
 				'type'    => 'checkbox',
 				'options' => [
-					'form'  => __( 'Form', 'hcaptcha-for-forms-and-more' ),
+					'form'  => __( 'Form and Atomic Form', 'hcaptcha-for-forms-and-more' ),
 					'login' => __( 'Login', 'hcaptcha-for-forms-and-more' ),
 				],
 			],
@@ -474,8 +482,9 @@ class Integrations extends PluginSettingsBase {
 				'label'   => 'Essential Addons',
 				'type'    => 'checkbox',
 				'options' => [
-					'login'    => __( 'Login', 'hcaptcha-for-forms-and-more' ),
-					'register' => __( 'Register', 'hcaptcha-for-forms-and-more' ),
+					'login'     => __( 'Login', 'hcaptcha-for-forms-and-more' ),
+					'lost_pass' => __( 'Lost Password', 'hcaptcha-for-forms-and-more' ),
+					'register'  => __( 'Register', 'hcaptcha-for-forms-and-more' ),
 				],
 			],
 			'essential_blocks_status'        => [
@@ -532,7 +541,8 @@ class Integrations extends PluginSettingsBase {
 				'logo'    => 'svg',
 				'type'    => 'checkbox',
 				'options' => [
-					'form' => __( 'Form', 'hcaptcha-for-forms-and-more' ),
+					'form'            => __( 'Form', 'hcaptcha-for-forms-and-more' ),
+					'donor_dashboard' => __( 'Donor Dashboard Email Access', 'hcaptcha-for-forms-and-more' ),
 				],
 			],
 			'gravity_status'                 => [
@@ -625,13 +635,23 @@ class Integrations extends PluginSettingsBase {
 					'login' => __( 'Login Form', 'hcaptcha-for-forms-and-more' ),
 				],
 			],
+			'mec_status'                     => [
+				'label'   => 'Modern Events Calendar',
+				'logo'    => 'svg',
+				'type'    => 'checkbox',
+				'options' => [
+					'booking' => __( 'Booking', 'hcaptcha-for-forms-and-more' ),
+					'fes'     => __( 'Frontend Event Submission', 'hcaptcha-for-forms-and-more' ),
+				],
+			],
 			'memberpress_status'             => [
 				'label'   => 'MemberPress',
 				'logo'    => 'svg',
 				'type'    => 'checkbox',
 				'options' => [
-					'login'    => __( 'Login Form', 'hcaptcha-for-forms-and-more' ),
-					'register' => __( 'Register Form', 'hcaptcha-for-forms-and-more' ),
+					'login'     => __( 'Login Form', 'hcaptcha-for-forms-and-more' ),
+					'lost_pass' => __( 'Forgot Password Form', 'hcaptcha-for-forms-and-more' ),
+					'register'  => __( 'Register Form', 'hcaptcha-for-forms-and-more' ),
 				],
 			],
 			'metform_status'                 => [
@@ -729,7 +749,11 @@ class Integrations extends PluginSettingsBase {
 				'label'   => 'Support Candy',
 				'type'    => 'checkbox',
 				'options' => [
-					'form' => __( 'Form', 'hcaptcha-for-forms-and-more' ),
+					'form'     => __( 'Form', 'hcaptcha-for-forms-and-more' ),
+					'login'    => __( 'Portal Login', 'hcaptcha-for-forms-and-more' ),
+					'register' => __( 'Portal Registration', 'hcaptcha-for-forms-and-more' ),
+					'profile'  => __( 'Profile Form', 'hcaptcha-for-forms-and-more' ),
+					'upload'   => __( 'File Upload', 'hcaptcha-for-forms-and-more' ),
 				],
 			],
 			'theme_my_login_status'          => [
@@ -788,6 +812,7 @@ class Integrations extends PluginSettingsBase {
 					'lost_pass'          => __( 'Lost Password Form', 'hcaptcha-for-forms-and-more' ),
 					'order_tracking'     => __( 'Order Tracking Form', 'hcaptcha-for-forms-and-more' ),
 					'order_withdrawal'   => __( 'Order Withdrawal Form', 'hcaptcha-for-forms-and-more' ),
+					'order_pay'          => __( 'Pay for Order Form', 'hcaptcha-for-forms-and-more' ),
 					'register'           => __( 'Register Form', 'hcaptcha-for-forms-and-more' ),
 				],
 			],
@@ -840,7 +865,10 @@ class Integrations extends PluginSettingsBase {
 				'label'   => 'WPForo',
 				'type'    => 'checkbox',
 				'options' => [
+					'login'     => __( 'Login Form', 'hcaptcha-for-forms-and-more' ),
+					'lost_pass' => __( 'Lost Password Form', 'hcaptcha-for-forms-and-more' ),
 					'new_topic' => __( 'New Topic Form', 'hcaptcha-for-forms-and-more' ),
+					'register'  => __( 'Register Form', 'hcaptcha-for-forms-and-more' ),
 					'reply'     => __( 'Reply Form', 'hcaptcha-for-forms-and-more' ),
 				],
 			],
@@ -1641,8 +1669,21 @@ class Integrations extends PluginSettingsBase {
 			return $permission_error;
 		}
 
-		$theme   = $activate ? $entity_name : $new_theme;
-		$theme   = $theme ?: $this->get_default_theme();
+		$theme = $activate ? $entity_name : $new_theme;
+		$theme = $theme ?: $this->get_default_theme();
+
+		if (
+			is_multisite() &&
+			! current_user_can( 'manage_network_themes' ) &&
+			wp_get_theme()->get_stylesheet() !== $theme &&
+			! wp_get_theme( $theme )->is_allowed()
+		) {
+			return new WP_Error(
+				'not_allowed',
+				__( 'This theme is not allowed on this site.', 'hcaptcha-for-forms-and-more' )
+			);
+		}
+
 		$plugins = $this->get_dependency_manager()->get_additional_dependencies( $theme );
 
 		return $plugins ? $this->get_plugin_activation_error() : null;
