@@ -40,7 +40,7 @@
     "ext-fileinfo": "*",
     "ext-mysqli": "*",
     "10up/wp_mock": "^1.1.1",
-    "antecedent/patchwork": "^2.2.3",
+    "antecedent/patchwork": "^2.2.4",
     "behat/gherkin": "<=v4.12.0",
     "codeception/codeception": "4.2.2 - 5.3.5",
     "codeception/module-db": "1.2.0 - 3.2.2",
@@ -48,6 +48,8 @@
     "lucatume/function-mocker": "^2.0.0",
     "lucatume/wp-browser": "3.7.19 - 4.7.1",
     "squizlabs/php_codesniffer": "^3.13.5",
+    "symfony/filesystem": "^5.4.56 || ^6.4.50 || ^7.4.23",
+    "symfony/yaml": "^5.4.56 || ^6.4.50 || ^7.4.23",
     "phpcompatibility/php-compatibility": "^9.3.5",
     "phpcompatibility/phpcompatibility-wp": "^2.1.8",
     "wp-coding-standards/wpcs": "^3.4.1"

@@ -9,10 +9,12 @@ describe( 'hCaptcha Brizy', () => {
 	let ajaxPrefilterCallback;
 	let originalAjaxPrefilter;
 	let helperMock;
+	let fetchListeners;
 
 	function loadBrizy() {
 		jest.resetModules();
 		helperMock = {
+			installFetchEvents: jest.fn(),
 			getHCaptchaData: jest.fn( () => ( {
 				'h-captcha-response': 'response-token',
 				'hcaptcha-widget-id': 'widget-id',
@@ -31,13 +33,16 @@ describe( 'hCaptcha Brizy', () => {
 			ajaxPrefilterCallback = callback;
 		} );
 
-		document.body.innerHTML = '<form class="brz-form"></form>';
+		document.body.innerHTML = '<form class="brz-form"><div class="h-captcha"></div></form>';
+		global.wp = { hooks: { addFilter: jest.fn() } };
 		window.hCaptchaBindEvents = jest.fn();
 		window.hCaptchaFST = {
 			getToken: jest.fn(),
 		};
 
+		const addListener = jest.spyOn( window, 'addEventListener' );
 		require( '../../../assets/js/hcaptcha-brizy.js' );
+		fetchListeners = addListener.mock.calls.filter( ( [ name ] ) => name.startsWith( 'hCaptchaFetch:' ) );
 	}
 
 	beforeEach( () => {
@@ -47,12 +52,35 @@ describe( 'hCaptcha Brizy', () => {
 
 	afterEach( () => {
 		$( document ).off( 'ajaxComplete' );
+		fetchListeners.forEach( ( [ name, listener ] ) => window.removeEventListener( name, listener ) );
 		$.ajaxPrefilter = originalAjaxPrefilter;
 		jest.dontMock( '../../../assets/js/hcaptcha-helper.js' );
 		document.body.innerHTML = '';
 		delete window.hCaptchaBindEvents;
 		delete window.hCaptchaFST;
+		delete global.wp;
 		jest.restoreAllMocks();
+	} );
+
+	test( 'selects Brizy submit buttons without an explicit type', () => {
+		const [ hook, , addSelector ] = wp.hooks.addFilter.mock.calls[ 0 ];
+		const form = document.querySelector( '.brz-form' );
+		form.innerHTML = '<button class="brz-btn-submit">Send</button>';
+
+		expect( hook ).toBe( 'hcaptcha.submitButtonSelector' );
+		expect( form.querySelector( addSelector( '[type="submit"]' ) ) ).toBe( form.firstElementChild );
+	} );
+
+	test( 'excludes Brizy field wrappers from honeypot placement', () => {
+		const [ hook, , filterInputs ] = wp.hooks.addFilter.mock.calls[ 1 ];
+		document.body.innerHTML = `
+			<form class="brz-form"><div class="brz-forms2__item"><textarea></textarea></div></form>
+			<form><input></form>
+		`;
+		const [ textarea, input ] = document.querySelectorAll( 'textarea, input' );
+
+		expect( hook ).toBe( 'hcaptcha.honeypotInputs' );
+		expect( filterInputs( [ textarea, input ] ) ).toEqual( [ input ] );
 	} );
 
 	test( 'ignores non-Brizy ajax actions', () => {
@@ -93,9 +121,7 @@ describe( 'hCaptcha Brizy', () => {
 		const fields = JSON.parse( data.get( 'data' ) );
 
 		expect( helperMock.getHCaptchaData ).toHaveBeenCalledWith(
-			expect.objectContaining( {
-				length: 1,
-			} ),
+			document.querySelector( '.brz-form' ),
 			'hcaptcha_brizy_nonce',
 		);
 		expect( fields ).toEqual(
@@ -108,6 +134,11 @@ describe( 'hCaptcha Brizy', () => {
 				{
 					name: 'h-captcha-response',
 					value: 'response-token',
+					required: false,
+				},
+				{
+					name: 'hcaptcha-widget-id',
+					value: 'widget-id',
 					required: false,
 				},
 				{
@@ -176,6 +207,31 @@ describe( 'hCaptcha Brizy', () => {
 
 		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
 		expect( window.hCaptchaFST.getToken ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'adds captcha data from the submitted Brizy form to its fetch request', () => {
+		document.body.innerHTML = `
+			<form class="brz-form" data-brz-form-id="first"><div class="h-captcha"></div></form>
+			<form class="brz-form" data-brz-form-id="second"><div class="h-captcha"></div></form>
+		`;
+		const body = new FormData();
+		body.set( 'form_id', 'second' );
+		body.set( 'data', '[]' );
+		const detail = { args: [ '/wp-admin/admin-ajax.php?action=brizy_submit_form', { body } ] };
+
+		window.dispatchEvent( new CustomEvent( 'hCaptchaFetch:before', { detail } ) );
+		expect( helperMock.getHCaptchaData ).toHaveBeenCalledWith(
+			document.querySelector( '[data-brz-form-id="second"]' ),
+			'hcaptcha_brizy_nonce',
+		);
+		expect( JSON.parse( body.get( 'data' ) ) ).toContainEqual( {
+			name: 'h-captcha-response',
+			value: 'response-token',
+			required: false,
+		} );
+
+		window.dispatchEvent( new CustomEvent( 'hCaptchaFetch:complete', { detail } ) );
+		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
 	} );
 
 	test( 'ignores unrelated AJAX requests', () => {

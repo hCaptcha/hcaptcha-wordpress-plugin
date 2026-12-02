@@ -29,23 +29,35 @@ const fluentForm = window.hCaptchaFluentForm || ( function( document, window, $ 
 					return;
 				}
 
-				$hCaptchaWrap.find( '.ff_card_head h5' )
-					.html( HCaptchaFluentFormObject.noticeLabel ).css( 'display', 'block' );
-				$hCaptchaWrap.find( '.ff_card_head p' ).first()
-					.html( HCaptchaFluentFormObject.noticeDescription ).css( 'display', 'block' );
+				const $label = $hCaptchaWrap.find( '.ff_card_head h5' );
+				const $description = $hCaptchaWrap.find( '.ff_card_head p' ).first();
+
+				if ( ! $label.data( 'hcaptchaNotice' ) ) {
+					$label.html( HCaptchaFluentFormObject.noticeLabel );
+					$label.data( 'hcaptchaNotice', true );
+				}
+
+				$label.css( 'display', 'block' );
+
+				if ( ! $description.data( 'hcaptchaNotice' ) ) {
+					$description.html( HCaptchaFluentFormObject.noticeDescription );
+					$description.data( 'hcaptchaNotice', true );
+				}
+
+				$description.css( 'display', 'block' );
+
+				$hCaptchaWrap.find( 'input, button' ).prop( 'disabled', true );
 			};
 
 			const observeHCaptchaWrap = ( mutationList ) => {
 				for ( const mutation of mutationList ) {
-					[ ...mutation.addedNodes ].map( ( node ) => {
-						if ( ! ( node.classList !== undefined && node.classList.contains( 'ff_hcaptcha_wrap' ) ) ) {
-							return node;
-						}
-
+					if ( [ ...mutation.addedNodes ].some( ( node ) =>
+						node.matches?.( '.ff_hcaptcha_wrap, .ff_hcaptcha_wrap input, .ff_hcaptcha_wrap button' ) ||
+							node.querySelector?.( '.ff_hcaptcha_wrap, .ff_hcaptcha_wrap input, .ff_hcaptcha_wrap button' ),
+					) ) {
 						updateHCaptchaWrap();
-
-						return node;
-					} );
+						return;
+					}
 				}
 			};
 

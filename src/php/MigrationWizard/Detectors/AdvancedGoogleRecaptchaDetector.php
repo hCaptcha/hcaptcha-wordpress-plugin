@@ -26,7 +26,7 @@ class AdvancedGoogleRecaptchaDetector extends AbstractDetector {
 	/**
 	 * Surface map: a plugin option key => normalized surface id.
 	 */
-	private const SURFACE_MAP = [
+	public const SURFACE_MAP = [
 		'captcha_show_wp_comment'       => 'wp_comment',
 		'captcha_show_login'            => 'wp_login',
 		'captcha_show_wp_lost_password' => 'wp_lost_password',

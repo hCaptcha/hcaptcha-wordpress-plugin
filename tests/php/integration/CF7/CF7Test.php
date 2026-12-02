@@ -268,6 +268,46 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 		];
 	}
 
+	/**
+	 * Shortcodes in submitted form values must not be executed.
+	 */
+	public function test_wpcf7_shortcode_does_not_execute_form_values(): void {
+		update_option(
+			'hcaptcha_settings',
+			[
+				'site_key'   => General::MODE_TEST_PUBLISHER_SITE_KEY,
+				'cf7_status' => [ 'embed' ],
+			]
+		);
+
+		hcaptcha()->init_hooks();
+
+		$executions = 0;
+		add_shortcode(
+			'hcap-cf7-probe',
+			static function () use ( &$executions ): string {
+				++$executions;
+
+				return 'executed';
+			}
+		);
+
+		$output = '<form><textarea name="message">[hcap-cf7-probe]</textarea>' .
+			'<input value="[hcap-cf7-probe]">' .
+			'[cf7-hcaptcha][cf7-hcaptcha class:second]</form>';
+
+		try {
+			$actual = ( new CF7() )->wpcf7_shortcode( $output, 'contact-form-7', [ 'id' => 177 ], [] );
+		} finally {
+			remove_shortcode( 'hcap-cf7-probe' );
+		}
+
+		self::assertSame( 0, $executions );
+		self::assertStringContainsString( '<textarea name="message">[hcap-cf7-probe]</textarea>', $actual );
+		self::assertStringContainsString( '<input value="[hcap-cf7-probe]">', $actual );
+		self::assertSame( 2, substr_count( $actual, 'data-name="hcap-cf7"' ) );
+	}
+
 
 	/**
 	 * Test wpcf7_shortcode() with built-in form interaction.

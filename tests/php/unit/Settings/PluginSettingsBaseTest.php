@@ -96,7 +96,7 @@ class PluginSettingsBaseTest extends HCaptchaTestCase {
 	public function test_menu_title_in_tabs_mode(): void {
 		$plugin_url = 'http://test.test/wp-content/plugins/hcaptcha-wordpress-plugin';
 		$menu_title = 'hCaptcha';
-		$icon       = "<img class=\"kagg-settings-menu-image\" src=\"$plugin_url/assets/images/hcaptcha-icon.svg\" alt=\"hCaptcha icon\">";
+		$icon       = "<img class=\"kagg-settings-menu-image\" src=\"$plugin_url/assets/images/hcaptcha-menu-outline-inactive.svg\" alt=\"hCaptcha icon\">";
 		$subject    = Mockery::mock( PluginSettingsBase::class )->makePartial();
 		$subject->shouldAllowMockingProtectedMethods();
 		$constant = FunctionMocker::replace( 'constant', $plugin_url );

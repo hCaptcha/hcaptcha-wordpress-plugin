@@ -5,8 +5,10 @@
  * @package HCaptcha\Tests
  */
 
-// phpcs:ignore Generic.Commenting.DocComment.MissingShort
+// phpcs:disable Generic.Commenting.DocComment.MissingShort
+/** @noinspection PhpUndefinedNamespaceInspection */
 /** @noinspection PhpUndefinedClassInspection */
+// phpcs:enable Generic.Commenting.DocComment.MissingShort
 
 namespace HCaptcha\Tests\Integration\EventsManager;
 
@@ -15,6 +17,7 @@ use EM_Event;
 use EM_Notices;
 use EM_Person;
 use EM_Ticket;
+use EM\Archetypes;
 use HCaptcha\EventsManager\Booking;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
@@ -104,6 +107,8 @@ class NativeBookingDispatchTest extends HCaptchaPluginWPTestCase {
 			self::$native_capabilities = $GLOBALS['em_capabilities_array'];
 		}
 
+		// WordPress test isolation clears post types registered during plugin bootstrap.
+		Archetypes::register_post_types();
 		$GLOBALS['em_capabilities_array'] = self::$native_capabilities;
 		$this->prepare_native_tables();
 

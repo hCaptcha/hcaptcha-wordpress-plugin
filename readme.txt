@@ -1,10 +1,10 @@
 === hCaptcha for WP ===
 Contributors: hcaptcha, kaggdesign
 Tags: captcha, hcaptcha, recaptcha, antispam, spam
-Requires at least: 6.0
-Tested up to: 7.1
+Requires at least: 6.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 5.5.0
+Stable tag: 5.6.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -88,19 +88,19 @@ To use this plugin, install it and enter your sitekey and secret in the Settings
 
 == Screenshots ==
 
-1. Login page with hCaptcha widget.
-2. Login page with hCaptcha challenge.
+1. hCaptcha on a Contact Form 7 form.
+2. Select a Contact Form 7 reCAPTCHA integration in the Migration Wizard.
 3. Protected content.
 4. WooCommerce Login/Register page.
-5. Contact Form 7 with hCaptcha.
-6. Contact Form 7 live form in the admin editor.
-7. Elementor Pro Form.
-8. Elementor Pro Form in admin editor.
+5. Contact Form 7 live form in the admin editor.
+6. WordPress login protected by hCaptcha.
+7. Elementor Pro Form in admin editor.
+8. hCaptcha on an Elementor Pro form.
 9. General settings page.
 10. Anti-Spam settings page.
-11. Integrations' settings page.
+11. Choose which forms to protect in the Integrations tab.
 12. Activating plugin from the Integrations' settings page.
-13. Migration Wizard scan results on the Tools settings page.
+13. An hCaptcha challenge on the WordPress login page.
 14. (Optional) Local Forms statistics.
 15. (Optional) Local Events statistics.
 
@@ -124,6 +124,10 @@ For non-standard cases, you can use the `[hcaptcha]` shortcode provided by the p
 For example, we support Contact Forms 7 automatically. However, sometimes a theme can modify the form. In this case, you can manually add the `[cf7-hcaptcha]` shortcode to the CF7 form.
 
 To make hCaptcha work, the shortcode must be inside the <form ...> ... </form> tag.
+
+= How do I add hCaptcha to an Elementor Pro form? =
+
+Enable Elementor Pro → Form and Atomic Form on the Settings → hCaptcha → Integrations page. In the Elementor editor, add a field to a regular Form widget and set its Type to hCaptcha. For an Atomic Form, drag the hCaptcha element from the Atomic Form group into the form. Save the page. Add hCaptcha to each form you want to protect; it is not inserted automatically.
 
 = How do I migrate from reCAPTCHA or Turnstile? =
 
@@ -242,7 +246,7 @@ curl --globoff -u "USER:APP_PASSWORD" \
 
 ** 4. Import plugin settings **
 
-Import settings from a JSON file path on the server. Use `allow_keys` to apply the keys block and `dry_run` to validate without saving.
+Import settings from a JSON file path with WP-CLI or send the exported settings payload in a REST request. Use `allow_keys` to apply the keys block and `dry_run` to validate without saving.
 
 Using WP-CLI:
 
@@ -253,8 +257,10 @@ wp ability run hcaptcha/import-settings --allow_keys --dry-run=false --user=igor
 Using REST API (authenticated):
 
 `
-curl --globoff -u "USER:APP_PASSWORD" \
-"https://example.com/wp-json/wp-abilities/v1/abilities/hcaptcha/import-settings/run?input[input_file]=%2Fpath%2Fto%2Fhcaptcha-settings.json&input[allow_keys]=1&input[dry_run]=0"
+curl -u "USER:APP_PASSWORD" \
+  -H "Content-Type: application/json" \
+  -d '{"input":{"payload":{"meta":{"plugin":"hCaptcha for WP","schema_version":"1.0"},"settings":{"theme":"light"}},"dry_run":true}}' \
+  "https://example.com/wp-json/wp-abilities/v1/abilities/hcaptcha/import-settings/run"
 `
 
 = WP-CLI commands for exporting and importing settings =
@@ -638,7 +644,9 @@ WordPress Core
 
 WooCommerce
 `$source: 'woocommerce/woocommerce.php'`
-`$form_id: 'checkout', 'login', 'lost_password', 'order_tracking', or 'register'`
+`$form_id: 'checkout', 'login', 'lost_password', 'order_pay', 'order_tracking', or 'register'`
+
+Enable **WooCommerce → Pay for Order Form** in the Integrations tab to protect payment links for existing orders. The same setting covers Store API payments to `POST /wc/store/v1/checkout/{id}`. Custom storefronts using this endpoint must copy `hcaptcha-widget-id`, `h-captcha-response`, `hcaptcha_wc_order_pay_nonce`, and any enabled anti-spam fields from the rendered payment form into the top level of the request body.
 
 Below is an example of how to skip the hCaptcha widget on a Gravity Form with id = 1.
 
@@ -732,13 +740,15 @@ add_filter( 'hcap_delay_api_selector', static function ( $delay_api_selector ) {
 
 = How can I delay the hCaptcha API script until a custom event? =
 
-Developers can use the `hcap_delay_api_event` filter to opt into event-based API loading.
+Supported integrations such as Events Manager already delay the API until the visitor interacts with a protected form. Developers can use the `hcap_delay_api_event` filter to control this behavior.
 
-Return `true` to use the built-in trigger. It loads the API after pointer or keyboard interaction with a protected HTML form. Tab navigation into the form is supported, while programmatic focus is ignored. This works with WordPress core login, lost password, and registration forms, Jetpack forms, and other integrations that render hCaptcha inside a form.
+Return `true` to use the built-in trigger. It loads the API after pointer or keyboard interaction with a protected form. Tab navigation into the form is supported, while programmatic focus is ignored. The trigger also supports forms built with containers, such as Back In Stock Notifier and Simple Download Monitor.
 
 `
 add_filter( 'hcap_delay_api_event', '__return_true' );
 `
+
+Return `false` to use the usual API delay setting on pages where form-interaction loading is enabled by default.
 
 Non-empty strings remain custom event names. In that mode, hCaptcha waits for `hCaptchaBeforeAPI`, then listens for the returned event on `document`. The integration is responsible for dispatching the event:
 
@@ -995,7 +1005,7 @@ For developers, ordinary calls to `hcap_send_plugin_stats` require Statistics to
 * Download Manager Form
 * Droit Dark Mode
 * Easy Digital Downloads Checkout, Login, Lost Password, and Register Forms
-* Elementor Pro Form and Login Form
+* Elementor Pro Form, Atomic Form, and Login Form
 * Essential Addons for Elementor Login and Register Forms
 * Essential Blocks Form
 * Events Manager Booking Form
@@ -1016,6 +1026,7 @@ For developers, ordinary calls to `hcap_send_plugin_stats` require Statistics to
 * Maintenance Login Form
 * MemberPress Login and Register Forms
 * MetForm
+* Modern Events Calendar Pro Booking Form
 * Ninja Forms
 * Otter Blocks Forms
 * Passster Protection Form
@@ -1034,7 +1045,7 @@ For developers, ordinary calls to `hcap_send_plugin_stats` require Statistics to
 * Ultimate Addons for Elementor Login and Register Forms
 * Ultimate Member Login, Lost Password, and Member Register Forms
 * UsersWP Forgot Password, Login, and Register Forms
-* WooCommerce Login, Registration, Lost Password, Checkout, Order Tracking, and Order Withdrawal Forms
+* WooCommerce Login, Registration, Lost Password, Checkout, Pay for Order, Order Tracking, and Order Withdrawal Forms
 * WooCommerce Germanized Return Request Form
 * WooCommerce Wishlist Form
 * Wordfence Security Login Form
@@ -1063,6 +1074,56 @@ Instructions for popular native integrations are below:
 * [WPForms native integration: instructions to enable hCaptcha](https://wpforms.com/docs/how-to-set-up-and-use-hcaptcha-in-wpforms)
 
 == Changelog ==
+
+= 5.6.0 =
+* Raised the minimum required WordPress version to 6.1.
+* Added Elementor Pro Atomic Form support with a manually placed hCaptcha element.
+* Added compatibility with All-In-One Security (AIOS).
+* Added compatibility with the CF7 Apps hCaptcha module.
+* Added compatibility with PHP 8.6.
+* Added hCaptcha verification results to the Gravity Forms debug log.
+* Added reCAPTCHA and Turnstile migration detection for Avada and Quform forms, and reCAPTCHA detection for Brizy and Password Protected.
+* Added Divi, Extra, and Divi Builder reCAPTCHA detection for Divi 4 contact and email opt-in forms and Divi 5 contact forms to the Migration Wizard.
+* Added migration detection for 22 integrations.
+* Added hCaptcha to the Easy Digital Downloads checkout block.
+* Added optional hCaptcha protection for WooCommerce payment links and Store API payments for existing orders.
+* Added hCaptcha coverage for additional forms in Avada, Essential Addons, Beaver Builder, Download Manager, GiveWP, MemberPress, Simple Download Monitor, wpForo, SupportCandy, and Classified Listing.
+* Added Modern Events Calendar Pro booking and frontend event submission form support.
+* Added Modern Events Calendar Pro reCAPTCHA and MTCaptcha detection to the Migration Wizard.
+* Added notices and locked native hCaptcha settings for 16 integrations when their hCaptcha integrations are enabled.
+* Enabled form-interaction API loading by default in 29 more integrations.
+* Expanded migration detection for Avada, Beaver Builder, Classified Listing, Download Manager, Easy Digital Downloads, Essential Addons, GiveWP, SupportCandy, and wpForo.
+* Improved migration detection for existing reCAPTCHA and Turnstile integrations by checking active protection settings and configured keys.
+* Limited wizard application to forms confirmed by the saved site scan.
+* Preserved native MEC CAPTCHA on forms not selected for hCaptcha.
+* Kept minimum submit time protection active on supported forms when the honeypot is disabled.
+* Prevented duplicate GiveWP PayPal verification grants from emitting database errors during AJAX requests.
+* Prevented duplicate CAPTCHA checks on classic WooCommerce checkout login and on My Account pages where hCaptcha protects all displayed login and registration forms.
+* Avoided a JavaScript error when a form was removed before password manager detection completed.
+* Fixed a jQuery Migrate deprecation warning in the wpForo integration on WordPress 7.2.
+* Fixed Abilities API compatibility with WordPress 7.2.
+* Fixed the contrast of the inactive hCaptcha admin menu icon on WordPress 7.2.
+* Fixed the JQMIGRATE `readonly` warning and prevented other JQMIGRATE messages from appearing as hCaptcha errors on the General settings page.
+* Fixed Gravity Forms Advanced Honeypot rejecting AJAX submissions when hCaptcha added a relative referrer field.
+* Fixed DNS prefetch to target the hCaptcha API script host, including custom API URLs.
+* Fixed delayed API loading when typing in iframe editors in Asgaros Forum, SupportCandy, and wpForo.
+* Fixed hCaptcha verification for Brizy fetch submissions and Passster REST unlock forms.
+* Fixed missing hCaptcha widgets in Icegram Express forms with customized submit buttons.
+* Fixed hCaptcha placement in MailPoet subscription forms, including popups, and AJAX submissions when the same form appears twice.
+* Fixed an AutoVerify error that prevented MetaSlider from saving slideshow changes.
+* Fixed Otter Forms requiring a second CAPTCHA when hCaptcha replaces Turnstile or reCAPTCHA.
+* Fixed missing hCaptcha widgets on Download Manager cards and incorrect download URLs when link masking is disabled.
+* Fixed first-click API loading in iframe editors and on direct Simple Download Monitor downloads.
+* Fixed inline Passster unlock signatures and wpDiscuz subscription verification.
+* Fixed hCaptcha submission for SupportCandy registration, profiles, and ticket attachments.
+* Fixed hCaptcha submission and validation retries for Classified Listing forms.
+* Fixed password recovery in Easy Digital Downloads when WordPress password recovery protection is enabled.
+* Fixed Wordfence migration surface mapping.
+* Fixed Wordfence Login Security rejecting hCaptcha-protected WordPress logins when Wordfence reCAPTCHA was enabled, including logins with two-factor authentication.
+* Fixed login retries after an incorrect password by refreshing hCaptcha on the submitted form.
+* Fixed the Migration Wizard failing on the first use of an integration and leaving only some of the selected forms enabled.
+* Fixed migration of hCaptcha keys and enabled forms when updating directly from 1.19.0.
+* Fixed server-side hCaptcha verification for Divi 5 contact forms.
 
 = 5.5.0 =
 * Added compatibility with Contact Form 7 6.2.0.

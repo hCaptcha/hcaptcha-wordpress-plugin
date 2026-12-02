@@ -17,6 +17,41 @@ use HCaptcha\MigrationWizard\DetectionResult;
  * Options stored in: 'cfturnstile_*' individual options.
  */
 class SimpleTurnstileDetector extends AbstractDetector {
+	/**
+	 * Native toggle option to protected surface mapping.
+	 */
+	public const TOGGLE_MAP = [
+		'cfturnstile_login'            => 'wp_login',
+		'cfturnstile_register'         => 'wp_register',
+		'cfturnstile_reset'            => 'wp_lost_password',
+		'cfturnstile_comment'          => 'wp_comment',
+		'cfturnstile_bbpress_create'   => 'bbpress_new_topic',
+		'cfturnstile_bbpress_reply'    => 'bbpress_reply',
+		'cfturnstile_bp_register'      => 'buddypress_registration',
+		'cfturnstile_cf7_all'          => [ 'cf7_form', 'cf7_embed' ],
+		'cfturnstile_edd_checkout'     => 'edd_checkout',
+		'cfturnstile_edd_login'        => 'edd_login',
+		'cfturnstile_edd_register'     => 'edd_register',
+		'cfturnstile_elementor'        => 'elementor_form',
+		'cfturnstile_fluent'           => 'fluent_form',
+		'cfturnstile_formidable'       => 'formidable_form',
+		'cfturnstile_forminator'       => 'forminator_form',
+		'cfturnstile_gravity'          => [ 'gravity_form', 'gravity_embed' ],
+		'cfturnstile_jetpack'          => 'jetpack_form',
+		'cfturnstile_kadence'          => [ 'kadence_form', 'kadence_advanced' ],
+		'cfturnstile_mailpoet'         => 'mailpoet_form',
+		'cfturnstile_mepr_login'       => 'memberpress_login',
+		'cfturnstile_mepr_register'    => 'memberpress_register',
+		'cfturnstile_um_login'         => 'ultimate_member_login',
+		'cfturnstile_um_password'      => 'ultimate_member_password',
+		'cfturnstile_um_register'      => 'ultimate_member_register',
+		'cfturnstile_woo_login'        => 'wc_login',
+		'cfturnstile_woo_register'     => 'wc_register',
+		'cfturnstile_woo_checkout'     => 'wc_checkout',
+		'cfturnstile_woo_checkout_pay' => 'wc_checkout',
+		'cfturnstile_woo_reset'        => 'wc_lost_password',
+		'cfturnstile_wpforms'          => [ 'wpforms_form', 'wpforms_embed' ],
+	];
 
 	/**
 	 * Get the source plugin slug.
@@ -51,46 +86,17 @@ class SimpleTurnstileDetector extends AbstractDetector {
 	 * @return DetectionResult[]
 	 */
 	public function detect(): array {
+		if ( ! get_option( 'cfturnstile_key' ) || ! get_option( 'cfturnstile_secret' ) ) {
+			return [];
+		}
+
 		$results = [];
 
 		// Check individual toggle options.
-		$toggle_map = [
-			'cfturnstile_login'            => 'wp_login',
-			'cfturnstile_register'         => 'wp_register',
-			'cfturnstile_reset'            => 'wp_lost_password',
-			'cfturnstile_comment'          => 'wp_comment',
-			'cfturnstile_bbpress_create'   => 'bbpress_new_topic',
-			'cfturnstile_bbpress_reply'    => 'bbpress_reply',
-			'cfturnstile_bp_register'      => 'buddypress_registration',
-			'cfturnstile_cf7_all'          => [ 'cf7_form', 'cf7_embed' ],
-			'cfturnstile_edd_checkout'     => 'edd_checkout',
-			'cfturnstile_edd_login'        => 'edd_login',
-			'cfturnstile_edd_register'     => 'edd_register',
-			'cfturnstile_elementor'        => 'elementor_form',
-			'cfturnstile_fluent'           => 'fluent_form',
-			'cfturnstile_formidable'       => 'formidable_form',
-			'cfturnstile_forminator'       => 'forminator_form',
-			'cfturnstile_gravity'          => [ 'gravity_form', 'gravity_embed' ],
-			'cfturnstile_jetpack'          => 'jetpack_form',
-			'cfturnstile_kadence'          => [ 'kadence_form', 'kadence_advanced' ],
-			'cfturnstile_mailpoet'         => 'mailpoet_form',
-			'cfturnstile_mepr_login'       => 'memberpress_login',  // Always off. Turnstile maps it to the cfturnstile_login.
-			'cfturnstile_mepr_register'    => 'memberpress_register',
-			'cfturnstile_um_login'         => 'ultimate_member_login',
-			'cfturnstile_um_password'      => 'ultimate_member_password',
-			'cfturnstile_um_register'      => 'ultimate_member_register',
-			'cfturnstile_woo_login'        => 'wc_login',
-			'cfturnstile_woo_register'     => 'wc_register',
-			'cfturnstile_woo_checkout'     => 'wc_checkout',
-			'cfturnstile_woo_checkout_pay' => 'wc_checkout',
-			'cfturnstile_woo_reset'        => 'wc_lost_password',
-			'cfturnstile_wpforms'          => [ 'wpforms_form', 'wpforms_embed' ],
-		];
+		foreach ( self::TOGGLE_MAP as $option_key => $surface_ids ) {
+			$value = get_option( $option_key, '' );
 
-		foreach ( $toggle_map as $option_key => $surface_ids ) {
 			foreach ( (array) $surface_ids as $surface_id ) {
-				$value = get_option( $option_key, '' );
-
 				if ( '1' === (string) $value || 'on' === (string) $value ) {
 					// Avoid duplicates from the array-based detection above.
 					$already_found = false;

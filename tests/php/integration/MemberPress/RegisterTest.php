@@ -56,9 +56,10 @@ class RegisterTest extends HCaptchaWPTestCase {
 
 		$expected = $this->get_hcap_form(
 			[
-				'action' => 'hcaptcha_memberpress_register',
-				'name'   => 'hcaptcha_memberpress_register_nonce',
-				'id'     => [
+				'action'         => 'hcaptcha_memberpress_register',
+				'name'           => 'hcaptcha_memberpress_register_nonce',
+				'hcaptcha_class' => 'h-captcha hcaptcha-api-delayed',
+				'id'             => [
 					'source'  => [ 'memberpress/memberpress.php' ],
 					'form_id' => 'register',
 				],

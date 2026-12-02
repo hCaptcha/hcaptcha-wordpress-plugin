@@ -87,6 +87,7 @@ class UninstallFileTest extends HCaptchaWPTestCase {
 		update_option( $auto_verify_name, [ 'form registration' ], false );
 		set_transient( AutoVerify::TRANSIENT, [ 'form registration' ] );
 		update_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME, $migrated_versions );
+		update_option( Migrations::LEGACY_OPTIONS_CHECKED, '1' );
 		$login_attempts->increment( $login_address, time(), MINUTE_IN_SECONDS );
 
 		$table_name      = 'hcaptcha_events';
@@ -149,6 +150,7 @@ class UninstallFileTest extends HCaptchaWPTestCase {
 		self::assertSame( [ 'form registration' ], get_transient( AutoVerify::TRANSIENT ) );
 		self::assertSame( 1, $login_attempts->read( $login_address, time() ) );
 		self::assertSame( $migrated_versions, get_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME ) );
+		self::assertSame( '1', get_option( Migrations::LEGACY_OPTIONS_CHECKED ) );
 
 		$settings = [ 'cleanup_on_uninstall' => [ 'on' ] ];
 
@@ -171,6 +173,7 @@ class UninstallFileTest extends HCaptchaWPTestCase {
 		self::assertFalse( get_transient( AutoVerify::TRANSIENT ) );
 		self::assertSame( 0, $login_attempts->read( $login_address, time() ) );
 		self::assertFalse( get_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME ) );
+		self::assertFalse( get_option( Migrations::LEGACY_OPTIONS_CHECKED ) );
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $full_table_name ) );

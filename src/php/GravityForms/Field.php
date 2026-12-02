@@ -5,6 +5,9 @@
  * @package hcaptcha-wp
  */
 
+// phpcs:ignore Generic.Commenting.DocComment.MissingShort
+/** @noinspection PhpUndefinedClassInspection */
+
 namespace HCaptcha\GravityForms;
 
 use GF_Field;
@@ -71,6 +74,7 @@ class Field extends GF_Field {
 	 * Init class.
 	 *
 	 * @return void
+	 * @noinspection PhpDynamicFieldDeclarationInspection
 	 */
 	private function init(): void {
 		if ( ! hcaptcha()->settings()->is( 'gravity_status', 'embed' ) ) {
@@ -202,11 +206,12 @@ class Field extends GF_Field {
 	 * @param mixed $entry Entry.
 	 *
 	 * @return string
-	 * @noinspection PhpCastIsUnnecessaryInspection
 	 * @noinspection PhpUnusedParameterInspection
 	 * @noinspection PhpMissingParamTypeInspection
 	 * @noinspection PhpMissingReturnTypeInspection
 	 * @noinspection ReturnTypeCanBeDeclaredInspection
+	 * @noinspection PhpUndefinedMethodInspection
+	 * @noinspection PhpUndefinedFieldInspection
 	 */
 	public function get_field_input( $form, $value = '', $entry = null ) {
 		$form_id         = (int) $form['id'];
@@ -218,9 +223,11 @@ class Field extends GF_Field {
 		$tabindex        = GFCommon::$tab_index > 0 ? GFCommon::$tab_index++ : 0;
 		$tabindex        = 'invisible' === $hcaptcha_size ? -1 : $tabindex;
 		$args            = [
-			'action' => Base::ACTION,
-			'name'   => Base::NONCE,
-			'id'     => [
+			'action'        => Base::ACTION,
+			'name'          => Base::NONCE,
+			// Gravity Forms expects an absolute source URL during Ajax validation.
+			'nonce_referer' => false,
+			'id'            => [
 				'source'  => HCaptcha::get_class_source( __CLASS__ ),
 				'form_id' => $form_id,
 			],

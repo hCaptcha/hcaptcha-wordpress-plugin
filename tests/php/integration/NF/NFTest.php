@@ -140,6 +140,7 @@ class NFTest extends HCaptchaPluginWPTestCase {
 	 *
 	 * @return void
 	 * @throws ReflectionException ReflectionException.
+	 * @noinspection JsonEncodingApiUsageInspection
 	 */
 	public function test_nf_admin_enqueue_scripts(): void {
 		global $wp_scripts;
@@ -428,6 +429,33 @@ JSON;
 		$subject->nf_captcha_script();
 
 		self::assertFalse( wp_script_is( 'hcaptcha-nf' ) );
+	}
+
+	/**
+	 * Native fields are removed only from forms containing our embedded field.
+	 */
+	public function test_remove_other_captcha_fields(): void {
+		$subject = new NF();
+		$fields  = [
+			[ 'settings' => [ 'type' => Base::NAME ] ],
+			[ 'settings' => [ 'type' => 'recaptcha' ] ],
+			[ 'settings' => [ 'type' => 'turnstile' ] ],
+			[ 'type' => 'recaptcha_v3' ],
+		];
+
+		self::assertSame( [ $fields[0] ], $subject->remove_other_captcha_fields( $fields ) );
+		self::assertSame( [ $fields[1], $fields[2], $fields[3] ], $subject->remove_other_captcha_fields( array_slice( $fields, 1 ) ) );
+	}
+
+	/**
+	 * Submission identity comes from the submitted form, not the last rendered form.
+	 */
+	public function test_set_submission_form_id(): void {
+		$subject = new NF();
+		$data    = [ 'id' => 29 ];
+
+		self::assertSame( $data, $subject->set_submission_form_id( $data ) );
+		self::assertSame( 29, $this->get_protected_property( $subject, 'form_id' ) );
 	}
 
 	/**

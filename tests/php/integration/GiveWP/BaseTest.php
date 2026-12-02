@@ -234,6 +234,8 @@ class BaseTest extends HCaptchaPluginWPTestCase {
 	 */
 	public function test_final_paypal_donation_consumes_verified_proof(): void {
 		$response = 'final-proof-' . wp_generate_password( 16, false );
+		hcaptcha()->settings()->set( 'give_wp_status', [ 'form' ] );
+		$this->set_protected_property( hcaptcha(), 'supported_forms', null );
 		$this->prepare_verify_post( 'hcaptcha_give_wp_form_nonce', 'hcaptcha_give_wp_form' );
 		$this->prepare_widget_id( 42 );
 		$_POST['h-captcha-response'] = $response;
@@ -347,7 +349,13 @@ class BaseTest extends HCaptchaPluginWPTestCase {
 
 		try {
 			self::assertTrue( PayPalGrant::issue( $response, $binding, [ 'success' => true ] ) );
-			self::assertSame( [], $this->capture_paypal_order_error( $subject ) );
+			self::assertSame(
+				[
+					'success' => false,
+					'data'    => [ 'error' => hcap_get_error_messages()['fail'] ],
+				],
+				$this->capture_paypal_order_error( $subject )
+			);
 			self::assertSame( [ 'success' => true ], PayPalGrant::redeem( $response, $binding ) );
 		} finally {
 			PayPalGrant::redeem( $response, $binding );
@@ -1316,6 +1324,13 @@ class BaseTest extends HCaptchaPluginWPTestCase {
 			remove_filter( 'wp_die_ajax_handler', $die_handler );
 		}
 
-		return json_decode( $output, true ) ?? [];
+		if ( '' === $output ) {
+			return [];
+		}
+
+		$result = json_decode( $output, true );
+		self::assertIsArray( $result, $output );
+
+		return $result;
 	}
 }

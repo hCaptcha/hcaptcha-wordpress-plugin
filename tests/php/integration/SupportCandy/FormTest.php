@@ -91,10 +91,12 @@ class FormTest extends HCaptchaWPTestCase {
 		self::assertFalse( $subject->print_hcaptcha_scripts( false ) );
 		self::assertSame( 'output', $subject->support_candy_shortcode_tag( 'output', 'other', [], [] ) );
 		self::assertFalse( $subject->print_hcaptcha_scripts( false ) );
+		self::assertSame( '', hcaptcha()->get_delay_api_event() );
 
 		$subject->support_candy_shortcode_tag( 'output', 'supportcandy', [], [] );
 
 		self::assertTrue( $subject->print_hcaptcha_scripts( false ) );
+		self::assertSame( 'hCaptchaFormInteraction', hcaptcha()->get_delay_api_event() );
 
 		$subject = new Form();
 

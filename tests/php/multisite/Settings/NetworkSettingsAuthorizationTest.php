@@ -11,6 +11,7 @@ use Exception;
 use HCaptcha\Abilities\Abilities;
 use HCaptcha\Admin\OnboardingWizard;
 use HCaptcha\Helpers\Request;
+use HCaptcha\MigrationWizard\MigrationWizard;
 use HCaptcha\Settings\General;
 use HCaptcha\Settings\PluginSettingsBase;
 use HCaptcha\Settings\SettingsTransfer;
@@ -18,6 +19,7 @@ use HCaptcha\Settings\Tools;
 use KAGG\Settings\Abstracts\SettingsBase;
 use lucatume\WPBrowser\TestCase\WPAjaxTestCase;
 use ReflectionClass;
+use ReflectionException;
 
 /**
  * Test network settings authorization against real WordPress multisite capabilities.
@@ -135,6 +137,51 @@ class NetworkSettingsAuthorizationTest extends WPAjaxTestCase {
 		$this->assert_import_access_denied();
 		self::assertFalse( ( new Abilities() )->can_export_settings() );
 		self::assertFalse( ( new Abilities() )->can_import_settings() );
+	}
+
+	/**
+	 * Only a network administrator can migrate Wordfence Login in network-wide mode.
+	 */
+	public function test_wordfence_migration_requires_network_administrator(): void {
+		$this->create_main_site_administrator();
+		update_option( PluginSettingsBase::OPTION_NAME, [ 'wp_status' => [ 'comment' ] ] );
+		$local_settings = get_option( PluginSettingsBase::OPTION_NAME );
+		$this->activate_network_settings();
+		$network_settings = get_site_option( PluginSettingsBase::OPTION_NAME );
+		$wizard           = new MigrationWizard();
+		$surfaces         = [
+			[
+				'surface'               => 'wordfence_login',
+				'hcaptcha_option_key'   => 'wordfence_status',
+				'hcaptcha_option_value' => 'login',
+			],
+		];
+
+		self::assertSame(
+			[
+				'enabled' => [],
+				'failed'  => [ 'wordfence_login' ],
+			],
+			$wizard->apply( $surfaces )
+		);
+		self::assertSame( $network_settings, get_site_option( PluginSettingsBase::OPTION_NAME ) );
+
+		$this->create_network_administrator();
+		self::assertSame(
+			[
+				'enabled' => [ 'wordfence_login' ],
+				'failed'  => [],
+			],
+			$wizard->apply( $surfaces )
+		);
+		self::assertSame(
+			$network_settings + [
+				'wordfence_status' => [ 'login' ],
+				'wp_status'        => [ 'login' ],
+			],
+			get_site_option( PluginSettingsBase::OPTION_NAME )
+		);
+		self::assertSame( $local_settings, get_option( PluginSettingsBase::OPTION_NAME ) );
 	}
 
 	/**
@@ -726,6 +773,7 @@ class NetworkSettingsAuthorizationTest extends WPAjaxTestCase {
 	 * Render the configured secret field.
 	 *
 	 * @return string
+	 * @throws ReflectionException ReflectionException.
 	 */
 	private function render_secret_field(): string {
 		$property = ( new ReflectionClass( $this->general ) )->getProperty( 'form_fields' );

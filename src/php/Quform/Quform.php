@@ -73,11 +73,57 @@ class Quform {
 	 * @return void
 	 */
 	private function init_hooks(): void {
+		add_filter( 'quform_form_factory_pre_create', [ $this, 'remove_other_captcha_elements' ] );
 		add_filter( 'do_shortcode_tag', [ $this, 'add_hcaptcha' ], 10, 4 );
 		add_filter( 'quform_post_validate', [ $this, 'verify' ], 10, 2 );
 		add_filter( 'quform_element_valid', [ $this, 'element_valid' ], 10, 3 );
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
 		add_action( 'admin_enqueue_scripts', [ $this, 'admin_enqueue_scripts' ] );
+	}
+
+	/**
+	 * Remove native reCAPTCHA and Turnstile before Quform creates their fields.
+	 *
+	 * @param array $config Form configuration.
+	 * @return array
+	 */
+	public function remove_other_captcha_elements( array $config ): array {
+		if ( ! is_array( $config['elements'] ) || ! isset( $config['elements'] ) || is_admin() ) {
+			return $config;
+		}
+
+		$config['elements'] = $this->without_other_captcha( $config['elements'] );
+
+		return $config;
+	}
+
+	/**
+	 * Recursively remove competing CAPTCHA fields from container elements.
+	 *
+	 * @param array $elements Element configurations.
+	 * @return array
+	 */
+	private function without_other_captcha( array $elements ): array {
+		$filtered = [];
+
+		foreach ( $elements as $element ) {
+			if ( ! is_array( $element ) ) {
+				$filtered[] = $element;
+				continue;
+			}
+
+			if ( 'recaptcha' === ( $element['type'] ?? '' ) && 'hcaptcha' !== ( $element['provider'] ?? 'recaptcha' ) ) {
+				continue;
+			}
+
+			if ( isset( $element['elements'] ) && is_array( $element['elements'] ) ) {
+				$element['elements'] = $this->without_other_captcha( $element['elements'] );
+			}
+
+			$filtered[] = $element;
+		}
+
+		return $filtered;
 	}
 
 	/**

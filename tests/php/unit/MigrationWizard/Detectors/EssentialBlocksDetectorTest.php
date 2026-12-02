@@ -154,7 +154,7 @@ class EssentialBlocksDetectorTest extends HCaptchaTestCase {
 				'support_status'        => DetectionResult::STATUS_SUPPORTED,
 				'hcaptcha_option_key'   => 'essential_blocks_status',
 				'hcaptcha_option_value' => 'form',
-				'notes'                 => 'An Essential Blocks form contains a Google reCAPTCHA block. Remove that block from each form after enabling hCaptcha.',
+				'notes'                 => 'An Essential Blocks form contains a Google reCAPTCHA block. hCaptcha hides it while the form integration is enabled.',
 				'is_migratable'         => true,
 			],
 			$results[0]->to_array()

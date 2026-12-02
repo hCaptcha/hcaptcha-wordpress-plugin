@@ -442,7 +442,7 @@ class AdaptiveSubmissionTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
-	 * The embedded native field must still reach the production challenge verifier.
+	 * The embedded field uses our verifier without a second native hCaptcha request.
 	 *
 	 * @param bool $valid_proof Whether the serialized native form contains a challenge.
 	 *
@@ -485,7 +485,7 @@ class AdaptiveSubmissionTest extends HCaptchaPluginWPTestCase {
 
 		$result = $this->dispatch( $this->data );
 
-		self::assertSame( 1, $native_calls );
+		self::assertSame( 0, $native_calls );
 		self::assertSame( $valid_proof ? 1 : 0, $production_calls );
 
 		if ( $valid_proof ) {

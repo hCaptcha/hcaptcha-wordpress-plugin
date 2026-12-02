@@ -54,9 +54,46 @@ class Login {
 	 */
 	private function init_hooks(): void {
 		add_filter( 'render_block', [ $this, 'add_captcha' ], 10, 3 );
+		add_action( 'edd_checkout_login_fields_after', [ $this, 'add_checkout_captcha' ] );
 		add_action( 'edd_user_login', [ $this, 'verify' ], 9 );
+		add_action( 'wp_ajax_nopriv_edd_process_checkout_login', [ $this, 'verify_checkout_login' ], 9 );
+		add_action( 'wp_ajax_edd_process_checkout_login', [ $this, 'verify_checkout_login' ], 9 );
+		add_action( 'edd_purchase', [ $this, 'verify_checkout_login' ], 9 );
+		add_action( 'wp_ajax_nopriv_edd_process_checkout', [ $this, 'verify_checkout_login' ], 9 );
+		add_action( 'wp_ajax_edd_process_checkout', [ $this, 'verify_checkout_login' ], 9 );
 		add_filter( 'edd_errors', [ $this, 'errors' ] );
 		add_action( 'hcap_delay_api', [ $this, 'delay_api' ], 0 );
+	}
+
+	/**
+	 * Add hCaptcha to the checkout login form, including the checkout block.
+	 *
+	 * @return void
+	 */
+	public function add_checkout_captcha(): void {
+		$this->login_form_shown = true;
+
+		$min = hcap_min_suffix();
+		wp_enqueue_script(
+			'hcaptcha-easy-digital-downloads',
+			HCAPTCHA_URL . "/assets/js/hcaptcha-easy-digital-downloads$min.js",
+			[ 'jquery' ],
+			HCAPTCHA_VERSION,
+			true
+		);
+
+		if ( hcaptcha()->settings()->is( 'easy_digital_downloads_status', 'checkout' ) ) {
+			// The checkout integration already displays a challenge in this form.
+			return;
+		}
+
+		HCaptcha::form_display(
+			[
+				'action' => self::ACTION,
+				'name'   => self::NONCE,
+				'id'     => $this->get_expected_id(),
+			]
+		);
 	}
 
 	/**
@@ -101,6 +138,80 @@ class Login {
 			// Prevent login.
 			remove_action( 'edd_user_login', 'edd_process_login_form' );
 		}
+	}
+
+	/**
+	 * Verify a checkout login before EDD authenticates the submitted user.
+	 *
+	 * @return void
+	 * @noinspection ForgottenDebugOutputInspection
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	public function verify_checkout_login(): void {
+		if ( ! $this->is_checkout_login_request() ) {
+			return;
+		}
+
+		if ( hcaptcha()->settings()->is( 'easy_digital_downloads_status', 'checkout' ) ) {
+			$error_message = API::verify_post(
+				'hcaptcha_easy_digital_downloads_register_nonce',
+				'hcaptcha_easy_digital_downloads_register',
+				[
+					'source'  => HCaptcha::get_class_source( Checkout::class ),
+					'form_id' => 'checkout',
+				]
+			);
+		} else {
+			$error_message = API::verify_post( self::NONCE, self::ACTION, $this->get_expected_id() );
+		}
+
+		if ( null === $error_message ) {
+			return;
+		}
+
+		$code = array_search( $error_message, hcap_get_error_messages(), true ) ?: 'fail';
+
+		if ( function_exists( 'edd_set_error' ) ) {
+			edd_set_error( $code, $error_message );
+		}
+
+		if ( function_exists( 'edd_redirect' ) && doing_action( 'edd_purchase' ) ) {
+			edd_redirect( wp_get_referer() ?: edd_get_checkout_uri() );
+		} elseif ( function_exists( 'edd_die' ) ) {
+			do_action( 'edd_ajax_checkout_errors' );
+			edd_die();
+		}
+
+		// Fall back when EDD is unavailable or its termination helper returns in tests.
+		wp_die( esc_html( $error_message ), 'hCaptcha', [ 'response' => 403 ] );
+	}
+
+	/**
+	 * Whether the current request can authenticate through checkout login.
+	 *
+	 * @return bool
+	 */
+	private function is_checkout_login_request(): bool {
+		if ( ! $this->is_purchase_request() ) {
+			return true;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- This marker only selects the native login path.
+		$purchase_var = isset( $_POST['edd-purchase-var'] ) ? sanitize_text_field( wp_unslash( $_POST['edd-purchase-var'] ) ) : '';
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- This marker only selects the native login path.
+		return isset( $_POST['edd_login_submit'] ) || 'needs-to-login' === $purchase_var;
+	}
+
+	/**
+	 * Whether the current action is a purchase that can also process checkout login.
+	 *
+	 * @return bool
+	 */
+	private function is_purchase_request(): bool {
+		return doing_action( 'edd_purchase' ) ||
+			doing_action( 'wp_ajax_nopriv_edd_process_checkout' ) ||
+			doing_action( 'wp_ajax_edd_process_checkout' );
 	}
 
 	/**

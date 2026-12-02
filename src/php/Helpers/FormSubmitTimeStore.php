@@ -10,15 +10,11 @@ namespace HCaptcha\Helpers;
 use WP_Error;
 
 /**
- * Bounded single-use Form Submit Time token storage.
+ * Single-use Form Submit Time token storage.
  *
- * The store keeps at most 1,000 outstanding tokens for one site and at most
- * 10 for one trusted client identity. All token records share one non-autoloaded
- * option, while one fixed database advisory lock serializes allocation and
- * consumption. Thus, storage and limiter bookkeeping use at most one option
- * row regardless of the number of clients or requests. Direct database reads
- * and cache invalidation keep the database authoritative when a persistent
- * object cache is enabled.
+ * Tokens issued after a legacy registry quota is reached use one atomic row
+ * when consumed. Expired rows are removed in bounded batches on later
+ * submissions. The bounded registry continues to serve ordinary tokens.
  */
 final class FormSubmitTimeStore {
 
@@ -41,6 +37,151 @@ final class FormSubmitTimeStore {
 	 * Registry option name.
 	 */
 	public const REGISTRY_OPTION = 'hcaptcha_fst_tokens';
+
+	/**
+	 * Prefix for consumed stateless token options.
+	 */
+	private const USED_PREFIX = 'hcaptcha_fst_used_';
+
+	/**
+	 * Number of expired consumption records to remove per submission.
+	 */
+	private const CLEANUP_BATCH = 1000;
+
+	/**
+	 * Check whether the legacy registry has room for one client.
+	 *
+	 * A concurrent issuer may fill the last slot after this read. The subsequent
+	 * reserve call handles that race and the caller can issue a stateless token.
+	 *
+	 * @param string $client_id Hashed trusted client identity.
+	 * @param int    $now       Current Unix timestamp.
+	 *
+	 * @return bool|WP_Error Whether a quota is full, or a storage error.
+	 */
+	public function capacity_reached( string $client_id, int $now ) {
+		$this->delete_expired_used( $now );
+
+		$registry = $this->read_registry();
+
+		if ( is_wp_error( $registry ) ) {
+			return $registry;
+		}
+
+		$registry = $this->remove_expired( $registry, $now );
+
+		if ( count( $registry ) >= self::MAX_OUTSTANDING ) {
+			return true;
+		}
+
+		$client_count = 0;
+
+		foreach ( $registry as $record ) {
+			if ( hash_equals( (string) $record['client_id'], $client_id ) ) {
+				++$client_count;
+			}
+		}
+
+		return $client_count >= self::MAX_PER_CLIENT;
+	}
+
+	/**
+	 * Check whether a stateless token has already been consumed.
+	 *
+	 * @param string $signature  Token signature.
+	 * @param int    $expires_at Token expiration time.
+	 *
+	 * @return bool|WP_Error Whether the token was consumed, or a storage error.
+	 */
+	public function is_consumed( string $signature, int $expires_at ) {
+		$raw = $this->read_raw( $this->used_option_name( $signature, $expires_at ) );
+
+		return is_wp_error( $raw ) ? $raw : null !== $raw;
+	}
+
+	/**
+	 * Atomically mark a stateless token as consumed.
+	 *
+	 * @param string $signature  Token signature.
+	 * @param int    $expires_at Token expiration time.
+	 *
+	 * @return true|WP_Error True on first use, or an error.
+	 */
+	public function consume_stateless( string $signature, int $expires_at ) {
+		global $wpdb;
+
+		// The unique option_name index makes simultaneous submissions single-use.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$inserted = $wpdb->query(
+			$wpdb->prepare(
+				"INSERT IGNORE INTO $wpdb->options (option_name, option_value, autoload) VALUES (%s, %s, %s)",
+				$this->used_option_name( $signature, $expires_at ),
+				'1',
+				'no'
+			)
+		);
+
+		if ( false === $inserted ) {
+			return $this->storage_error();
+		}
+
+		if ( 0 === $inserted ) {
+			return hcap_get_wp_error( 'fst-replayed-or-expired' );
+		}
+
+		$this->delete_expired_used( time() );
+
+		return true;
+	}
+
+	/**
+	 * Build an indexed option name that also records token expiry.
+	 *
+	 * @param string $signature  Token signature.
+	 * @param int    $expires_at Token expiration time.
+	 *
+	 * @return string Option name.
+	 */
+	private function used_option_name( string $signature, int $expires_at ): string {
+		return self::USED_PREFIX . sprintf( '%012d', $expires_at ) . '_' . $signature;
+	}
+
+	/**
+	 * Remove a bounded batch of expired consumption records.
+	 *
+	 * @param int $now Current Unix timestamp.
+	 *
+	 * @return void
+	 */
+	private function delete_expired_used( int $now ): void {
+		global $wpdb;
+
+		$cutoff = self::USED_PREFIX . sprintf( '%012d', $now );
+
+		// Avoid write on ordinary issuance when there is nothing to clean.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$expired = $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT option_name FROM $wpdb->options WHERE option_name >= %s AND option_name < %s LIMIT 1",
+				self::USED_PREFIX,
+				$cutoff
+			)
+		);
+
+		if ( null === $expired ) {
+			return;
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$wpdb->query(
+			$wpdb->prepare(
+				"DELETE FROM $wpdb->options WHERE option_name >= %s AND option_name < %s LIMIT %d",
+				self::USED_PREFIX,
+				$cutoff,
+				self::CLEANUP_BATCH
+			)
+		);
+	}
 
 	/**
 	 * Reserve storage for a token.
@@ -261,6 +402,14 @@ final class FormSubmitTimeStore {
 			$wpdb->prepare(
 				"DELETE FROM $wpdb->options WHERE option_name = %s",
 				self::REGISTRY_OPTION
+			)
+		);
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$wpdb->query(
+			$wpdb->prepare(
+				"DELETE FROM $wpdb->options WHERE option_name LIKE %s",
+				$wpdb->esc_like( self::USED_PREFIX ) . '%'
 			)
 		);
 

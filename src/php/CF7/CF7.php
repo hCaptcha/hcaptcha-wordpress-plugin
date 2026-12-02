@@ -15,6 +15,7 @@ use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Main;
+use HCaptcha\NativeCaptcha\CF7Apps;
 use WPCF7_ContactForm;
 use WPCF7_FormTag;
 use WPCF7_Submission;
@@ -93,11 +94,8 @@ class CF7 extends Base {
 			return $output;
 		}
 
-		if ( $this->has_stripe_element( $output ) ) {
-			/**
-			 * Do not show hCaptcha in the CF7 form having Stripe field.
-			 * Stripe payment form has its own hidden hCaptcha field.
-			 */
+		if ( $this->has_stripe_element( $output ) || false !== strpos( $output, ' ' . CF7Apps::WIDGET_ATTRIBUTE . '>' ) ) {
+			// Stripe and CF7 Apps provide their own hCaptcha.
 			return preg_replace( '/\[cf7-hcaptcha.*?]/', '', $output );
 		}
 
@@ -107,13 +105,16 @@ class CF7 extends Base {
 
 		if ( $cf7_hcap_shortcode ) {
 			if ( $this->mode_embed || $replace_rsc ) {
-				remove_filter( 'do_shortcode_tag', [ $this, 'wpcf7_shortcode' ], 20 );
+				$output            = $this->add_form_id_to_cf7_hcap_shortcode( $output, $form_id );
+				$cf7_hcap_sc_regex = get_shortcode_regex( [ self::SHORTCODE ] );
 
-				$output = do_shortcode( $this->add_form_id_to_cf7_hcap_shortcode( $output, $form_id ) );
-
-				add_filter( 'do_shortcode_tag', [ $this, 'wpcf7_shortcode' ], 20, 4 );
-
-				return $output;
+				return preg_replace_callback(
+					"/$cf7_hcap_sc_regex/",
+					static function ( array $matches ): string {
+						return do_shortcode( $matches[0] );
+					},
+					$output
+				);
 			}
 
 			$output = str_replace( $cf7_hcap_shortcode, '', $output );
@@ -221,7 +222,6 @@ class CF7 extends Base {
 	 * @param WPCF7_FormTag[]|mixed  $tag    Tag.
 	 *
 	 * @return WPCF7_Validation|mixed
-	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function verify_hcaptcha( $result, $tag ) {
 		$submission = WPCF7_Submission::get_instance();
@@ -236,6 +236,16 @@ class CF7 extends Base {
 			 * Stripe payment form has its own hidden hCaptcha field.
 			 */
 			return $result;
+		}
+
+		$cf7_apps = hcaptcha()->get( CF7Apps::class );
+
+		if ( $cf7_apps instanceof CF7Apps && $cf7_apps->is_enabled() ) {
+			foreach ( (array) $tag as $form_tag ) {
+				if ( CF7Apps::TAG === ( $form_tag->type ?? '' ) ) {
+					return $result;
+				}
+			}
 		}
 
 		if (

@@ -58,6 +58,6 @@ class LoginOut extends LoginBase {
 	 * @return bool
 	 */
 	private function is_wp_login_out_form(): bool {
-		return HCaptcha::did_filter( 'login_form_defaults' );
+		return did_filter( 'login_form_defaults' );
 	}
 }

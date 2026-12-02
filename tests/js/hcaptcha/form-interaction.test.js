@@ -175,8 +175,50 @@ describe( 'FormInteraction', () => {
 		expect( listener ).toHaveBeenCalledTimes( 1 );
 	} );
 
+	test( 'loads on interaction with a button that belongs to a protected form', () => {
+		const button = document.createElement( 'button' );
+		button.setAttribute( 'form', 'loginform' );
+		document.body.append( button );
+		app.init();
+
+		button.dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+
+		expect( listener ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'loads on the first key press inside an existing editor iframe', () => {
+		const frame = document.createElement( 'iframe' );
+		document.getElementById( 'loginform' ).append( frame );
+		app.init();
+
+		expect( listener ).not.toHaveBeenCalled();
+
+		frame.contentDocument.body.dispatchEvent( new KeyboardEvent( 'keydown', { bubbles: true, key: 'a' } ) );
+
+		expect( listener ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'observes dynamically loaded editor iframes and ignores editors in unprotected forms', () => {
+		app.init();
+
+		const unprotected = document.createElement( 'iframe' );
+		document.getElementById( 'unprotected-form' ).append( unprotected );
+		unprotected.dispatchEvent( new Event( 'load' ) );
+		unprotected.contentDocument.body.dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+
+		const protectedFrame = document.createElement( 'iframe' );
+		document.getElementById( 'loginform' ).append( protectedFrame );
+		protectedFrame.dispatchEvent( new Event( 'load' ) );
+		protectedFrame.contentDocument.body.focus();
+		expect( listener ).not.toHaveBeenCalled();
+
+		protectedFrame.contentDocument.body.dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+		protectedFrame.contentDocument.body.dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+		expect( listener ).toHaveBeenCalledTimes( 1 );
+	} );
+
 	test( 'uses a filtered form selector for Beaver Builder Login', () => {
-		wp.hooks.applyFilters.mockReturnValue( 'form, div.fl-login-form' );
+		wp.hooks.applyFilters.mockImplementation( ( hook, selector ) => `${ selector }, div.fl-login-form` );
 		app.init();
 
 		document.querySelector( '.fl-login-form input' ).dispatchEvent(
@@ -185,9 +227,74 @@ describe( 'FormInteraction', () => {
 
 		expect( wp.hooks.applyFilters ).toHaveBeenCalledWith(
 			'hcaptcha.formSelector',
-			'form',
+			expect.stringContaining( 'form, section.cwginstock-subscribe-form, div.sdm_download_item' ),
+			true,
 		);
 		expect( listener ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test.each( [
+		[ 'Back In Stock Notifier', '<section class="cwginstock-subscribe-form"><input type="email">WIDGET</section>', '' ],
+		[ 'Simple Download Monitor', '<div class="sdm_download_item"><a class="sdm_download" href="#">Download</a>WIDGET</div>', '' ],
+		[ 'Customer Reviews', '<div class="cr-qna-new-q-form"><textarea></textarea>WIDGET</div>', ', div.cr-qna-new-q-form' ],
+		[ 'SupportCandy', '<div class="wpsc-body"><input type="file">WIDGET</div>', ', div.wpsc-body' ],
+	] )( 'loads for %s controls added after initialization', ( name, markup, extraSelector ) => {
+		wp.hooks.applyFilters.mockImplementation( ( hook, selector ) => selector + extraSelector );
+		app.init();
+
+		document.body.innerHTML = markup.replace( 'WIDGET', '<h-captcha class="h-captcha"></h-captcha>' );
+		expect( listener ).not.toHaveBeenCalled();
+
+		document.querySelector( 'input, a, textarea' ).dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+
+		expect( listener ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'ignores programmatic clicks inside a protected form', () => {
+		app.init();
+
+		document.querySelector( '#loginform input' ).click();
+
+		expect( listener ).not.toHaveBeenCalled();
+	} );
+
+	test( 'ignores controls surrounding a protected stock alert within an add-to-cart form', () => {
+		app.init();
+		document.body.innerHTML = `
+			<form class="cart">
+				<input name="quantity">
+				<section class="cwginstock-subscribe-form">
+					<input name="email">
+					<h-captcha class="h-captcha"></h-captcha>
+				</section>
+			</form>
+		`;
+
+		document.querySelector( '[name="quantity"]' ).dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+		expect( listener ).not.toHaveBeenCalled();
+
+		document.querySelector( '[name="email"]' ).dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+		expect( listener ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'loads for an accessible activation without a preceding pointer event', () => {
+		app.init();
+		app.handleActivation( {
+			type: 'click',
+			isTrusted: true,
+			target: document.querySelector( '.wp-block-jetpack-contact-form button' ),
+		} );
+
+		expect( listener ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'ignores a form with only a widget identity field', () => {
+		app.init();
+		document.body.innerHTML = '<form><input name="email"><input type="hidden" class="h-captcha hcaptcha-widget-id"></form>';
+
+		document.querySelector( 'input' ).dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+
+		expect( listener ).not.toHaveBeenCalled();
 	} );
 
 	test( 'dispatches the event when Tab moves focus into a protected form', () => {
@@ -252,7 +359,7 @@ describe( 'FormInteraction', () => {
 
 	test( 'ignores a target that is not an element', () => {
 		app.init();
-		app.loadForTarget( document );
+		app.loadForEvent( { target: document } );
 
 		expect( listener ).not.toHaveBeenCalled();
 		expect( wp.hooks.applyFilters ).not.toHaveBeenCalled();

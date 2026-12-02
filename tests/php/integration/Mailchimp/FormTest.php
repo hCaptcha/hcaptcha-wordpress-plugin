@@ -12,8 +12,10 @@ namespace HCaptcha\Tests\Integration\Mailchimp;
 
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Mailchimp\Form;
+use HCaptcha\NativeCaptcha\MailchimpProcaptcha;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use MC4WP_Form;
+use MC4WP_Procaptcha;
 
 /**
  * Test Form class.
@@ -65,6 +67,21 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		self::assertSame( 20, has_filter( 'mc4wp_form_content', [ $subject, 'add_hcaptcha' ] ) );
 		self::assertSame( 10, has_filter( 'mc4wp_form_errors', [ $subject, 'verify' ] ) );
 		self::assertSame( 9, has_action( 'wp_print_footer_scripts', [ $subject, 'preview_scripts' ] ) );
+	}
+
+	/**
+	 * Procaptcha validation and script hooks are removed from protected forms.
+	 */
+	public function test_disable_procaptcha(): void {
+		hcaptcha()->settings()->set( 'mailchimp_status', [ 'form' ] );
+		$procaptcha = MC4WP_Procaptcha::get_instance();
+		add_filter( 'mc4wp_form_errors', [ $procaptcha, 'validate_form' ] );
+		add_action( 'wp_print_footer_scripts', [ $procaptcha, 'maybe_enqueue_captcha_js' ], 9 );
+
+		( new MailchimpProcaptcha() )->disable_other_captcha();
+
+		self::assertFalse( has_filter( 'mc4wp_form_errors', [ $procaptcha, 'validate_form' ] ) );
+		self::assertFalse( has_action( 'wp_print_footer_scripts', [ $procaptcha, 'maybe_enqueue_captcha_js' ] ) );
 	}
 
 	/**

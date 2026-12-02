@@ -173,6 +173,37 @@ class ContactTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * A failed hCaptcha check must reject even a supplied Divi spam token.
+	 *
+	 * @param string|string[] $token Forged token.
+	 * @dataProvider dp_forged_divi_spam_token
+	 */
+	public function test_failed_hcaptcha_rejects_forged_divi_spam_token( $token ): void {
+		$_POST['et_pb_contactform_submit_0'] = 'et_contact_proccess';
+		$_POST['et_pb_contact_et_number_0']  = '';
+		$_POST['token']                      = $token;
+
+		$subject = new Contact();
+		$subject->verify_4( false, 'et_pb_contact_form', [], [] );
+		$props = $subject->shortcode_attributes( [], [], 'et_pb_contact_form', '', '' );
+
+		self::assertSame( 'on', $props['use_spam_service'] );
+		self::assertTrue( ( new ET_Builder_Module_Contact_Form() )->is_spam_submission() );
+	}
+
+	/**
+	 * Forged Divi spam token values.
+	 *
+	 * @return array
+	 */
+	public function dp_forged_divi_spam_token(): array {
+		return [
+			'text'  => [ 'forged' ],
+			'array' => [ [ 'forged' ] ],
+		];
+	}
+
+	/**
 	 * Data provider for Divi component honeypot tests.
 	 *
 	 * @return array
@@ -373,6 +404,7 @@ class ContactTest extends HCaptchaPluginWPTestCase {
 		$_POST['et_pb_contactform_submit_0']   = 'et_contact_proccess';
 		$_POST['et_pb_contact_et_number_0']    = '';
 		$_POST['et_pb_contact_name_0']         = 'Jane';
+		$_POST['token']                        = 'preserve';
 		$fields                                = [
 			[
 				'field_type'  => 'input',
@@ -401,6 +433,8 @@ class ContactTest extends HCaptchaPluginWPTestCase {
 		$filtered = json_decode( wp_unslash( $_POST['et_pb_contact_email_fields_0'] ), true );
 		self::assertCount( 1, $filtered );
 		self::assertSame( 'et_pb_contact_name_0', $filtered[0]['field_id'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotValidated, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Assert the test token remains unchanged after successful verification.
+		self::assertSame( 'preserve', $_POST['token'] );
 	}
 
 	/**

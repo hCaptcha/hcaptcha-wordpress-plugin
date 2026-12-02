@@ -59,6 +59,13 @@ class Form {
 	private int $form_id = 0;
 
 	/**
+	 * Whether a competing MetForm widget was hidden on this page.
+	 *
+	 * @var bool
+	 */
+	private bool $other_captcha_hidden = false;
+
+	/**
 	 * Constructor.
 	 */
 	public function __construct() {
@@ -72,6 +79,7 @@ class Form {
 	 */
 	private function init_hooks(): void {
 		add_filter( 'elementor/widget/render_content', [ $this, 'add_hcaptcha' ], 10, 2 );
+		add_filter( 'option_metform_option__settings', [ $this, 'mask_other_captcha_settings' ] );
 		add_filter( 'rest_request_before_callbacks', [ $this, 'capture_form_id' ], 10, 3 );
 		add_filter( 'mf_after_validation_check', [ $this, 'verify' ] );
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
@@ -88,6 +96,12 @@ class Form {
 	public function add_hcaptcha( $content, Widget_Base $widget ): string {
 		$content = (string) $content;
 
+		if ( 'mf-recaptcha' === $widget->get_name() ) {
+			$this->other_captcha_hidden = true;
+
+			return '';
+		}
+
 		if ( self::WIDGET_NAME !== $widget->get_name() ) {
 			return $content;
 		}
@@ -101,13 +115,40 @@ class Form {
 			],
 		];
 
-		$hcaptcha = rawurlencode( HCaptcha::form( $args ) );
+		// MetForm embeds widget output in a JavaScript template literal.
+		$hcaptcha = str_replace(
+			[ '\\', '`', '$' ],
+			[ '&#92;', '&#96;', '&#36;' ],
+			HCaptcha::form( $args )
+		);
 
 		return sprintf(
-			'<div class="hcaptcha-metform-placeholder" data-hcaptcha-html="%1$s"></div>' . "\n" . '%2$s',
-			esc_attr( $hcaptcha ),
+			'<div class="hcaptcha-metform-placeholder">%1$s</div>' . "\n" . '%2$s',
+			$hcaptcha,
 			$content
 		);
+	}
+
+	/**
+	 * Hide native reCAPTCHA keys while rendering or submitting a protected form.
+	 *
+	 * @param mixed $settings MetForm global settings.
+	 * @return mixed
+	 */
+	public function mask_other_captcha_settings( $settings ) {
+		if (
+			( defined( 'REST_REQUEST' ) && REST_REQUEST && ! $this->form_id ) ||
+			! is_array( $settings ) ||
+			is_admin()
+		) {
+			return $settings;
+		}
+
+		foreach ( [ 'mf_recaptcha_site_key', 'mf_recaptcha_secret_key', 'mf_recaptcha_site_key_v3', 'mf_recaptcha_secret_key_v3' ] as $key ) {
+			$settings[ $key ] = '';
+		}
+
+		return $settings;
 	}
 
 	/**
@@ -311,6 +352,11 @@ class Form {
 	 * @return void
 	 */
 	public function enqueue_scripts(): void {
+		if ( $this->other_captcha_hidden ) {
+			wp_dequeue_script( 'recaptcha-v2' );
+			wp_dequeue_script( 'recaptcha-v3' );
+		}
+
 		if ( ! hcaptcha()->form_shown ) {
 			return;
 		}

@@ -383,14 +383,12 @@ class LoginBaseTest extends HCaptchaWPTestCase {
 			new \HCaptcha\WC\Login();
 		}
 
-		$wp_login = null;
-
 		if ( $wp_enabled ) {
-			$wp_login = new WPLogin();
+			new WPLogin();
 			new LoginOut();
 		}
 
-		$this->configure_wordfence_login_protection( $wp_login, $wordfence_enabled );
+		$this->configure_wordfence_login_protection( $wordfence_enabled );
 
 		ob_start();
 		do_action( 'login_form' );
@@ -399,7 +397,7 @@ class LoginBaseTest extends HCaptchaWPTestCase {
 		$user   = new WP_User( 1 );
 		$result = apply_filters( 'wp_authenticate_user', $user, 'password' );
 
-		if ( ! $wp_enabled || false === $wordfence_enabled ) {
+		if ( ! $wp_enabled ) {
 			self::assertStringNotContainsString( '<h-captcha', $form );
 			self::assertSame( $user, $result );
 
@@ -439,40 +437,34 @@ class LoginBaseTest extends HCaptchaWPTestCase {
 			'wordfence-off-native-only'      => [ true, false, false, false, false, false ],
 			'wordfence-off-all-integrations' => [ true, true, true, true, true, false ],
 			'wordfence-on-native-disabled'   => [ false, true, true, true, true, true ],
+			'wordfence-off-native-disabled'  => [ false, false, false, false, false, false ],
 		];
 	}
 
 	/**
-	 * Test a native signature loses its exemption when Wordfence protection is enabled.
+	 * Wordfence integration settings do not disable native login protection.
 	 *
 	 * @return void
 	 */
-	public function test_wordfence_native_signature_rechecks_protection(): void {
-		$this->prepare_login_request();
+	public function test_wordfence_setting_does_not_disable_native_signature(): void {
+		$this->prepare_login_request( 0 );
 		remove_all_actions( 'login_form' );
-		$wp_login = new WPLogin();
+		new WPLogin();
 		new LoginOut();
-		$sibling = new \HCaptcha\WC\Login();
-		$this->configure_wordfence_login_protection( $wp_login, false );
+		$this->configure_wordfence_login_protection( false );
 		$user = new WP_User( 1 );
 
 		ob_start();
 		do_action( 'login_form' );
 		$form = (string) ob_get_clean();
-		self::assertStringNotContainsString( '<h-captcha', $form );
+		self::assertStringContainsString( '<h-captcha', $form );
 		$this->submit_form_signatures( $form );
-		self::assertSame( $user, apply_filters( 'wp_authenticate_user', $user, 'password' ) );
-		$sibling->login_failed( 'test-user' );
-		self::assertSame( $user, apply_filters( 'wp_authenticate_user', $user, 'password' ) );
-
+		self::assertInstanceOf( WP_Error::class, apply_filters( 'wp_authenticate_user', $user, 'password' ) );
 		$settings                     = get_option( 'hcaptcha_settings' );
 		$settings['wordfence_status'] = [ 'login' ];
 		update_option( 'hcaptcha_settings', $settings );
 		hcaptcha()->settings()->init();
 
-		// Restore the native hooks as a new request with protection enabled would do.
-		add_action( 'login_form', [ $wp_login, 'add_captcha' ] );
-		add_filter( 'wp_authenticate_user', [ $wp_login, 'check_signature' ], PHP_INT_MAX, 2 );
 		self::assertInstanceOf( WP_Error::class, apply_filters( 'wp_authenticate_user', $user, 'password' ) );
 
 		ob_start();
@@ -498,9 +490,12 @@ class LoginBaseTest extends HCaptchaWPTestCase {
 	public function test_wordfence_does_not_disable_frontend_protection(): void {
 		$this->prepare_login_request( 0 );
 		remove_all_actions( 'hcap_signature' );
-		$wp_login = new WPLogin();
-		$owner    = new \HCaptcha\ElementorPro\Login();
-		$this->configure_wordfence_login_protection( $wp_login, false );
+		new WPLogin();
+
+		$owner = new \HCaptcha\ElementorPro\Login();
+
+		$this->configure_wordfence_login_protection( false );
+
 		$user = new WP_User( 1 );
 
 		ob_start();
@@ -531,9 +526,11 @@ class LoginBaseTest extends HCaptchaWPTestCase {
 	public function test_wordfence_invalid_native_signature( string $variant ): void {
 		$this->prepare_login_request( 0 );
 		remove_all_actions( 'login_form' );
-		$wp_login = new WPLogin();
-		$sibling  = new \HCaptcha\WC\Login();
-		$this->configure_wordfence_login_protection( $wp_login, false );
+
+		new WPLogin();
+
+		$sibling = new \HCaptcha\WC\Login();
+		$this->configure_wordfence_login_protection( false );
 
 		ob_start();
 		do_action( 'login_form' );
@@ -682,31 +679,18 @@ class LoginBaseTest extends HCaptchaWPTestCase {
 	}
 
 	/**
-	 * Configure Wordfence and apply its real native hook removal when disabled.
+	 * Configure Wordfence integration for native login tests.
 	 *
-	 * @param WPLogin|null $wp_login          Native login integration.
-	 * @param bool|null    $wordfence_enabled Wordfence login protection; null when Wordfence is absent.
+	 * @param bool|null $wordfence_enabled Wordfence login protection; null when Wordfence is absent.
 	 *
 	 * @return void
 	 */
-	private function configure_wordfence_login_protection( ?WPLogin $wp_login, ?bool $wordfence_enabled ): void {
+	private function configure_wordfence_login_protection( ?bool $wordfence_enabled ): void {
 		if ( null === $wordfence_enabled ) {
 			return;
 		}
 
-		$wordfence = new WordfenceGeneral();
-
-		if ( $wordfence_enabled || ! $wp_login ) {
-			return;
-		}
-
-		$main                                 = hcaptcha();
-		$loaded_classes                       = $this->get_protected_property( $main, 'loaded_classes' );
-		$registered_classes                   = $loaded_classes;
-		$registered_classes[ WPLogin::class ] = $wp_login;
-		$this->set_protected_property( $main, 'loaded_classes', $registered_classes );
-		$wordfence->remove_wp_login_hcaptcha_hooks();
-		$this->set_protected_property( $main, 'loaded_classes', $loaded_classes );
+		new WordfenceGeneral();
 	}
 
 	/**

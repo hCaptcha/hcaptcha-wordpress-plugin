@@ -1,11 +1,30 @@
 #toplevel_page_hcaptcha img {
 	width: 20px;
-	filter: grayscale(1);
 	opacity: 1 !important;
 }
 
-#toplevel_page_hcaptcha.wp-menu-open img {
-	filter: grayscale(0);
+@supports (mask-image: none) {
+	#toplevel_page_hcaptcha:not(.wp-menu-open, .wp-has-current-submenu) .wp-menu-image {
+		background-color: currentColor;
+		mask: url('../images/hcaptcha-menu-outline-inactive.svg') center 9px / 20px no-repeat;
+	}
+
+	#toplevel_page_hcaptcha:not(.wp-menu-open, .wp-has-current-submenu) .wp-menu-image img {
+		visibility: hidden;
+	}
+}
+
+#toplevel_page_hcaptcha.wp-menu-open .wp-menu-image,
+#toplevel_page_hcaptcha.wp-has-current-submenu .wp-menu-image {
+	background-image: url('../images/hcaptcha-menu-outline-active.svg');
+	background-position: center 9px;
+	background-repeat: no-repeat;
+	background-size: 20px;
+}
+
+#toplevel_page_hcaptcha.wp-menu-open .wp-menu-image img,
+#toplevel_page_hcaptcha.wp-has-current-submenu .wp-menu-image img {
+	visibility: hidden;
 }
 
 .kagg-settings-menu-image {

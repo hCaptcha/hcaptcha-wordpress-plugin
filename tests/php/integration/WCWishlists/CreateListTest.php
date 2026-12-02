@@ -53,9 +53,10 @@ class CreateListTest extends HCaptchaPluginWPTestCase {
 			"\n" .
 			$this->get_hcap_form(
 				[
-					'action' => 'hcaptcha_wc_create_wishlists_action',
-					'name'   => 'hcaptcha_wc_create_wishlists_nonce',
-					'id'     => [
+					'action'         => 'hcaptcha_wc_create_wishlists_action',
+					'name'           => 'hcaptcha_wc_create_wishlists_nonce',
+					'hcaptcha_class' => 'h-captcha hcaptcha-api-delayed',
+					'id'             => [
 						'source'  => [ 'woocommerce-wishlists/woocommerce-wishlists.php' ],
 						'form_id' => 'form',
 					],

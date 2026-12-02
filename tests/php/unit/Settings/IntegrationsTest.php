@@ -2861,6 +2861,91 @@ class IntegrationsTest extends HCaptchaTestCase {
 	}
 
 	/**
+	 * A site administrator cannot select a theme disabled for the multisite.
+	 *
+	 * @runTestsInSeparateProcesses
+	 * @preserveGlobalState disabled
+	 */
+	public function test_disallowed_multisite_theme_is_rejected_before_dependencies(): void {
+		$theme   = 'Divi';
+		$current = Mockery::mock( 'WP_Theme' );
+		$target  = Mockery::mock( 'WP_Theme' );
+		$error   = Mockery::mock( 'overload:WP_Error' );
+		$subject = Mockery::mock( Integrations::class )->makePartial();
+
+		$current->shouldReceive( 'get_stylesheet' )->andReturn( 'twentytwentyfive' );
+		$target->shouldReceive( 'is_allowed' )->andReturn( false );
+		$error->shouldReceive( '__construct' )->with( 'not_allowed', 'This theme is not allowed on this site.' )->once();
+		$subject->shouldAllowMockingProtectedMethods();
+		$subject->shouldReceive( 'get_theme_switch_error' )->with()->andReturn( null );
+		$subject->shouldReceive( 'get_dependency_manager' )->never();
+		$this->set_protected_property( $subject, 'entity', 'theme' );
+
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( true );
+		WP_Mock::userFunction( 'current_user_can' )->with( 'manage_network_themes' )->andReturn( false );
+		WP_Mock::userFunction( 'wp_get_theme' )->andReturnUsing(
+			static function ( $stylesheet = '' ) use ( $theme, $current, $target ) {
+				return $theme === $stylesheet ? $target : $current;
+			}
+		);
+		WP_Mock::passthruFunction( '__' );
+
+		$subject->shouldAllowMockingProtectedMethods();
+
+		self::assertInstanceOf( 'WP_Error', $subject->get_activation_error( true, $theme, '' ) );
+	}
+
+	/** A theme allowed on the site may be activated in multisite. */
+	public function test_allowed_multisite_theme_passes_activation_check(): void {
+		$theme   = 'Divi';
+		$current = Mockery::mock( 'WP_Theme' );
+		$target  = Mockery::mock( 'WP_Theme' );
+		$manager = Mockery::mock( PluginDependencyManager::class );
+		$subject = Mockery::mock( Integrations::class )->makePartial();
+
+		$current->shouldReceive( 'get_stylesheet' )->andReturn( 'twentytwentyfive' );
+		$target->shouldReceive( 'is_allowed' )->andReturn( true );
+		$manager->shouldReceive( 'get_additional_dependencies' )->with( $theme )->andReturn( [] );
+		$subject->shouldAllowMockingProtectedMethods();
+		$subject->shouldReceive( 'get_theme_switch_error' )->with()->andReturn( null );
+		$subject->shouldReceive( 'get_dependency_manager' )->with()->andReturn( $manager );
+		$this->set_protected_property( $subject, 'entity', 'theme' );
+
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( true );
+		WP_Mock::userFunction( 'current_user_can' )->with( 'manage_network_themes' )->andReturn( false );
+		WP_Mock::userFunction( 'wp_get_theme' )->andReturnUsing(
+			static function ( $stylesheet = '' ) use ( $theme, $current, $target ) {
+				return $theme === $stylesheet ? $target : $current;
+			}
+		);
+
+		$subject->shouldAllowMockingProtectedMethods();
+
+		self::assertNull( $subject->get_activation_error( true, $theme, '' ) );
+	}
+
+	/** Network theme managers may select a theme disabled for regular site administrators. */
+	public function test_network_theme_manager_passes_activation_check(): void {
+		$theme   = 'Divi';
+		$manager = Mockery::mock( PluginDependencyManager::class );
+		$subject = Mockery::mock( Integrations::class )->makePartial();
+
+		$manager->shouldReceive( 'get_additional_dependencies' )->with( $theme )->andReturn( [] );
+		$subject->shouldAllowMockingProtectedMethods();
+		$subject->shouldReceive( 'get_theme_switch_error' )->with()->andReturn( null );
+		$subject->shouldReceive( 'get_dependency_manager' )->with()->andReturn( $manager );
+		$this->set_protected_property( $subject, 'entity', 'theme' );
+
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( true );
+		WP_Mock::userFunction( 'current_user_can' )->with( 'manage_network_themes' )->andReturn( true );
+		WP_Mock::userFunction( 'wp_get_theme' )->never();
+
+		$subject->shouldAllowMockingProtectedMethods();
+
+		self::assertNull( $subject->get_activation_error( true, $theme, '' ) );
+	}
+
+	/**
 	 * Test activate_theme().
 	 */
 	public function test_activate_theme(): void {

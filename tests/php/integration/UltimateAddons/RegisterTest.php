@@ -151,8 +151,11 @@ class RegisterTest extends HCaptchaPluginWPTestCase {
 		// Simulate successful verification.
 		$this->prepare_verify_post( 'hcaptcha_ultimate_addons_register_nonce', 'hcaptcha_ultimate_addons_register' );
 		$this->prepare_widget_id();
+		$_POST['data'] = [ 'is_recaptcha_enabled' => 'yes' ];
 
 		$subject->verify();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput -- This test checks the submitted data after the verifier mutates it.
+		self::assertSame( 'no', $_POST['data']['is_recaptcha_enabled'] );
 	}
 
 	/**

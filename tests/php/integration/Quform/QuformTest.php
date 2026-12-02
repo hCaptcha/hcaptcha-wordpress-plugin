@@ -57,6 +57,48 @@ class QuformTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Native CAPTCHA elements are removed before Quform renders or validates them.
+	 */
+	public function test_remove_other_captcha_elements(): void {
+		$config = [
+			'id'       => 1,
+			'elements' => [
+				[
+					'type'     => 'page',
+					'elements' => [
+						[ 'type' => 'text' ],
+						[
+							'type'     => 'recaptcha',
+							'provider' => 'recaptcha',
+						],
+						[
+							'type'     => 'recaptcha',
+							'provider' => 'turnstile',
+						],
+						[
+							'type'     => 'recaptcha',
+							'provider' => 'hcaptcha',
+						],
+					],
+				],
+			],
+		];
+
+		$filtered = ( new Quform() )->remove_other_captcha_elements( $config );
+
+		self::assertSame(
+			[
+				[ 'type' => 'text' ],
+				[
+					'type'     => 'recaptcha',
+					'provider' => 'hcaptcha',
+				],
+			],
+			$filtered['elements'][0]['elements']
+		);
+	}
+
+	/**
 	 * Existing Quform hCaptcha markup is replaced and element IDs remain unique.
 	 */
 	public function test_shortcode_variants(): void {

@@ -45,6 +45,7 @@ class Checkout {
 	 */
 	protected function init_hooks(): void {
 		add_action( 'edd_purchase_form_before_submit', [ $this, 'add_captcha' ] );
+		add_action( 'edd_checkout_form_bottom', [ $this, 'add_captcha' ] );
 		add_filter( 'edd_errors', [ $this, 'verify' ] );
 	}
 

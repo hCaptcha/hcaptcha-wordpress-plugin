@@ -183,13 +183,31 @@ describe( 'hCaptcha Essential Addons', () => {
 		expect( window.hCaptchaFST.getToken ).toHaveBeenCalledTimes( 1 );
 	} );
 
+	test( 'resets the lost password challenge after AJAX', () => {
+		document.body.innerHTML = `
+			<form id="eael-lostpassword-form">
+				<input type="hidden" name="widget_id" value="lost-widget">
+				<div class="h-captcha"><textarea name="h-captcha-response">used-token</textarea></div>
+				<button type="submit" name="eael-lostpassword-submit">Reset</button>
+			</form>
+		`;
+
+		const form = document.getElementById( 'eael-lostpassword-form' );
+
+		$( document ).trigger( 'ajaxComplete', [ {}, { data: 'eael-lostpassword-submit=1&widget_id=lost-widget' } ] );
+
+		expect( window.hCaptchaReset ).toHaveBeenCalledWith( form );
+		expect( form.querySelector( 'textarea[name="h-captcha-response"]' ).value ).toBe( '' );
+		expect( window.hCaptchaFST.getToken ).toHaveBeenCalledTimes( 1 );
+	} );
+
 	test( 'ignores unrelated ajax requests', () => {
 		$( document ).trigger(
 			'ajaxComplete',
 			[
 				{},
 				{
-					data: 'eael-lostpassword-submit=1&widget_id=widget-id',
+					data: 'other-action=1&widget_id=widget-id',
 				},
 			],
 		);

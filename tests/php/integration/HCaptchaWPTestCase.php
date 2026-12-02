@@ -35,6 +35,7 @@ class HCaptchaWPTestCase extends WPTestCase {
 
 		hcaptcha()->has_result = false;
 		hcaptcha()->form_shown = false;
+		$this->set_protected_property( hcaptcha(), 'form_interaction', false );
 
 		$_SERVER['REQUEST_URI'] = 'http://test.test/';
 
@@ -210,7 +211,7 @@ HTML;
 		$nonce_field = '';
 
 		if ( ! empty( $args['action'] ) && ! empty( $args['name'] ) ) {
-			$nonce_field = wp_nonce_field( $args['action'], $args['name'], true, false );
+			$nonce_field = wp_nonce_field( $args['action'], $args['name'], $args['nonce_referer'] ?? true, false );
 		}
 
 		return $this->get_hcap_widget( $args['id'] ) . '

@@ -11,6 +11,7 @@ describe( 'hCaptcha Passster', () => {
 	let originalAjaxPrefilter;
 	let originalFetch;
 	let fetchMock;
+	let captureClick;
 
 	function loadPassster() {
 		jest.resetModules();
@@ -35,7 +36,9 @@ describe( 'hCaptcha Passster', () => {
 			ajaxPrefilterCallback = callback;
 		} );
 
+		const addListener = jest.spyOn( document, 'addEventListener' );
 		require( '../../../assets/js/hcaptcha-passster.js' );
+		captureClick = addListener.mock.calls.find( ( [ type, , capture ] ) => type === 'click' && capture )[ 1 ];
 	}
 
 	beforeEach( () => {
@@ -58,6 +61,7 @@ describe( 'hCaptcha Passster', () => {
 
 	afterEach( () => {
 		$( document ).off( 'click ajaxComplete' );
+		document.removeEventListener( 'click', captureClick, true );
 		$.ajaxPrefilter = originalAjaxPrefilter;
 		jest.dontMock( '../../../assets/js/hcaptcha-helper.js' );
 		delete window.wp;
@@ -125,15 +129,19 @@ describe( 'hCaptcha Passster', () => {
 	} );
 
 	test( 'adds hCaptcha data to REST unlock and refreshes tokens', async () => {
-		$( '.passster-submit' ).trigger( 'click' );
+		const button = document.querySelector( '.passster-submit' );
+		let requestPromise;
 
-		const response = await window.fetch(
-			'https://example.test/wp-json/passster/v1/unlock',
-			{
+		button.addEventListener( 'click', () => {
+			requestPromise = window.fetch( 'https://example.test/wp-json/passster/v1/unlock', {
 				method: 'POST',
 				body: JSON.stringify( { password: 'bad-password' } ),
-			},
-		);
+			} );
+		} );
+		button.click();
+		document.body.click();
+
+		const response = await requestPromise;
 
 		expect( response ).toEqual( { ok: true } );
 		expect( helperMock.getHCaptchaData ).toHaveBeenCalledWith(
@@ -181,7 +189,7 @@ describe( 'hCaptcha Passster', () => {
 	} );
 
 	test( 'passes malformed and non-string unlock bodies through before refreshing', async () => {
-		$( '.passster-submit' ).trigger( 'click' );
+		document.querySelector( '.passster-submit' ).click();
 
 		await window.fetch( '/passster/v1/unlock', { body: '{bad json' } );
 		await window.fetch( '/passster/v1/unlock', { body: { password: 'secret' } } );

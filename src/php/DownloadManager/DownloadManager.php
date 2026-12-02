@@ -38,45 +38,77 @@ class DownloadManager {
 	 * @return void
 	 */
 	public function init_hooks(): void {
-		add_action( 'wpdm_after_fetch_template', [ $this, 'add_hcaptcha' ], 10, 2 );
+		add_filter( 'wdm_before_fetch_template', [ $this, 'filter_template_vars' ], 10, 2 );
+		add_filter( 'wpdm_download_link', [ $this, 'add_hcaptcha' ], 10, 2 );
 		add_action( 'wpdm_onstart_download', [ $this, 'verify' ] );
 		add_action( 'wp_head', [ $this, 'print_inline_styles' ], 20 );
 	}
 
 	/**
-	 * Filters the template created by the Download Manager plugin and adds hcaptcha.
+	 * Add hCaptcha to the download controls used by this package template.
 	 *
-	 * @param string $template Template.
-	 * @param array  $vars     Variables.
+	 * @param array  $vars     Package template variables.
+	 * @param string $template Template markup with unresolved tags.
 	 *
-	 * @return string
-	 * @noinspection HtmlUnknownAttribute
-	 * @noinspection UnnecessaryCastingInspection
+	 * @return array
 	 */
-	public function add_hcaptcha( string $template, array $vars ): string {
-		$form_id = $this->get_package_id( $vars );
-
-		$args = [
-			'action' => self::ACTION,
-			'name'   => self::NONCE,
-			'id'     => [
-				'source'  => HCaptcha::get_class_source( __CLASS__ ),
-				'form_id' => $form_id,
-			],
-		];
-
-		$hcaptcha = HCaptcha::form( $args );
-
-		$template = (string) preg_replace( '/(<ul class="list-group ml)/', $hcaptcha . '$1', $template );
-		$template = (string) preg_replace( '/<a (.+)?<\/a>/s', '<button type="submit" $1</button>', $template );
-		$template = str_replace( 'download-on-click', '', $template );
-		$url      = '';
-
-		if ( preg_match( '/data-downloadurl="(.+)?"/', $template, $m ) ) {
-			$url = $m[1];
+	public function filter_template_vars( array $vars, string $template ): array {
+		foreach ( [ 'download_link', 'download_link_extended', 'download_link_popup' ] as $tag ) {
+			if ( isset( $vars[ $tag ] ) && false !== strpos( $template, '[' . $tag . ']' ) ) {
+				$vars[ $tag ] = $this->add_hcaptcha( $vars[ $tag ], $vars );
+			}
 		}
 
-		return '<form method="post" action="' . esc_url( $url ) . '">' . $template . '</form>';
+		return $vars;
+	}
+
+	/**
+	 * Turn a native download link into a package-specific POST form.
+	 *
+	 * @param string $link Native download control.
+	 * @param array  $vars Package data.
+	 *
+	 * @return string
+	 */
+	public function add_hcaptcha( string $link, array $vars ): string {
+		$package_id = $this->get_package_id( $vars );
+
+		if ( ! $package_id || false === strpos( $link, 'wpdm-download-link' ) ) {
+			return $link;
+		}
+
+		return preg_replace_callback(
+			'~<a\s+([^>]+)>(.*?)</a>~is',
+			function ( $matches ) use ( $package_id ) {
+				$attrs   = wp_kses_hair( $matches[1], wp_allowed_protocols() );
+				$classes = wp_parse_list( $attrs['class']['value'] ?? '' );
+
+				if ( ! in_array( 'wpdm-download-link', $classes, true ) || in_array( 'wpdm-download-locked', $classes, true ) ) {
+					return $matches[0];
+				}
+
+				$url = $attrs['data-downloadurl']['value'] ?? $attrs['href']['value'] ?? '';
+				$url = wp_validate_redirect( wp_specialchars_decode( $url, ENT_QUOTES ) );
+
+				if ( '' === $url || '#' === $url[0] ) {
+					return $matches[0];
+				}
+
+				$widget = HCaptcha::form(
+					[
+						'action' => self::ACTION,
+						'name'   => self::NONCE,
+						'id'     => $this->get_expected_id( $package_id ),
+					]
+				);
+
+				$button_class = implode( ' ', array_diff( $classes, [ 'download-on-click' ] ) );
+
+				return '<form method="post" action="' . esc_url( $url ) . '" class="hcaptcha-download-manager">' . $widget .
+					'<button type="submit" class="' . esc_attr( $button_class ) . '">' . $matches[2] . '</button></form>';
+			},
+			$link
+		) ?? $link;
 	}
 
 	/**
@@ -175,11 +207,11 @@ class DownloadManager {
 	public function print_inline_styles(): void {
 		/* language=CSS */
 		$css = '
-	.wpdm-button-area + .h-captcha {
+	.hcaptcha-download-manager .h-captcha {
 		margin-bottom: 1rem;
 	}
 
-	.w3eden .btn-primary {
+	.w3eden .hcaptcha-download-manager .btn-primary {
 		background-color: var(--color-primary) !important;
 		color: #fff !important;
 	}

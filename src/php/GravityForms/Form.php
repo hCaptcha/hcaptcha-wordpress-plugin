@@ -11,6 +11,7 @@
 namespace HCaptcha\GravityForms;
 
 use GF_Field;
+use GFCommon;
 use GFFormsModel;
 use GP_Field_Nested_Form;
 use HCaptcha\Helpers\API;
@@ -77,12 +78,51 @@ class Form extends Base {
 
 		add_filter( 'gform_form_after_open', [ $this, 'gform_open' ], 10, 2 );
 		add_filter( 'gform_get_form_filter', [ $this, 'gform_close' ], 10, 2 );
+		add_filter( 'gform_pre_render', [ $this, 'remove_native_captcha_fields' ] );
+		add_filter( 'gform_pre_validation', [ $this, 'remove_native_captcha_fields' ] );
+		add_filter( 'gform_pre_submission_filter', [ $this, 'remove_native_captcha_fields' ] );
 
 		add_filter( 'gform_validation', [ $this, 'verify' ], 10, 2 );
 		add_filter( 'gform_form_validation_errors', [ $this, 'form_validation_errors' ], 10, 2 );
 		add_filter( 'gform_form_validation_errors_markup', [ $this, 'form_validation_errors_markup' ], 10, 2 );
 		add_action( 'wp_head', [ $this, 'print_inline_styles' ], 20 );
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
+	}
+
+	/**
+	 * Omit native reCAPTCHA fields on forms that receive our hCaptcha.
+	 *
+	 * @param array|mixed $form Gravity Forms form.
+	 * @return array|mixed
+	 */
+	public function remove_native_captcha_fields( $form ) {
+		if ( ! is_array( $form ) || ! isset( $form['fields'] ) || ! is_array( $form['fields'] ) ) {
+			return $form;
+		}
+
+		$has_hcaptcha_field = false;
+
+		foreach ( $form['fields'] as $field ) {
+			if ( 'hcaptcha' === ( $field->type ?? '' ) ) {
+				$has_hcaptcha_field = true;
+				break;
+			}
+		}
+
+		if ( ! $this->mode_auto && ! ( $this->mode_embed && $has_hcaptcha_field ) ) {
+			return $form;
+		}
+
+		$form['fields'] = array_values(
+			array_filter(
+				$form['fields'],
+				static function ( $field ): bool {
+					return 'captcha' !== ( $field->type ?? '' );
+				}
+			)
+		);
+
+		return $form;
 	}
 
 	/**
@@ -154,9 +194,11 @@ class Form extends Base {
 		return array_merge(
 			$args,
 			[
-				'action' => self::ACTION,
-				'name'   => self::NONCE,
-				'id'     => [
+				'action'        => self::ACTION,
+				'name'          => self::NONCE,
+				// Gravity Forms expects an absolute source URL during Ajax validation.
+				'nonce_referer' => false,
+				'id'            => [
 					'source'  => HCaptcha::get_class_source( __CLASS__ ),
 					'form_id' => $this->form_id,
 				],
@@ -183,11 +225,22 @@ class Form extends Base {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function verify( $validation_result, string $context ) {
-		if ( ! $this->should_verify() ) {
+		$form_id = $this->get_form_id( (array) $validation_result );
+
+		if ( ! $this->should_verify( $form_id ) ) {
 			return $validation_result;
 		}
 
-		$this->error_message = API::verify( $this->get_entry( $validation_result['form']['fields'], $this->get_form_id( $validation_result ) ) );
+		$this->error_message = API::verify( $this->get_entry( $validation_result['form']['fields'], $form_id ) );
+
+		GFCommon::log_debug(
+			sprintf(
+				'hCaptcha: form %d, validation=%s, siteverify.success=%s',
+				$form_id,
+				null === $this->error_message ? 'passed' : 'failed',
+				wp_json_encode( API::get_siteverify_response()['success'] ?? null )
+			)
+		);
 
 		if ( null === $this->error_message ) {
 			return $validation_result;
@@ -317,17 +370,17 @@ class Form extends Base {
 	/**
 	 * Whether we should verify the hCaptcha.
 	 *
+	 * @param int $form_id ID of the form being validated by Gravity Forms.
+	 *
 	 * @return bool
 	 */
-	private function should_verify(): bool {
+	private function should_verify( int $form_id ): bool {
 		// Nonce is checked in the \HCaptcha\Helpers\API::verify_post().
 		// phpcs:disable WordPress.Security.NonceVerification.Missing
 		if ( ! isset( $_POST['gform_submit'] ) ) {
 			// We are not in the Gravity Form submit process.
 			return false;
 		}
-
-		$form_id = (int) $_POST['gform_submit'];
 
 		// Nested form.
 		$parent_form_id = isset( $_POST['gpnf_parent_form_id'] ) ? (int) $_POST['gpnf_parent_form_id'] : 0;

@@ -10,6 +10,8 @@ namespace HCaptcha\Tests\Unit\MigrationWizard\Detectors;
 use HCaptcha\MigrationWizard\DetectionResult;
 use HCaptcha\MigrationWizard\Detectors\BeaverBuilderDetector;
 use HCaptcha\Tests\Unit\HCaptchaTestCase;
+use Mockery;
+use stdClass;
 use WP_Mock;
 
 /**
@@ -76,15 +78,19 @@ class BeaverBuilderDetectorTest extends HCaptchaTestCase {
 	 *
 	 * @param string $site_key   reCAPTCHA site key.
 	 * @param string $secret_key reCAPTCHA secret key.
+	 * @param string $module     Beaver Builder module type.
 	 *
 	 * @return string
 	 */
-	private function build_meta_value( string $site_key, string $secret_key ): string {
-		$settings                       = new \stdClass();
+	private function build_meta_value( string $site_key, string $secret_key, string $module = 'contact-form' ): string {
+		$settings                       = new stdClass();
 		$settings->recaptcha_site_key   = $site_key;
 		$settings->recaptcha_secret_key = $secret_key;
+		$settings->type                 = $module;
+		$toggle                         = 'subscribe-form' === $module ? 'show_recaptcha' : 'recaptcha_toggle';
+		$settings->{$toggle}            = 'show';
 
-		$node           = new \stdClass();
+		$node           = new stdClass();
 		$node->node     = 'abc123';
 		$node->type     = 'module';
 		$node->settings = $settings;
@@ -96,16 +102,17 @@ class BeaverBuilderDetectorTest extends HCaptchaTestCase {
 	/**
 	 * Set up wpdb mock.
 	 *
-	 * @param string|null $meta_value Value to return from get_var, or null for no row.
+	 * @param string|array|null $meta_value Values to return from get_col, or null for no row.
 	 *
 	 * @return void
 	 */
-	private function setup_wpdb( ?string $meta_value ): void {
+	private function setup_wpdb( $meta_value ): void {
 		global $wpdb;
 
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
-		$wpdb           = \Mockery::mock( 'wpdb' );
+		$wpdb           = Mockery::mock( 'wpdb' );
 		$wpdb->postmeta = 'wp_postmeta';
+		$wpdb->posts    = 'wp_posts';
 
 		$wpdb->shouldReceive( 'esc_like' )->andReturnUsing(
 			static function ( string $text ): string {
@@ -115,10 +122,10 @@ class BeaverBuilderDetectorTest extends HCaptchaTestCase {
 
 		$wpdb->shouldReceive( 'prepare' )->once()->andReturn( 'prepared_query' );
 
-		$wpdb->shouldReceive( 'get_var' )
+		$wpdb->shouldReceive( 'get_col' )
 			->once()
 			->with( 'prepared_query' )
-			->andReturn( $meta_value );
+			->andReturn( null === $meta_value ? [] : (array) $meta_value );
 
 		WP_Mock::userFunction( 'maybe_unserialize' )
 			->andReturnUsing(
@@ -227,18 +234,20 @@ class BeaverBuilderDetectorTest extends HCaptchaTestCase {
 	 * @return void
 	 */
 	public function test_detect_finds_keys_in_second_node(): void {
-		$settings_no_captcha = new \stdClass();
+		$settings_no_captcha = new stdClass();
 
-		$node_row           = new \stdClass();
+		$node_row           = new stdClass();
 		$node_row->node     = 'row1';
 		$node_row->type     = 'row';
 		$node_row->settings = $settings_no_captcha;
 
-		$settings_captcha                       = new \stdClass();
+		$settings_captcha                       = new stdClass();
 		$settings_captcha->recaptcha_site_key   = 'site_abc';
 		$settings_captcha->recaptcha_secret_key = 'secret_abc';
+		$settings_captcha->type                 = 'contact-form';
+		$settings_captcha->recaptcha_toggle     = 'show';
 
-		$node_form           = new \stdClass();
+		$node_form           = new stdClass();
 		$node_form->node     = 'mod1';
 		$node_form->type     = 'module';
 		$node_form->settings = $settings_captcha;
@@ -258,5 +267,25 @@ class BeaverBuilderDetectorTest extends HCaptchaTestCase {
 
 		self::assertCount( 1, $results );
 		self::assertSame( 'beaver_builder_contact', $results[0]->get_surface() );
+	}
+
+	/**
+	 * Separate contact and subscribe modules are both detected.
+	 *
+	 * @return void
+	 */
+	public function test_detect_subscribe_module_in_second_post(): void {
+		$this->setup_wpdb(
+			[
+				$this->build_meta_value( 'contact-site', 'contact-secret' ),
+				$this->build_meta_value( 'subscribe-site', 'subscribe-secret', 'subscribe-form' ),
+			]
+		);
+
+		$results = ( new BeaverBuilderDetector() )->detect();
+
+		self::assertCount( 2, $results );
+		self::assertSame( 'beaver_builder_contact', $results[0]->get_surface() );
+		self::assertSame( 'beaver_builder_subscribe', $results[1]->get_surface() );
 	}
 }

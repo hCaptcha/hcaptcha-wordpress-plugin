@@ -8,6 +8,9 @@
  * @typedef  {Object}   HCaptchaMigrationWizardI18n
  * @property {string}   providerRecaptcha  - Display name for reCAPTCHA provider.
  * @property {string}   providerTurnstile  - Display name for Turnstile provider.
+ * @property {string}   providerMtCaptcha  - Display name for MTCaptcha provider.
+ * @property {string}   providerRsc        - Display name for Really Simple CAPTCHA provider.
+ * @property {string}   providerProcaptcha - Display name for ProCaptcha provider.
  * @property {string}   confidenceHigh     - Display name for high confidence level.
  * @property {string}   confidenceMedium   - Display name for medium confidence level.
  * @property {string}   confidenceLow      - Display name for low confidence level.
@@ -35,7 +38,7 @@
  * @typedef  {Object}  ScanResult
  * @property {string}  surface               - Surface identifier.
  * @property {string}  surface_label         - Display label for the surface.
- * @property {string}  provider              - Provider identifier (e.g., 'recaptcha', 'turnstile').
+ * @property {string}  provider              - Provider identifier (e.g., 'recaptcha', 'turnstile', 'mtcaptcha').
  * @property {string}  source_name           - Name of the source plugin/theme.
  * @property {string}  confidence            - Confidence level ('high', 'medium', 'low').
  * @property {boolean} is_migratable         - Whether the surface can be migrated.
@@ -113,6 +116,17 @@
 
 		if ( provider === 'turnstile' ) {
 			return i18n.providerTurnstile;
+		}
+
+		if ( provider === 'mtcaptcha' ) {
+			return i18n.providerMtCaptcha;
+		}
+
+		if ( provider === 'really_simple_captcha' ) {
+			return i18n.providerRsc;
+		}
+		if ( provider === 'procaptcha' ) {
+			return i18n.providerProcaptcha;
 		}
 
 		return provider;

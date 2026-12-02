@@ -9,8 +9,10 @@ namespace HCaptcha\Tests\Integration\ClassifiedListing;
 
 use HCaptcha\ClassifiedListing\Contact;
 use HCaptcha\ClassifiedListing\Login;
+use HCaptcha\ClassifiedListing\Listing;
 use HCaptcha\ClassifiedListing\LostPassword;
 use HCaptcha\ClassifiedListing\Register;
+use HCaptcha\ClassifiedListing\ReportAbuse;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
 use WP_Error;
@@ -32,6 +34,41 @@ class FormsTest extends HCaptchaWPTestCase {
 		$subject->after_template_part( 'other', '', [] );
 
 		self::assertSame( $level, ob_get_level() );
+	}
+
+	/** The abuse report template receives a signed challenge. */
+	public function test_report_abuse_template_and_verification(): void {
+		$subject = new ReportAbuse();
+
+		ob_start();
+		$subject->before_template_part( 'listing/actions', '', [] );
+		echo '<form id="rtcl-report-abuse-form"><button type="submit">Report</button></form>';
+		$subject->after_template_part( 'listing/actions', '', [] );
+		$output = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'hcaptcha_classified_listing_report_abuse_nonce', $output );
+
+		$errors = new WP_Error();
+		$subject->verify( $errors, [ 'message' => 'Spam listing' ] );
+
+		self::assertTrue( $errors->has_errors() );
+	}
+
+	/** Both listing editors receive the same signed challenge. */
+	public function test_listing_hooks_and_widget(): void {
+		$subject = new Listing();
+
+		self::assertSame( 40, has_action( 'rtcl_listing_form_end', [ $subject, 'add_captcha' ] ) );
+		self::assertSame( 10, has_action( 'rtcl_fb_extra_form', [ $subject, 'add_captcha' ] ) );
+		self::assertSame( 10, has_filter( 'rtcl_fb_extra_form_validation', [ $subject, 'verify_builder' ] ) );
+
+		ob_start();
+		$subject->add_captcha();
+		$output = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'hcaptcha_classified_listing_listing_nonce', $output );
+		self::assertTrue( wp_script_is( 'hcaptcha-classified-listing' ) );
+		self::assertTrue( $subject->verify_builder( new WP_Error() )->has_errors() );
 	}
 
 	/**
@@ -97,6 +134,57 @@ class FormsTest extends HCaptchaWPTestCase {
 		self::assertStringContainsString( 'name="hcap_hp_sig"', $output );
 		self::assertStringContainsString( 'name="hcaptcha-widget-id"', $output );
 		self::assertTrue( wp_script_is( 'hcaptcha-classified-listing' ) );
+	}
+
+	/**
+	 * The native lost-password handler accepts any submit label, including an empty one.
+	 *
+	 * @dataProvider dp_lost_password_submit_values
+	 *
+	 * @param string $submit_value Submitted button value.
+	 */
+	public function test_lost_password_requires_hcaptcha_for_any_submit_value( string $submit_value ): void {
+		$_POST['rtcl-lost-password'] = $submit_value;
+		$_POST['user_login']         = 'test-user';
+		$errors                      = new WP_Error();
+
+		( new LostPassword() )->verify( $errors );
+
+		self::assertSame( 'bad-signature', $errors->get_error_code() );
+	}
+
+	/**
+	 * Submit values accepted by the native lost-password handler.
+	 *
+	 * @return array
+	 */
+	public function dp_lost_password_submit_values(): array {
+		return [
+			'translated label' => [ 'Passwort zurücksetzen' ],
+			'empty value'      => [ '' ],
+		];
+	}
+
+	/**
+	 * A valid native lost-password proof still passes with a translated label.
+	 */
+	public function test_lost_password_accepts_valid_hcaptcha_with_translated_label(): void {
+		$this->prepare_verify_post( 'hcaptcha_classified_listing_lost_password_nonce', 'hcaptcha_classified_listing_lost_password' );
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+			[
+				'source'  => [ 'classified-listing/classified-listing.php' ],
+				'form_id' => 'lost_password',
+			]
+		);
+		$_POST['rtcl-lost-password']           = 'Passwort zurücksetzen';
+		$_POST['user_login']                   = 'test-user';
+		$errors                                = new WP_Error();
+		$verification_count                    = did_filter( 'hcap_verify_request' );
+
+		( new LostPassword() )->verify( $errors );
+
+		self::assertFalse( $errors->has_errors() );
+		self::assertSame( $verification_count + 1, did_filter( 'hcap_verify_request' ) );
 	}
 
 	/**

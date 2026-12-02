@@ -45,11 +45,67 @@ class EmailOptin {
 	 * @return void
 	 */
 	protected function init_hooks(): void {
+		add_filter( 'et_pb_module_shortcode_attributes', [ $this, 'disable_native_spam_service' ], 10, 3 );
+		add_filter( 'pre_option', [ $this, 'filter_native_spam_option' ], 10, 2 );
 		add_filter( 'et_pb_signup_form_field_html_submit_button', [ $this, 'add_captcha' ], 10, 2 );
 		add_action( 'wp_ajax_et_pb_submit_subscribe_form', [ $this, 'verify' ], 9 );
 		add_action( 'wp_ajax_nopriv_et_pb_submit_subscribe_form', [ $this, 'verify' ], 9 );
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
 		add_filter( 'script_loader_tag', [ $this, 'add_type_module' ], 10, 3 );
+	}
+
+	/**
+	 * Keep Divi's reCAPTCHA disabled while rendering a protected Email Opt-in.
+	 *
+	 * @param mixed  $props Module properties.
+	 * @param array  $attrs Original shortcode attributes.
+	 * @param string $slug  Module slug.
+	 *
+	 * @return mixed
+	 * @noinspection PhpUnusedParameterInspection
+	 */
+	public function disable_native_spam_service( $props, array $attrs, string $slug ) {
+		if ( 'et_pb_signup' === $slug && is_array( $props ) && ! is_admin() ) {
+			$props['use_spam_service'] = 'off';
+		}
+
+		return $props;
+	}
+
+	/**
+	 * Mask Divi's per-module spam switch without changing the saved option.
+	 *
+	 * @param mixed  $value  Short-circuit value.
+	 * @param string $option Option name.
+	 * @return mixed
+	 */
+	public function filter_native_spam_option( $value, string $option ) {
+		if ( 0 !== strpos( $option, 'et_pb_signup_' ) ) {
+			return $value;
+		}
+
+		if ( ! is_admin() ) {
+			return 'off';
+		}
+
+		if ( ! wp_doing_ajax() ) {
+			return $value;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The widget signature selects the protected integration; verify() validates the nonce.
+		$action = isset( $_POST['action'] ) ? sanitize_key( wp_unslash( $_POST['action'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- verify() validates the nonce after routing.
+		if ( 'et_pb_submit_subscribe_form' !== $action || ! isset( $_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] ) ) {
+			return $value;
+		}
+
+		$id_info = HCaptcha::decode_id_info();
+
+		return $id_info['valid'] &&
+			'email_optin' === ( $id_info['id']['form_id'] ?? '' ) &&
+			$this->get_active_divi_source( __CLASS__ ) === ( $id_info['id']['source'] ?? [] )
+			? 'off'
+			: $value;
 	}
 
 	/**

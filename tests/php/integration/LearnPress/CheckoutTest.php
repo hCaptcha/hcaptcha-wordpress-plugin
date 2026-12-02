@@ -182,7 +182,7 @@ class CheckoutTest extends HCaptchaPluginWPTestCase {
 			update_option( 'users_can_register', $users_can_register );
 		}
 
-		self::assertSame( 1, substr_count( $output, 'class="h-captcha"' ) );
+		self::assertSame( 1, substr_count( $output, 'class="h-captcha hcaptcha-api-delayed"' ) );
 		self::assertStringNotContainsString( 'hcaptcha_learn_press_register_nonce', $output );
 		self::assertStringContainsString( 'hcaptcha_learn_press_checkout_nonce', $output );
 	}
@@ -203,7 +203,7 @@ class CheckoutTest extends HCaptchaPluginWPTestCase {
 
 		$output = (string) ob_get_clean();
 
-		self::assertSame( 1, substr_count( $output, 'class="h-captcha"' ) );
+		self::assertSame( 1, substr_count( $output, 'class="h-captcha hcaptcha-api-delayed"' ) );
 		self::assertStringContainsString( 'hcaptcha_learn_press_register_nonce', $output );
 	}
 
