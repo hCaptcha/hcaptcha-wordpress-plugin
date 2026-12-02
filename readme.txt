@@ -1123,6 +1123,7 @@ Instructions for popular native integrations are below:
 * Fixed login retries after an incorrect password by refreshing hCaptcha on the submitted form.
 * Fixed the Migration Wizard failing on the first use of an integration and leaving only some of the selected forms enabled.
 * Fixed migration of hCaptcha keys and enabled forms when updating directly from 1.19.0.
+* Fixed server-side hCaptcha verification for Divi 5 contact forms.
 
 = 5.5.0 =
 * Added compatibility with Contact Form 7 6.2.0.

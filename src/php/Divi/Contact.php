@@ -14,6 +14,7 @@ namespace HCaptcha\Divi;
 
 use ET\Builder\FrontEnd\BlockParser\BlockParserStore;
 use ET\Builder\Packages\ModuleLibrary\ContactField\ContactFieldModule;
+use ET\Builder\Packages\ModuleLibrary\ContactForm\ContactFormUtils;
 use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
@@ -88,7 +89,7 @@ class Contact {
 		add_filter( self::TAG . '_shortcode_output', [ $this, 'add_hcaptcha' ], 10, 2 );
 		add_filter( 'render_block', [ $this, 'add_hcaptcha_to_block' ], 10, 3 );
 		add_filter( 'pre_do_shortcode_tag', [ $this, 'verify_4' ], 10, 4 );
-		add_filter( 'divi_module_library_register_module_attrs', [ $this, 'verify_5' ], 10, 2 );
+		add_filter( 'divi_module_library_register_module_attrs', [ $this, 'verify_5' ], PHP_INT_MAX, 2 );
 
 		add_filter( 'et_pb_module_shortcode_attributes', [ $this, 'shortcode_attributes' ], 10, 5 );
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
@@ -241,13 +242,31 @@ class Contact {
 		];
 		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Native parser property.
 		$this->render_count = (int) ( $module->orderIndex ?? 0 );
-		$this->verify();
+		$this->captcha      = 'off';
+		$this->verify( $this->get_divi5_submission_id( $module_attrs, get_object_vars( $module ) ) );
 
 		if ( 'on' === $this->captcha ) {
+			// Recent Divi handlers use the filtered attributes. Older handlers use the parser store.
+			$module_attrs['module']['advanced']['spamProtection']['desktop']['value']['enabled']  = 'on';
 			$module->attrs['module']['advanced']['spamProtection']['desktop']['value']['enabled'] = 'on';
 		}
 
 		return $module_attrs;
+	}
+
+	/**
+	 * Get the identifier Divi 5 uses for the submission nonce and field metadata.
+	 *
+	 * @param array $module_attrs Filtered module attributes.
+	 * @param array $parsed_block Parsed Divi block.
+	 *
+	 * @return string
+	 * @noinspection PhpUndefinedMethodInspection
+	 */
+	protected function get_divi5_submission_id( array $module_attrs, array $parsed_block ): string {
+		return method_exists( ContactFormUtils::class, 'get_unique_id' )
+			? ContactFormUtils::get_unique_id( $module_attrs, $parsed_block )
+			: (string) $this->render_count;
 	}
 
 	/**
@@ -686,23 +705,26 @@ class Contact {
 	/**
 	 * Verify hCaptcha.
 	 *
+	 * @param string|null $submission_id Divi 5 submission identifier, or null for Divi 4.
+	 *
 	 * @return void
 	 */
-	private function verify(): void {
+	private function verify( ?string $submission_id = null ): void {
+		$field_suffix = $submission_id ?? (string) $this->render_count;
 		$submit_field = 'et_pb_contactform_submit_' . $this->render_count;
 		$number_field = 'et_pb_contact_et_number_' . $this->render_count;
-		$nonce_field  = '_wpnonce-et-pb-contact-form-submitted-' . $this->render_count;
+		$nonce_field  = '_wpnonce-et-pb-contact-form-submitted-' . $field_suffix;
 
 		// Divi 4 checks the current submit marker and honeypot. Divi 5 uses the current module nonce.
 		// phpcs:disable WordPress.Security.NonceVerification.Missing
-		$submitted = null === $this->block_context
+		$submitted = null === $submission_id
 			? isset( $_POST[ $submit_field ] ) && empty( $_POST[ $number_field ] )
 			: isset( $_POST[ $nonce_field ] );
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
 		if ( $submitted ) {
 			// Remove hCaptcha fields from current form fields, because Divi compares current and submitted fields.
-			$current_form_field  = 'et_pb_contact_email_fields_' . $this->render_count;
+			$current_form_field  = 'et_pb_contact_email_fields_' . $field_suffix;
 			$current_form_fields = filter_input( INPUT_POST, $current_form_field, FILTER_SANITIZE_FULL_SPECIAL_CHARS );
 			$fields_data_array   = [];
 
