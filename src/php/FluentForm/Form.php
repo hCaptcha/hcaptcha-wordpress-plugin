@@ -96,11 +96,25 @@ class Form extends LoginBase {
 		add_action( 'fluentform/submission_inserted', [ $this, 'submission_inserted' ], 10, 3 );
 		add_filter( 'fluentform/rendering_form', [ $this, 'fluentform_rendering_form_filter' ] );
 		add_filter( 'fluentform/has_hcaptcha', [ $this, 'fluentform_has_hcaptcha' ] );
+		add_filter( 'fluentform/disable_captcha', [ $this, 'disable_other_captcha' ], 10, 3 );
 		add_filter( 'hcap_print_hcaptcha_scripts', [ $this, 'print_hcaptcha_scripts' ], 0 );
 		add_action( 'wp_print_footer_scripts', [ $this, 'print_footer_scripts' ], 9 );
 		add_filter( 'script_loader_tag', [ $this, 'add_type_module' ], 10, 3 );
 		add_action( 'admin_enqueue_scripts', [ $this, 'admin_enqueue_scripts' ] );
 		add_action( 'wp_head', [ $this, 'print_inline_styles' ], 20 );
+	}
+
+	/**
+	 * Skip Fluent Forms' validation; the hCaptcha plugin validates its widget.
+	 *
+	 * @param bool|mixed   $disabled Whether validation is already disabled.
+	 * @param object|mixed $form     Submitted form.
+	 * @param string       $type     CAPTCHA provider.
+	 * @return bool
+	 * @noinspection PhpUnusedParameterInspection
+	 */
+	public function disable_other_captcha( $disabled, $form, string $type ): bool {
+		return $disabled || in_array( $type, [ 'hcaptcha', 'recaptcha', 'turnstile' ], true );
 	}
 
 	/**

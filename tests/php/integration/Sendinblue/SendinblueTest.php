@@ -124,13 +124,14 @@ class SendinblueTest extends HCaptchaPluginWPTestCase {
 	 */
 	public function test_add_hcaptcha(): void {
 		$subject = new Sendinblue();
-		$output  = '<form><button class="sib" type="submit">Send</button></form>';
+		$output  = '<form><div id="sib_captcha" class="g-recaptcha"></div><button class="sib" type="submit">Send</button></form>';
 
 		$result = $subject->add_hcaptcha( $output, 'sibwp_form', [ 'id' => 5 ], [] );
 
 		self::assertStringContainsString( 'h-captcha', $result );
 		self::assertStringContainsString( 'hcaptcha_sendinblue_nonce', $result );
 		self::assertStringContainsString( '<button class="sib" type="submit">Send</button>', $result );
+		self::assertStringNotContainsString( 'sib_captcha', $result );
 	}
 
 	/**

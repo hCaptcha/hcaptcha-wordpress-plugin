@@ -1,4 +1,4 @@
-// noinspection JSUnresolvedFunction,JSUnresolvedVariable
+// noinspection JSUnresolvedFunction,JSUnresolvedVariable,JSCheckFunctionSignatures,JSConstantReassignment
 
 import $ from 'jquery';
 
@@ -76,9 +76,10 @@ describe( 'asset coverage fill: admin scripts and hook callbacks', () => {
 		global.$ = originalJQuery;
 		window.jQuery = originalJQuery;
 		window.$ = originalJQuery;
-		$( '#wpcf7-form' ).val( '<div>first</div>' ).trigger( 'input' );
+		const $wpcf7 = $( '#wpcf7-form' );
+		$wpcf7.val( '<div>first</div>' ).trigger( 'input' );
 		jest.runOnlyPendingTimers();
-		$( '#wpcf7-form' ).val( '<div>second</div>' ).trigger( 'input' );
+		$wpcf7.val( '<div>second</div>' ).trigger( 'input' );
 		jest.runOnlyPendingTimers();
 
 		document.querySelector( '.tag-generator-dialog' ).parentElement.setAttribute( 'open', 'open' );
@@ -199,7 +200,7 @@ describe( 'asset coverage fill: integration callbacks', () => {
 		} );
 		require( '../../../assets/js/hcaptcha-beaver-builder.js' );
 
-		expect( global.wp.hooks.addFilter.mock.calls[ 0 ][ 2 ]( 'form' ) ).toBe( 'form, div.fl-login-form' );
+		expect( global.wp.hooks.addFilter.mock.calls[ 0 ][ 2 ]( 'form' ) ).toBe( 'form, div.fl-login-form, div.fl-subscribe-form' );
 		expect( global.wp.hooks.addFilter.mock.calls[ 1 ][ 2 ]( 'button' ) ).toBe( 'button, a.fl-button' );
 
 		const options = {};
@@ -217,14 +218,12 @@ describe( 'asset coverage fill: integration callbacks', () => {
 		window.hCaptchaBindEvents = jest.fn();
 		require( '../../../assets/js/hcaptcha-support-candy.js' );
 
-		const formSelector = global.wp.hooks.addFilter.mock.calls[ 0 ][ 2 ];
-		const submitSelector = global.wp.hooks.addFilter.mock.calls[ 1 ][ 2 ];
-		const ajaxButton = global.wp.hooks.addFilter.mock.calls[ 2 ][ 2 ];
+		const submitSelector = global.wp.hooks.addFilter.mock.calls[ 0 ][ 2 ];
+		const ajaxButton = global.wp.hooks.addFilter.mock.calls[ 1 ][ 2 ];
 		const primaryButton = document.createElement( 'button' );
 		const secondaryButton = document.createElement( 'button' );
 
 		primaryButton.className = 'wpsc-button primary';
-		expect( formSelector( 'form.ticket, form.other,' ) ).toContain( 'form.ticket:not(.wpsc-create-ticket)' );
 		expect( submitSelector( 'button' ) ).toBe( 'button, button.wpsc-button.primary' );
 		expect( ajaxButton( false, primaryButton ) ).toBe( true );
 		expect( ajaxButton( false, secondaryButton ) ).toBe( false );

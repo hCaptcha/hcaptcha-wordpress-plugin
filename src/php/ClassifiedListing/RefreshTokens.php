@@ -19,10 +19,11 @@ trait RefreshTokens {
 	private function enqueue_refresh_tokens_script(): void {
 		$min = hcap_min_suffix();
 
+		wp_enqueue_script( 'rtcl-validator' );
 		wp_enqueue_script(
 			'hcaptcha-classified-listing',
 			HCAPTCHA_URL . "/assets/js/hcaptcha-classified-listing$min.js",
-			[ 'jquery' ],
+			[ 'jquery', 'wp-hooks' ],
 			HCAPTCHA_VERSION,
 			true
 		);

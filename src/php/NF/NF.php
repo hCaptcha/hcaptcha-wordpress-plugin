@@ -67,6 +67,20 @@ class NF implements Base {
 	private bool $native_form_shown = false;
 
 	/**
+	 * Whether another form on this page needs native reCAPTCHA.
+	 *
+	 * @var bool
+	 */
+	private bool $native_recaptcha_needed = false;
+
+	/**
+	 * Whether another form on this page needs native Turnstile.
+	 *
+	 * @var bool
+	 */
+	private bool $native_turnstile_needed = false;
+
+	/**
 	 * NF constructor.
 	 */
 	public function __construct() {
@@ -92,12 +106,135 @@ class NF implements Base {
 		add_filter( "ninja_forms_localize_field_{$name}_preview", [ $this, 'localize_field' ] );
 		add_filter( 'ninja_forms_localize_field_hcaptcha', [ $this, 'mark_native_field' ] );
 		add_filter( 'ninja_forms_localize_field_hcaptcha_preview', [ $this, 'mark_native_field' ] );
+		add_filter( 'ninja_forms_display_fields', [ $this, 'remove_other_captcha_fields' ], 20 );
+		add_filter( 'ninja_forms_submit_data', [ $this, 'set_submission_form_id' ] );
+		add_filter( 'ninja_forms_pre_validate_field_settings', [ $this, 'skip_other_captcha_validation' ] );
+		add_filter( 'ninja_forms_run_action_type_recaptcha', [ $this, 'allow_other_captcha_action' ] );
+		add_filter( 'ninja_forms_pre_enqueue_recaptcha_v3_js', [ $this, 'skip_other_captcha_script' ] );
 		add_action( 'wp_print_footer_scripts', [ $this, 'nf_captcha_script' ], 9 );
 
 		// Block native hCaptcha settings in the Ninja Forms plugin.
 		add_action( 'ninja-forms_page_nf-settings', [ $this, 'before_nf_settings' ], 0 );
 		add_action( 'ninja-forms_page_nf-settings', [ $this, 'after_nf_settings' ], 20 );
 		add_action( 'admin_enqueue_scripts', [ $this, 'admin_enqueue_scripts' ] );
+	}
+
+	/**
+	 * Hide native reCAPTCHA fields from protected Ninja Forms.
+	 *
+	 * @param array|mixed $fields Localized form fields.
+	 * @return array|mixed
+	 */
+	public function remove_other_captcha_fields( $fields ) {
+		if ( ! is_array( $fields ) || ( is_admin() && ! wp_doing_ajax() ) ) {
+			return $fields;
+		}
+
+		$has_hcaptcha = $this->has_field_type( $fields, [ Base::NAME ] );
+
+		if ( ! $has_hcaptcha ) {
+			$this->native_recaptcha_needed = $this->native_recaptcha_needed || $this->has_field_type( $fields, [ 'recaptcha', 'recaptcha_v3' ] );
+			$this->native_turnstile_needed = $this->native_turnstile_needed || $this->has_field_type( $fields, [ 'turnstile' ] );
+
+			return $fields;
+		}
+
+		foreach ( $fields as $key => $field ) {
+			$type = $field['settings']['type'] ?? $field['type'] ?? '';
+
+			if ( in_array( $type, [ 'recaptcha', 'recaptcha_v3', 'turnstile' ], true ) ) {
+				unset( $fields[ $key ] );
+			}
+		}
+
+		return array_values( $fields );
+	}
+
+	/**
+	 * Check localized fields for any matching type.
+	 *
+	 * @param array $fields Field data.
+	 * @param array $types  Field types.
+	 * @return bool
+	 */
+	private function has_field_type( array $fields, array $types ): bool {
+		foreach ( $fields as $field ) {
+			if ( in_array( $field['settings']['type'] ?? $field['type'] ?? '', $types, true ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Capture the form being submitted before its fields and actions are checked.
+	 *
+	 * @param array $data Submission data.
+	 * @return array
+	 */
+	public function set_submission_form_id( array $data ): array {
+		$this->form_id = absint( $data['id'] ?? 0 );
+
+		return $data;
+	}
+
+	/**
+	 * Skip native reCAPTCHA field validation; our field has its own verifier.
+	 *
+	 * @param array|mixed $field Field settings.
+	 * @return array|mixed
+	 */
+	public function skip_other_captcha_validation( $field ) {
+		if (
+			is_array( $field ) &&
+			$this->form_has_hcaptcha_field() &&
+			in_array( $field['type'] ?? '', [ 'recaptcha', 'recaptcha_v3', 'turnstile' ], true )
+		) {
+			$field['type'] = 'hcap-disabled-native-captcha';
+		}
+
+		return $field;
+	}
+
+	/**
+	 * Skip the native v3 action on forms with an embedded hCaptcha field.
+	 *
+	 * @param bool|mixed $run Whether to run the action.
+	 * @return bool
+	 */
+	public function allow_other_captcha_action( $run ): bool {
+		return $run && ! $this->form_has_hcaptcha_field();
+	}
+
+	/**
+	 * Skip loading native v3 script on forms with an embedded hCaptcha field.
+	 *
+	 * @param bool|mixed $skip Whether to skip the native script.
+	 * @return bool
+	 */
+	public function skip_other_captcha_script( $skip ): bool {
+		return $skip || $this->form_has_hcaptcha_field();
+	}
+
+	/**
+	 * Check the saved Ninja Forms fields for our embedded field.
+	 *
+	 * @return bool
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	private function form_has_hcaptcha_field(): bool {
+		if ( ! $this->form_id || ! function_exists( 'Ninja_Forms' ) ) {
+			return false;
+		}
+
+		foreach ( Ninja_Forms()->form( $this->form_id )->get_fields() as $field ) {
+			if ( Base::NAME === $field->get_setting( 'type' ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -318,6 +455,14 @@ class NF implements Base {
 		);
 
 		DelayedScript::enqueue( self::HANDLE );
+
+		if ( ! $this->native_recaptcha_needed ) {
+			wp_dequeue_script( 'nf-google-recaptcha' );
+		}
+
+		if ( ! $this->native_turnstile_needed ) {
+			wp_dequeue_script( 'nf-cloudflare-turnstile' );
+		}
 
 		if ( ! $this->native_form_shown ) {
 			// Ninja Forms enqueues its hCaptcha script on preview pages without a native field.

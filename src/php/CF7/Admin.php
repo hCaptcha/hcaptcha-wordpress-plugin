@@ -336,14 +336,19 @@ class Admin extends Base {
 			],
 		];
 
-		$data = $wp_scripts->registered['wpcf7-admin']->extra['before'][1];
+		$inline_scripts = $wp_scripts->registered['wpcf7-admin']->extra['before'] ?? [];
 
-		if ( preg_match( '/var wpcf7 = ({.+});/s', $data, $m ) ) {
+		foreach ( $inline_scripts as $index => $data ) {
+			if ( ! preg_match( '/var wpcf7 = ({.+});/s', $data, $m ) ) {
+				continue;
+			}
+
 			$wpcf7_json = Utils::json_decode_arr( $m[1] );
+			$wpcf7      = array_merge( $wpcf7, $wpcf7_json );
 
-			$wpcf7 = array_merge( $wpcf7, $wpcf7_json );
+			$wp_scripts->registered['wpcf7-admin']->extra['before'][ $index ] = 'var wpcf7 = ' . wp_json_encode( $wpcf7 ) . ';';
 
-			$wp_scripts->registered['wpcf7-admin']->extra['before'][1] = 'var wpcf7 = ' . wp_json_encode( $wpcf7 ) . ';';
+			break;
 		}
 	}
 

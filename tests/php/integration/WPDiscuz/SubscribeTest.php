@@ -87,8 +87,7 @@ class SubscribeTest extends HCaptchaWPTestCase {
 		self::assertSame( 11, has_action( 'wp_enqueue_scripts', [ $subject, 'enqueue_scripts' ] ) );
 
 		self::assertSame( 10, has_action( 'wpdiscuz_after_subscription_form', [ $subject, 'add_hcaptcha' ] ) );
-		self::assertSame( 9, has_action( 'wp_ajax_wpdAddSubscription', [ $subject, 'verify' ] ) );
-		self::assertSame( 9, has_action( 'wp_ajax_nopriv_wpdAddSubscription', [ $subject, 'verify' ] ) );
+		self::assertSame( 9, has_filter( 'wpdiscuz_before_subscription_added', [ $subject, 'verify' ] ) );
 		self::assertSame( 20, has_action( 'wp_head', [ $subject, 'print_inline_styles' ] ) );
 	}
 
@@ -161,7 +160,8 @@ class SubscribeTest extends HCaptchaWPTestCase {
 	 */
 	public function test_add_hcaptcha(): void {
 		$args     = [
-			'id' => [
+			'hcaptcha_class' => 'h-captcha hcaptcha-api-delayed',
+			'id'             => [
 				'source'  => [ 'wpdiscuz/class.WpdiscuzCore.php' ],
 				'form_id' => 0,
 			],

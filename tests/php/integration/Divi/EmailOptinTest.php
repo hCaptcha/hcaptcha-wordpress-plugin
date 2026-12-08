@@ -24,6 +24,23 @@ use Mockery;
  * @group divi-email-optin
  */
 class EmailOptinTest extends HCaptchaPluginWPTestCase {
+	/**
+	 * Divi's saved spam switch stays on while protected frontend forms see it off.
+	 */
+	public function test_native_spam_option_is_masked_without_saving(): void {
+		$option = 'et_pb_signup_hcaptcha_test';
+		update_option( $option, 'on' );
+		new EmailOptin();
+
+		self::assertSame( 'off', get_option( $option ) );
+		set_current_screen( 'post' );
+		try {
+			self::assertSame( 'on', get_option( $option ) );
+		} finally {
+			unset( $GLOBALS['current_screen'] );
+		}
+	}
+
 
 	/**
 	 * Theme stylesheet slug.

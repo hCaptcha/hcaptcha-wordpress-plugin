@@ -22,6 +22,7 @@ use HCaptcha\MetForm\Form;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use MetForm\Core\Entries\Action as EntriesAction;
 use MetForm\Plugin as MetFormPlugin;
+use MetForm\Utils\Form_Template;
 use MetForm\Widgets\Manifest as WidgetsManifest;
 use Mockery;
 use ReflectionClass;
@@ -36,6 +37,22 @@ use WP_REST_Response;
  * @group metform
  */
 class FormTest extends HCaptchaPluginWPTestCase {
+	/**
+	 * Accept MetForm's bundled MCP Adapter deprecation when it is emitted.
+	 *
+	 * @return void
+	 * @noinspection ReturnTypeCanBeDeclaredInspection
+	 */
+	public function assert_post_conditions() {
+		$adapter = 'WP\\MCP\\Core\\McpAdapter';
+
+		if ( isset( $this->caught_deprecated[ $adapter ] ) ) {
+			$this->setExpectedDeprecated( $adapter );
+		}
+
+		parent::assert_post_conditions();
+	}
+
 	/**
 	 * Plugin relative paths.
 	 *
@@ -162,21 +179,71 @@ class FormTest extends HCaptchaPluginWPTestCase {
 
 		self::assertStringContainsString( 'metform-submit-btn', $html );
 		self::assertStringContainsString( 'hcaptcha-metform-placeholder', $html );
-		self::assertStringContainsString( rawurlencode( 'hcaptcha_metform_nonce' ), $html );
+		self::assertStringNotContainsString( 'data-hcaptcha-html', $html );
+		self::assertStringContainsString( 'hcaptcha_metform_nonce', $html );
 		self::assertStringContainsString(
-			rawurlencode(
-				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Encoding a public widget identifier.
-				base64_encode(
-					wp_json_encode(
-						[
-							'source'  => [ 'metform/metform.php' ],
-							'form_id' => $form_id,
-						]
-					)
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Encoding a public widget identifier.
+			base64_encode(
+				wp_json_encode(
+					[
+						'source'  => [ 'metform/metform.php' ],
+						'form_id' => $form_id,
+					]
 				)
 			),
 			$html
 		);
+	}
+
+	/**
+	 * The server-rendered widget survives MetForm's JavaScript template compiler.
+	 */
+	public function test_live_template_render(): void {
+		$form_id = wp_insert_post(
+			[
+				'post_type'   => 'metform-form',
+				'post_status' => 'publish',
+				'post_title'  => 'hCaptcha template form',
+			]
+		);
+
+		self::assertIsInt( $form_id );
+
+		update_post_meta( $form_id, '_elementor_edit_mode', 'builder' );
+		update_post_meta( $form_id, '_elementor_template_type', 'wp-post' );
+		update_post_meta( $form_id, '_elementor_version', ELEMENTOR_VERSION );
+		update_post_meta(
+			$form_id,
+			'_elementor_data',
+			wp_slash(
+				wp_json_encode(
+					[
+						[
+							'id'       => 'container',
+							'elType'   => 'container',
+							'elements' => [
+								[
+									'id'         => 'submit',
+									'elType'     => 'widget',
+									'widgetType' => 'mf-button',
+									'settings'   => [ 'mf_btn_text' => 'Submit' ],
+									'elements'   => [],
+								],
+							],
+						],
+					]
+				)
+			)
+		);
+
+		WidgetsManifest::instance()->register_widgets();
+		new Form();
+
+		$template = ( new Form_Template() )->render( $form_id );
+
+		self::assertStringContainsString( '<h-captcha', $template );
+		self::assertStringContainsString( 'hcaptcha_metform_nonce', $template );
+		self::assertStringNotContainsString( 'data-hcaptcha-html', $template );
 	}
 
 	/**
@@ -210,6 +277,34 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * Native reCAPTCHA widget markup is removed from protected MetForm forms.
+	 */
+	public function test_hide_other_captcha_widget(): void {
+		$widget = Mockery::mock( Widget_Base::class );
+		$widget->shouldReceive( 'get_name' )->once()->andReturn( 'mf-recaptcha' );
+
+		self::assertSame( '', ( new Form() )->add_hcaptcha( '<div class="g-recaptcha"></div>', $widget ) );
+	}
+
+	/**
+	 * Native keys are masked at runtime so MetForm skips its own validation.
+	 */
+	public function test_mask_other_captcha_settings(): void {
+		$settings = [
+			'mf_recaptcha_site_key'      => 'site',
+			'mf_recaptcha_secret_key'    => 'secret',
+			'mf_recaptcha_site_key_v3'   => 'site-v3',
+			'mf_recaptcha_secret_key_v3' => 'secret-v3',
+		];
+		$masked   = ( new Form() )->mask_other_captcha_settings( $settings );
+
+		self::assertSame( '', $masked['mf_recaptcha_site_key'] );
+		self::assertSame( '', $masked['mf_recaptcha_secret_key'] );
+		self::assertSame( '', $masked['mf_recaptcha_site_key_v3'] );
+		self::assertSame( '', $masked['mf_recaptcha_secret_key_v3'] );
+	}
+
+	/**
 	 * Test adding hCaptcha.
 	 *
 	 * @return void
@@ -225,10 +320,10 @@ class FormTest extends HCaptchaPluginWPTestCase {
 				'form_id' => $form_id,
 			],
 		];
-		$hcap_form = rawurlencode( $this->get_hcap_form( $args ) );
+		$hcap_form = $this->get_hcap_form( $args );
 		$expected  = sprintf(
-			'<div class="hcaptcha-metform-placeholder" data-hcaptcha-html="%1$s"></div>' . "\n" . '%2$s',
-			esc_attr( $hcap_form ),
+			'<div class="hcaptcha-metform-placeholder">%1$s</div>' . "\n" . '%2$s',
+			$hcap_form,
 			$content
 		);
 
@@ -241,6 +336,30 @@ class FormTest extends HCaptchaPluginWPTestCase {
 
 		self::assertSame( $content, $subject->add_hcaptcha( $content, $other_widget ) );
 		self::assertSame( $expected, $subject->add_hcaptcha( $content, $button_widget ) );
+	}
+
+	/**
+	 * Escape template literal metacharacters in server-rendered widget markup.
+	 */
+	public function test_add_hcaptcha_escapes_metform_template_chars(): void {
+		$filter  = static function ( array $params ): array {
+			$params['sitekey'] = 'A\\B`C${D}';
+
+			return $params;
+		};
+		$widget  = $this->get_elementor_widget( 'mf-button' );
+		$subject = new Form();
+
+		add_filter( 'hcap_widget_params', $filter );
+
+		try {
+			$html = $subject->add_hcaptcha( '<button>Submit</button>', $widget );
+		} finally {
+			remove_filter( 'hcap_widget_params', $filter );
+		}
+
+		self::assertStringContainsString( 'data-sitekey="A&#92;B&#96;C&#36;{D}"', $html );
+		self::assertStringNotContainsString( 'data-hcaptcha-html', $html );
 	}
 
 	/**
@@ -447,6 +566,12 @@ class FormTest extends HCaptchaPluginWPTestCase {
 			return new WP_REST_Response( [ 'dispatched' => true ], 202 );
 		};
 		add_filter( 'rest_dispatch_request', $intercept );
+		// Elementor's default MCP server relies on the shared abilities' registry.
+		add_filter( 'mcp_adapter_create_default_server', '__return_false' );
+
+		$previous_server = $GLOBALS['wp_rest_server'] ?? null;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Register routes after MetForm has loaded.
+		$GLOBALS['wp_rest_server'] = null;
 
 		try {
 			$requests = [
@@ -477,6 +602,9 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		} finally {
 			remove_filter( 'rest_request_before_callbacks', [ $subject, 'capture_form_id' ] );
 			remove_filter( 'rest_dispatch_request', $intercept );
+			remove_filter( 'mcp_adapter_create_default_server', '__return_false' );
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the previous REST server.
+			$GLOBALS['wp_rest_server'] = $previous_server;
 		}
 	}
 

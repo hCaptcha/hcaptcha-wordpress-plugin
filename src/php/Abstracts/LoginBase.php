@@ -251,8 +251,6 @@ abstract class LoginBase {
 					/**
 					 * Filters whether the signed native login form is protected.
 					 *
-					 * Integrations such as Wordfence can deliberately disable native
-					 * hCaptcha protection while leaving the WordPress setting enabled.
 					 * This filter applies only after the native context is validated.
 					 *
 					 * @param bool $enabled Whether native login protection is enabled.
@@ -464,7 +462,7 @@ abstract class LoginBase {
 		return (
 			did_action( 'login_init' ) &&
 			( did_action( 'login_form_login' ) || did_action( 'login_form_entered_recovery_mode' ) ) &&
-			HCaptcha::did_filter( 'login_link_separator' )
+			did_filter( 'login_link_separator' )
 		);
 	}
 
@@ -483,6 +481,13 @@ abstract class LoginBase {
 		 * @param bool $is_login_limit_exceeded The protection status of a form.
 		 */
 		return apply_filters( 'hcap_login_limit_exceeded', $count >= $login_limit );
+	}
+
+	/**
+	 * Whether this login integration will render hCaptcha for the visitor.
+	 */
+	public function will_show_hcaptcha(): bool {
+		return $this->is_login_limit_exceeded();
 	}
 
 	/**
@@ -533,7 +538,7 @@ abstract class LoginBase {
 			return $user;
 		}
 
-		$error_message = API::verify( $this->get_login_entry() );
+		$error_message = $this->verify_login_challenge();
 
 		if ( null === $error_message ) {
 			return $user;
@@ -542,6 +547,24 @@ abstract class LoginBase {
 		$code = array_search( $error_message, hcap_get_error_messages(), true ) ?: 'fail';
 
 		return new WP_Error( $code, $error_message, 400 );
+	}
+
+	/**
+	 * Verify the challenge using the current login form's nonce, identity and policy.
+	 *
+	 * @return string|null Error message or null on success.
+	 */
+	public function verify_login_challenge(): ?string {
+		$entry = $this->get_login_entry();
+		/**
+		 * Supply a server-verified response atomically redeemed for this login.
+		 *
+		 * @param array|null $proof Previously verified siteverify response.
+		 * @param LoginBase  $login Login verifier.
+		 */
+		$proof = apply_filters( 'hcap_login_verified_response', null, $this );
+
+		return null === $proof ? API::verify( $entry ) : API::verify_preverified( $entry, $proof );
 	}
 
 	/**

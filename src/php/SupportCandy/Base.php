@@ -97,6 +97,7 @@ abstract class Base {
 	public function support_candy_shortcode_tag( $output, string $tag, $attr, array $m ) {
 		if ( in_array( $tag, [ 'supportcandy', 'wpsc_create_ticket' ], true ) ) {
 			$this->did_support_candy_shortcode_tag_filter = true;
+			hcaptcha()->enable_form_interaction();
 		}
 
 		return $output;

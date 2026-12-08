@@ -13,8 +13,10 @@ const customerReviews = window.hCaptchaCustomerReviews || ( function( document, 
 			wp.hooks.addFilter(
 				'hcaptcha.formSelector',
 				'hcaptcha',
-				( formSelector ) => {
-					return formSelector + ', div#tab-reviews, div#tab-cr_qna, div.cr-qna-list-inl-answ, div.cr-qna-new-q-form';
+				( formSelector, forInteraction ) => {
+					const reviews = forInteraction ? ', div#review_form' : ', div#tab-reviews, div#tab-cr_qna';
+
+					return formSelector + reviews + ', div.cr-qna-list-inl-answ, div.cr-qna-new-q-form';
 				},
 			);
 

@@ -60,7 +60,7 @@ Installed standards paths are configured to include PHPCompatibility, PHPCSExtra
 ## Standards and versions
 
 - PHP compatibility: `PHPCompatibility` and `PHPCompatibilityWP` are enabled with `testVersion="7.4-"`. Code must be compatible with PHP 7.4 and newer.
-- WordPress Coding Standards: `WordPress` standard is enabled with `minimum_supported_wp_version=6.0`.
+- WordPress Coding Standards: `WordPress` standard is enabled with `minimum_supported_wp_version=6.1`.
 
 Unless explicitly excluded below, default WPCS rules apply.
 

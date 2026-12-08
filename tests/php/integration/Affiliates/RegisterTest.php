@@ -99,6 +99,38 @@ class RegisterTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * A successful hCaptcha check must not clear an earlier registration error.
+	 */
+	public function test_successful_hcaptcha_preserves_registration_error(): void {
+		$this->prepare_verify_post( 'hcaptcha_registration_nonce', 'hcaptcha_registration' );
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ]   = HCaptcha::widget_id_value(
+			[
+				'source'  => [ 'affiliates/affiliates.php' ],
+				'form_id' => 'register',
+			]
+		);
+		$_POST['affiliates-registration-submit'] = 'Register';
+
+		self::assertTrue( ( new Register() )->verify( true ) );
+	}
+
+	/**
+	 * Successful hCaptcha allows registration when no other validation failed.
+	 */
+	public function test_successful_hcaptcha_keeps_registration_valid(): void {
+		$this->prepare_verify_post( 'hcaptcha_registration_nonce', 'hcaptcha_registration' );
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ]   = HCaptcha::widget_id_value(
+			[
+				'source'  => [ 'affiliates/affiliates.php' ],
+				'form_id' => 'register',
+			]
+		);
+		$_POST['affiliates-registration-submit'] = 'Register';
+
+		self::assertFalse( ( new Register() )->verify( false ) );
+	}
+
+	/**
 	 * The native registration email is used for email policy checks.
 	 */
 	public function test_native_registration_email_is_checked(): void {

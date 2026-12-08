@@ -29,8 +29,7 @@ class Subscribe extends Base {
 		parent::init_hooks();
 
 		add_action( 'wpdiscuz_after_subscription_form', [ $this, 'add_hcaptcha' ], 10, 3 );
-		add_action( 'wp_ajax_wpdAddSubscription', [ $this, 'verify' ], 9 );
-		add_action( 'wp_ajax_nopriv_wpdAddSubscription', [ $this, 'verify' ], 9 );
+		add_filter( 'wpdiscuz_before_subscription_added', [ $this, 'verify' ], 9 );
 		add_action( 'wp_head', [ $this, 'print_inline_styles' ], 20 );
 	}
 
@@ -52,9 +51,16 @@ class Subscribe extends Base {
 	/**
 	 * Verify request.
 	 *
-	 * @return void
+	 * @param bool $can_subscribe Whether the subscription can proceed.
+	 *
+	 * @return bool
+	 * @noinspection PhpUnreachableStatementInspection
 	 */
-	public function verify(): void {
+	public function verify( bool $can_subscribe = true ): bool {
+		if ( ! $can_subscribe ) {
+			return false;
+		}
+
 		// Nonce is checked by wpDiscuz.
 
 		// phpcs:disable WordPress.Security.NonceVerification.Missing
@@ -88,10 +94,12 @@ class Subscribe extends Base {
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
 		if ( null === $result ) {
-			return;
+			return true;
 		}
 
 		wp_send_json_error( $result );
+
+		return false; // For testing purposes.
 	}
 
 	/**

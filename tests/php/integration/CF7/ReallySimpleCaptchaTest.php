@@ -16,6 +16,7 @@ namespace HCaptcha\Tests\Integration\CF7;
 use HCaptcha\CF7\CF7;
 use HCaptcha\CF7\ReallySimpleCaptcha;
 use HCaptcha\Helpers\HCaptcha;
+use HCaptcha\MigrationWizard\Detectors\ReallySimpleCaptchaDetector;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use Mockery;
 use ReflectionClass;
@@ -105,6 +106,7 @@ class ReallySimpleCaptchaTest extends HCaptchaPluginWPTestCase {
 		self::assertStringContainsString( 'h-captcha', $output );
 		self::assertStringNotContainsString( '[captchac', $output );
 		self::assertStringNotContainsString( '[captchar', $output );
+		self::assertTrue( ( new ReallySimpleCaptchaDetector() )->detect()[0]->is_migratable() );
 	}
 
 	/**

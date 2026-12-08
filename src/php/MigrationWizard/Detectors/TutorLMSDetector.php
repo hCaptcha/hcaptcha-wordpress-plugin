@@ -22,7 +22,7 @@ class TutorLMSDetector extends AbstractDetector {
 	/**
 	 * Tutor location to hCaptcha surface mapping.
 	 */
-	private const LOCATIONS = [
+	public const LOCATIONS = [
 		'tutor_login'        => [ 'tutor_login', 'tutor_lost_password' ],
 		'tutor_registration' => [ 'tutor_register' ],
 		'wp_login'           => [ 'wp_login' ],

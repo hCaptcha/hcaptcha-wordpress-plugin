@@ -152,7 +152,11 @@ const general = function( $ ) {
 			for ( let a = 0; a < keys.length; a++ ) {
 				const arg = args[ a ];
 
-				if ( typeof arg === 'string' && ignore.indexOf( arg ) === -1 ) {
+				if (
+					typeof arg === 'string' &&
+					ignore.indexOf( arg ) === -1 &&
+					! arg.startsWith( 'JQMIGRATE:' )
+				) {
 					lines.push( [ type, arg ].join( ' ' ) );
 				}
 			}
@@ -971,7 +975,7 @@ const general = function( $ ) {
 	function setReadonlyBlocked( $el, on ) {
 		if ( on ) {
 			$el.prop( 'disabled', false )
-				.attr( 'readonly', true )
+				.prop( 'readOnly', true )
 				.attr( 'aria-disabled', 'true' )
 				.on( 'keydown.hcaptchaHelper paste.hcaptchaHelper drop.hcaptchaHelper', ( e ) => e.preventDefault() );
 		} else {

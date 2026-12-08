@@ -144,6 +144,7 @@ coverage:
         - ./src/php/WC/Checkout.php
         - ./src/php/WC/Login.php
         - ./src/php/WC/LostPassword.php
+        - ./src/php/WC/OrderPay.php
         - ./src/php/WC/OrderTracking.php
         - ./src/php/WC/OrderWithdrawal.php
         - ./src/php/WC/Register.php

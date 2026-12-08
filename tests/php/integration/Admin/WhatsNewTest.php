@@ -1099,6 +1099,44 @@ HTML;
 	}
 
 	/**
+	 * Test whats_new_5_6_0().
+	 *
+	 * @return void
+	 */
+	public function test_whats_new_5_6_0(): void {
+		add_filter(
+			'hcap_settings_init_args',
+			static function ( $args ) {
+				$args['mode'] = 'tabs';
+
+				return $args;
+			}
+		);
+
+		wp_set_current_user( 1 );
+		hcaptcha()->init_hooks();
+		set_current_screen( 'hcaptcha' );
+		do_action( 'admin_menu' );
+
+		$subject = Mockery::mock( WhatsNew::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+
+		ob_start();
+		$subject->whats_new_5_6_0();
+
+		$html = ob_get_clean();
+
+		self::assertSame( 1, substr_count( $html, 'class="hcaptcha-whats-new-block ' ) );
+		self::assertStringContainsString( 'hCaptcha for Elementor Atomic Forms', $html );
+		self::assertStringContainsString( 'preview directly in the Elementor editor', $html );
+		self::assertStringContainsString( 'add hCaptcha to each form', $html );
+		self::assertStringContainsString( 'Open Integrations', $html );
+		self::assertStringContainsString( 'assets/images/elementor-atomic-form-whats-new.png', $html );
+		self::assertStringContainsString( 'alt="What\'s New block image"', $html );
+		self::assertSame( 1, substr_count( $html, 'class="hcaptcha-lightbox"' ) );
+	}
+
+	/**
 	 * Test update_whats_new().
 	 *
 	 * @return void

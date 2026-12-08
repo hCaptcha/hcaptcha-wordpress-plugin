@@ -133,6 +133,7 @@ class HCaptcha {
 				'id'            => [],
 				'protect'       => true, // Protection status. When true, hCaptcha should be added.
 				'mandatory'     => false, // Render the challenge when the verifier cannot bind a per-form exemption.
+				'nonce_referer' => true, // Add nonce referer by default.
 			]
 		);
 
@@ -164,6 +165,8 @@ class HCaptcha {
 			return;
 		}
 
+		hcaptcha()->register_form_interaction( $args['id'] );
+
 		$hcaptcha_classes = self::get_hcaptcha_classes();
 		$widget_params    = self::get_widget_params( $args, $hcaptcha_site_key );
 
@@ -182,7 +185,7 @@ class HCaptcha {
 		self::display_invisible_disclosure( $args, $widget_params );
 
 		if ( ! empty( $args['action'] ) && ! empty( $args['name'] ) ) {
-			wp_nonce_field( $args['action'], $args['name'] );
+			wp_nonce_field( $args['action'], $args['name'], $args['nonce_referer'] );
 		}
 
 		self::honeypot_display( self::get_honeypot_override( $args ) );
@@ -302,8 +305,9 @@ class HCaptcha {
 			unset( $args['honeypot'] );
 		}
 
-		$args['protect']   = filter_var( $args['protect'], FILTER_VALIDATE_BOOLEAN );
-		$args['mandatory'] = filter_var( $args['mandatory'], FILTER_VALIDATE_BOOLEAN );
+		$args['protect']       = filter_var( $args['protect'], FILTER_VALIDATE_BOOLEAN );
+		$args['mandatory']     = filter_var( $args['mandatory'], FILTER_VALIDATE_BOOLEAN );
+		$args['nonce_referer'] = filter_var( $args['nonce_referer'], FILTER_VALIDATE_BOOLEAN );
 
 		return $args;
 	}
@@ -524,6 +528,22 @@ class HCaptcha {
 		$encoded_id = base64_encode( wp_json_encode( $id ) );
 
 		return $encoded_id . '-' . self::hash_id( self::HCAPTCHA_WIDGET_ID, $encoded_id );
+	}
+
+	/**
+	 * Check a widget ID signature without depending on the current POST layout.
+	 *
+	 * @param mixed $value Encoded widget ID.
+	 * @return bool
+	 */
+	public static function is_valid_widget_id_value( $value ): bool {
+		if ( ! is_string( $value ) || '' === $value ) {
+			return false;
+		}
+
+		$parts = explode( '-', $value, 2 );
+
+		return 2 === count( $parts ) && hash_equals( self::hash_id( self::HCAPTCHA_WIDGET_ID, $parts[0] ), $parts[1] );
 	}
 
 	/**
@@ -793,23 +813,6 @@ class HCaptcha {
 		);
 
 		return $notice;
-	}
-
-	/**
-	 * Retrieves the number of times a filter has been applied during the current request.
-	 *
-	 * Introduced in WP 6.1.0.
-	 *
-	 * @global int[] $wp_filters Stores the number of times each filter was triggered.
-	 *
-	 * @param string $hook_name  The name of the filter hook.
-	 *
-	 * @return int The number of times the filter hook has been applied.
-	 */
-	public static function did_filter( string $hook_name ): int {
-		global $wp_filters;
-
-		return $wp_filters[ $hook_name ] ?? 0;
 	}
 
 	/**

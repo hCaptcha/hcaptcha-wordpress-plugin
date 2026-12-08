@@ -30,6 +30,32 @@ use WP_Block_Type_Registry;
  */
 class FormTest extends HCaptchaPluginWPTestCase {
 	/**
+	 * Native reCAPTCHA children disappear before Essential Blocks renders them.
+	 */
+	public function test_native_recaptcha_block_is_removed(): void {
+		$subject = new Form();
+		$block   = [
+			'blockName'   => 'essential-blocks/form',
+			'innerBlocks' => [
+				[
+					'blockName' => 'essential-blocks/form-input',
+					'innerHTML' => '<input>',
+				],
+				[
+					'blockName' => 'essential-blocks/form-recaptcha',
+					'innerHTML' => '<div>native</div>',
+				],
+			],
+		];
+
+		$filtered = $subject->disable_native_recaptcha_block( $block );
+
+		self::assertSame( $block['innerBlocks'][0], $filtered['innerBlocks'][0] );
+		self::assertSame( 'core/html', $filtered['innerBlocks'][1]['blockName'] );
+		self::assertSame( '', $filtered['innerBlocks'][1]['innerHTML'] );
+	}
+
+	/**
 	 * Fall back to the form element ID when the submit button has no native ID.
 	 */
 	public function test_get_form_id_without_native_submit_button(): void {

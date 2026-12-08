@@ -430,6 +430,7 @@ class NotificationsTest extends HCaptchaWPTestCase {
 	 *
 	 * @return void
 	 * @noinspection HtmlUnknownAttribute
+	 * @noinspection HtmlUnknownTarget
 	 */
 	public function test_show(): void {
 		global $current_user;
@@ -444,7 +445,17 @@ class NotificationsTest extends HCaptchaWPTestCase {
 		$secret_key = '';
 
 		delete_option( 'hcaptcha_settings' );
+		add_filter(
+			'hcap_settings_init_args',
+			static function ( $args ) {
+				$args['mode'] = 'tabs';
+
+				return $args;
+			}
+		);
 		hcaptcha()->init_hooks();
+		set_current_screen( 'hcaptcha' );
+		do_action( 'admin_menu' );
 
 		add_filter(
 			'hcap_site_key',
@@ -551,6 +562,7 @@ class NotificationsTest extends HCaptchaWPTestCase {
 		$expected_notifications = $expected_notifications[0];
 		$actual_notifications   = $actual_notifications[0];
 		$actual_notifications   = preg_replace( '/hcaptcha_onboarding_nonce=[^"&]+/', 'hcaptcha_onboarding_nonce=NONCE', $actual_notifications );
+		$actual_notifications   = $this->normalize_anchor_attributes( $actual_notifications );
 
 		if ( version_compare( $GLOBALS['wp_version'], '7.0-RC1', '>=' ) ) {
 			$expected_notifications = str_replace( '&#038;', '&amp;', $expected_notifications );
@@ -631,6 +643,7 @@ class NotificationsTest extends HCaptchaWPTestCase {
 		$expected_notifications = $expected_notifications[0];
 		$actual_notifications   = $actual_notifications[0];
 		$actual_notifications   = preg_replace( '/hcaptcha_onboarding_nonce=[^"&]+/', 'hcaptcha_onboarding_nonce=NONCE', $actual_notifications );
+		$actual_notifications   = $this->normalize_anchor_attributes( $actual_notifications );
 
 		if ( version_compare( $GLOBALS['wp_version'], '7.0-RC1', '>=' ) ) {
 			$expected_notifications = str_replace( '&#038;', '&amp;', $expected_notifications );
@@ -1195,6 +1208,30 @@ class NotificationsTest extends HCaptchaWPTestCase {
 			[ '/\s+/', '#(<span id="hcaptcha-navigation-pages">)\d+?(</span>)#' ],
 			[ ' ', '$1x$2' ],
 			trim( $html )
+		);
+	}
+
+	/**
+	 * Normalize the anchor attribute order changed by WordPress 7.2.
+	 *
+	 * @param string[] $notifications Notification HTML fragments.
+	 *
+	 * @return string[]
+	 * @noinspection HtmlUnknownTarget
+	 * @noinspection UnnecessaryCastingInspection
+	 */
+	private function normalize_anchor_attributes( array $notifications ): array {
+		return array_map(
+			static function ( string $notification ): string {
+				$notification = str_replace( 'rel="noopener noreferrer" target="_blank"', 'target="_blank" rel="noopener noreferrer"', $notification );
+
+				return (string) preg_replace(
+					'/<a class="([^"]+)" href="([^"]+)" target="([^"]+)">/',
+					'<a href="$2" class="$1" target="$3">',
+					$notification
+				);
+			},
+			$notifications
 		);
 	}
 }

@@ -496,7 +496,7 @@ class AutoVerify {
 		}
 
 		return preg_replace_callback(
-			'/&#(?:[xX][0-9a-fA-F]+|[0-9]+);?|&([a-zA-Z][a-zA-Z0-9]*)(;|(?![a-zA-Z0-9=]))/',
+			'/&#(?:[xX][\da-fA-F]+|\d+);?|&([a-zA-Z][a-zA-Z\d]*)(;|(?![a-zA-Z\d=]))/',
 			function ( array $matches ) use ( $legacy ): string {
 				if ( 0 === strpos( $matches[0], '&#' ) ) {
 					return $this->decode_numeric_reference( $matches[0] );
@@ -690,15 +690,22 @@ class AutoVerify {
 	 * @return int
 	 */
 	private function get_query_post_id( array $query_vars ): int {
-		$query_vars = array_intersect_key( $query_vars, array_flip( array_merge( self::QUERY_SELECTORS, [ 'post_type' ] ) ) );
+		// Form fields can share a selector name but contain nested data, e.g. MetaSlider's attachment field.
+		$selectors = array_filter( array_intersect_key( $query_vars, array_flip( self::QUERY_SELECTORS ) ), 'is_scalar' );
 
-		if ( ! array_filter( array_intersect_key( $query_vars, array_flip( self::QUERY_SELECTORS ) ) ) ) {
+		if ( ! array_filter( $selectors ) ) {
 			return 0;
+		}
+
+		$post_type = $query_vars['post_type'] ?? null;
+
+		if ( is_string( $post_type ) || is_array( $post_type ) ) {
+			$selectors['post_type'] = is_array( $post_type ) ? array_filter( $post_type, 'is_string' ) : $post_type;
 		}
 
 		// Use the installed core's selector normalization, aliases and precedence.
 		$query = new WP_Query(
-			$query_vars + [
+			$selectors + [
 				'posts_per_page' => 1,
 				'no_found_rows'  => true,
 			]
@@ -739,7 +746,7 @@ class AutoVerify {
 		$query_vars = [];
 
 		foreach ( array_merge( self::QUERY_SELECTORS, [ 'post_type' ] ) as $key ) {
-			// Preserve WordPress's input and POST-before-GET precedence. WP_Query validates these selectors.
+			// Preserve POST-before-GET precedence when collecting query variables.
 			// Nonce is verified later, in API::verify().
 			// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash
 			$query_vars[ $key ] = $_POST[ $key ] ?? $_GET[ $key ] ?? '';
@@ -809,8 +816,19 @@ class AutoVerify {
 			$url = '/' . ltrim( $url, '/' );
 		}
 
-		$path = rawurldecode( (string) wp_parse_url( $url, PHP_URL_PATH ) );
+		$path = (string) wp_parse_url( $url, PHP_URL_PATH );
+
+		if ( '' !== $path && '/' === $path[0] ) {
+			$path = $this->normalize_action_path( $path );
+		}
+
+		$path = rawurldecode( $path );
 		$path = preg_replace( '#/+#', '/', $path );
+
+		// A decoded separator can expose another dot segment.
+		if ( '' !== $path && '/' === $path[0] ) {
+			$path = $this->normalize_action_path( $path );
+		}
 
 		return '/' === $path ? $path : untrailingslashit( $path );
 	}
@@ -1070,7 +1088,7 @@ class AutoVerify {
 			return false;
 		}
 
-		preg_match_all( '/\[([^\]]*)\]/', $name, $matches );
+		preg_match_all( '/\[([^]]*)]/', $name, $matches );
 		$keys = array_merge( [ array_key_first( $parsed ) ], $matches[1] );
 
 		return $this->has_input_path( $post, $keys );

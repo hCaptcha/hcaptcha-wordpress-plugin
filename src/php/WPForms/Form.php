@@ -297,7 +297,7 @@ class Form {
 	 * @return void
 	 */
 	public function block_assets_recaptcha(): void {
-		if ( ! $this->is_wpforms_provider_hcaptcha() ) {
+		if ( ! $this->mode_auto && ! $this->is_wpforms_provider_hcaptcha() ) {
 			return;
 		}
 
@@ -331,25 +331,17 @@ class Form {
 			return;
 		}
 
-		if ( $this->mode_embed ) {
+		if ( $this->mode_embed || $this->mode_auto ) {
 			$captcha = wpforms()->obj( 'captcha' );
 
-			if ( ! $captcha ) {
-				// @codeCoverageIgnoreStart
-				return;
-				// @codeCoverageIgnoreEnd
+			if ( $captcha ) {
+				// Block the native CAPTCHA output on forms protected by this plugin.
+				remove_action( 'wpforms_frontend_output', [ $captcha, 'recaptcha' ], 20 );
 			}
-
-			// Block native WPForms hCaptcha output.
-			remove_action( 'wpforms_frontend_output', [ $captcha, 'recaptcha' ], 20 );
 
 			$this->show_hcaptcha( $form_data );
 
 			return;
-		}
-
-		if ( $this->mode_auto ) {
-			$this->show_hcaptcha( $form_data );
 		}
 	}
 

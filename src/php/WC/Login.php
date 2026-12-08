@@ -19,6 +19,13 @@ use WP_Error;
 class Login extends LoginBase {
 
 	/**
+	 * Whether this request passed the WooCommerce login challenge.
+	 *
+	 * @var bool
+	 */
+	private bool $verified = false;
+
+	/**
 	 * Init hooks.
 	 *
 	 * @return void
@@ -43,22 +50,13 @@ class Login extends LoginBase {
 			return $validation_error;
 		}
 
+		$this->verified = false;
 		if ( ! $this->is_login_limit_exceeded() ) {
 			return $validation_error;
 		}
 
-		$error_message = API::verify(
-			[
-				'nonce_name'   => self::NONCE,
-				'nonce_action' => self::ACTION,
-				'data'         => EntryData::from_post(
-					[
-						'username' => 'username',
-					]
-				),
-				'expected_id'  => $this->get_expected_id(),
-			]
-		);
+		$error_message  = $this->verify_login_challenge();
+		$this->verified = null === $error_message && true === ( API::get_siteverify_response()['success'] ?? false );
 
 		if ( null === $error_message ) {
 			return $validation_error;
@@ -71,6 +69,21 @@ class Login extends LoginBase {
 		$validation_error->add( 'hcaptcha_error', $error_message );
 
 		return $validation_error;
+	}
+
+	/** Whether the WooCommerce form handler already verified this login. */
+	public function has_verified_login(): bool {
+		return $this->verified;
+	}
+
+	/** Build the same verification data for preflight and final WooCommerce login. */
+	protected function get_login_entry(): array {
+		return [
+			'nonce_name'   => self::NONCE,
+			'nonce_action' => self::ACTION,
+			'data'         => EntryData::from_post( [ 'username' => 'username' ] ),
+			'expected_id'  => $this->get_expected_id(),
+		];
 	}
 
 	/**

@@ -8,7 +8,10 @@
 namespace HCaptcha\Tests\Unit\MigrationWizard;
 
 use HCaptcha\MigrationWizard\SurfaceMapping;
+use HCaptcha\Settings\Integrations;
 use HCaptcha\Tests\Unit\HCaptchaTestCase;
+use Mockery;
+use WP_Mock;
 
 /**
  * Test SurfaceMapping class.
@@ -50,6 +53,8 @@ class SurfaceMappingTest extends HCaptchaTestCase {
 		self::assertTrue( SurfaceMapping::is_supported( 'wc_checkout' ) );
 		self::assertTrue( SurfaceMapping::is_supported( 'cf7_form' ) );
 		self::assertTrue( SurfaceMapping::is_supported( 'metform_form' ) );
+		self::assertTrue( SurfaceMapping::is_supported( 'mec_booking' ) );
+		self::assertTrue( SurfaceMapping::is_supported( 'mec_fes' ) );
 		self::assertTrue( SurfaceMapping::is_supported( 'essential_blocks_form' ) );
 		self::assertFalse( SurfaceMapping::is_supported( 'nonexistent' ) );
 	}
@@ -100,5 +105,45 @@ class SurfaceMappingTest extends HCaptchaTestCase {
 
 		self::assertSame( 'woocommerce_status', $wc_checkout[0] );
 		self::assertSame( 'checkout', $wc_checkout[1] );
+	}
+
+	/**
+	 * Every integration setting must have a migration mapping for a confirmed detector to use.
+	 *
+	 * @param bool $is_multisite Whether WordPress multisite is active.
+	 *
+	 * @dataProvider multisite_provider
+	 *
+	 * @return void
+	 */
+	public function test_covers_integration_options( bool $is_multisite ): void {
+		WP_Mock::userFunction( 'is_multisite' )->once()->andReturn( $is_multisite );
+
+		$integrations = Mockery::mock( Integrations::class )->makePartial();
+		$integrations->init_form_fields();
+
+		$mapped_options = [];
+
+		foreach ( SurfaceMapping::get_all() as $mapping ) {
+			$mapped_options[ $mapping[0] ][ $mapping[1] ] = true;
+		}
+
+		foreach ( $integrations->get_form_fields() as $option_key => $field ) {
+			foreach ( array_keys( $field['options'] ?? [] ) as $option_value ) {
+				self::assertArrayHasKey( $option_value, $mapped_options[ $option_key ] ?? [], "$option_key: $option_value" );
+			}
+		}
+	}
+
+	/**
+	 * Single-site and multisite settings.
+	 *
+	 * @return array
+	 */
+	public function multisite_provider(): array {
+		return [
+			'single site' => [ false ],
+			'multisite'   => [ true ],
+		];
 	}
 }

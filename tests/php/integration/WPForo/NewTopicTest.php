@@ -71,9 +71,10 @@ class NewTopicTest extends HCaptchaPluginWPTestCase {
 	public function test_add_captcha(): void {
 		$topic    = 2;
 		$args     = [
-			'action' => 'hcaptcha_wpforo_new_topic',
-			'name'   => 'hcaptcha_wpforo_new_topic_nonce',
-			'id'     => [
+			'action'         => 'hcaptcha_wpforo_new_topic',
+			'name'           => 'hcaptcha_wpforo_new_topic_nonce',
+			'hcaptcha_class' => 'h-captcha hcaptcha-api-delayed',
+			'id'             => [
 				'source'  => [ 'wpforo/wpforo.php' ],
 				'form_id' => 'new_topic',
 			],

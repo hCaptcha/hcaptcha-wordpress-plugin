@@ -106,6 +106,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 			10,
 			has_filter( 'fluentform/has_hcaptcha', [ $subject, 'fluentform_has_hcaptcha' ] )
 		);
+		self::assertSame( 10, has_filter( 'fluentform/disable_captcha', [ $subject, 'disable_other_captcha' ] ) );
 		self::assertSame(
 			0,
 			has_filter( 'hcap_print_hcaptcha_scripts', [ $subject, 'print_hcaptcha_scripts' ] )
@@ -122,6 +123,18 @@ class FormTest extends HCaptchaPluginWPTestCase {
 			20,
 			has_action( 'wp_head', [ $subject, 'print_inline_styles' ] )
 		);
+	}
+
+	/**
+	 * Fluent Forms validates only our CAPTCHA on protected forms.
+	 */
+	public function test_disable_other_captcha(): void {
+		$subject = new Form();
+		$form    = (object) [ 'id' => 1 ];
+
+		self::assertTrue( apply_filters( 'fluentform/disable_captcha', false, $form, 'recaptcha' ) ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Fluent Forms hook.
+		self::assertTrue( apply_filters( 'fluentform/disable_captcha', false, $form, 'turnstile' ) ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Fluent Forms hook.
+		self::assertTrue( $subject->disable_other_captcha( false, $form, 'hcaptcha' ) );
 	}
 
 	/**

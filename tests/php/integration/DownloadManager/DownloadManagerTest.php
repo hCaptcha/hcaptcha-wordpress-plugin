@@ -62,146 +62,81 @@ class DownloadManagerTest extends HCaptchaPluginWPTestCase {
 	public function test_init_hooks(): void {
 		$subject = new DownloadManager();
 
-		self::assertSame( 10, has_action( 'wpdm_after_fetch_template', [ $subject, 'add_hcaptcha' ] ) );
+		self::assertSame( 10, has_filter( 'wdm_before_fetch_template', [ $subject, 'filter_template_vars' ] ) );
+		self::assertSame( 10, has_filter( 'wpdm_download_link', [ $subject, 'add_hcaptcha' ] ) );
 		self::assertSame( 10, has_action( 'wpdm_onstart_download', [ $subject, 'verify' ] ) );
 		self::assertSame( 20, has_action( 'wp_head', [ $subject, 'print_inline_styles' ] ) );
 	}
 
 	/**
-	 * Test add_hcaptcha().
+	 * Convert just the native download link, preserving its label and the surrounding controls.
 	 *
-	 * @return void
-	 * @noinspection HtmlUnknownAttribute
+	 * @dataProvider download_link_provider
+	 *
+	 * @param string $anchor Native link.
 	 */
-	public function test_add_hcaptcha(): void {
-		$form_id   = 3220;
-		$args      = [
-			'action' => 'hcaptcha_download_manager',
-			'name'   => 'hcaptcha_download_manager_nonce',
-			'id'     => [
-				'source'  => [ 'download-manager/download-manager.php' ],
-				'form_id' => $form_id,
-			],
-		];
-		$hcap_form = $this->get_hcap_form( $args );
-		$template  = <<<HTML
-<div class="row">
-	<div class="col-md-12">
-		<div class="card mb-3 p-3 hide_empty wpdm_hide wpdm_remove_empty">[featured_image]</div>
-	</div>
-	<div class="col-md-5">
-		<div class="wpdm-button-area mb-3 p-3 card">
-			<a class='wpdm-download-link download-on-click btn btn-primary ' rel='nofollow' href='#'
-			   data-downloadurl="https://test.test/download/test-download/?wpdmdl=$form_id&refresh=6730d78f063da1731254159">Download</a>
-			<div class="alert alert-warning mt-2 wpdm_hide wpdm_remove_empty">
-				Download is available until [expire_date]
-			</div>
-		</div>
-		<ul class="list-group ml-0 mb-2">
-			<li class="list-group-item d-flex justify-content-between align-items-center wpdm_hide wpdm_remove_empty">
-				Version
-				<span class="badge"></span>
-			</li>
-			<li class="list-group-item d-flex justify-content-between align-items-center [hide_empty:download_count]">
-				Download
-				<span class="badge">5</span>
-			</li>
-			<li class="list-group-item d-flex justify-content-between align-items-center [hide_empty:file_size]">
-				File Size
-				<span class="badge">10 KB</span>
-			</li>
-			<li class="list-group-item d-flex justify-content-between align-items-center [hide_empty:file_count]">
-				File Count
-				<span class="badge">1</span>
-			</li>
-			<li class="list-group-item d-flex justify-content-between align-items-center [hide_empty:create_date]">
-				Create Date
-				<span class="badge">18.11.2022</span>
-			</li>
-			<li class="list-group-item  d-flex justify-content-between align-items-center [hide_empty:update_date]">
-				Last Updated
-				<span class="badge">18.11.2022</span>
-			</li>
-		</ul>
-	</div>
-	<div class="col-md-7">
-		<h1 class="mt-0">Test Download</h1>
-		<div class="wel">
-		</div>
-	</div>
-</div>
-HTML;
-		$expected  = <<<HTML
-<form method="post" action="https://test.test/download/test-download/?wpdmdl=$form_id&#038;refresh=6730d78f063da1731254159"><div class="row">
-	<div class="col-md-12">
-		<div class="card mb-3 p-3 hide_empty wpdm_hide wpdm_remove_empty">[featured_image]</div>
-	</div>
-	<div class="col-md-5">
-		<div class="wpdm-button-area mb-3 p-3 card">
-			<button type="submit" class='wpdm-download-link  btn btn-primary ' rel='nofollow' href='#'
-			   data-downloadurl="https://test.test/download/test-download/?wpdmdl=$form_id&refresh=6730d78f063da1731254159">Download</button>
-			<div class="alert alert-warning mt-2 wpdm_hide wpdm_remove_empty">
-				Download is available until [expire_date]
-			</div>
-		</div>
-		$hcap_form<ul class="list-group ml-0 mb-2">
-			<li class="list-group-item d-flex justify-content-between align-items-center wpdm_hide wpdm_remove_empty">
-				Version
-				<span class="badge"></span>
-			</li>
-			<li class="list-group-item d-flex justify-content-between align-items-center [hide_empty:download_count]">
-				Download
-				<span class="badge">5</span>
-			</li>
-			<li class="list-group-item d-flex justify-content-between align-items-center [hide_empty:file_size]">
-				File Size
-				<span class="badge">10 KB</span>
-			</li>
-			<li class="list-group-item d-flex justify-content-between align-items-center [hide_empty:file_count]">
-				File Count
-				<span class="badge">1</span>
-			</li>
-			<li class="list-group-item d-flex justify-content-between align-items-center [hide_empty:create_date]">
-				Create Date
-				<span class="badge">18.11.2022</span>
-			</li>
-			<li class="list-group-item  d-flex justify-content-between align-items-center [hide_empty:update_date]">
-				Last Updated
-				<span class="badge">18.11.2022</span>
-			</li>
-		</ul>
-	</div>
-	<div class="col-md-7">
-		<h1 class="mt-0">Test Download</h1>
-		<div class="wel">
-		</div>
-	</div>
-</div></form>
-HTML;
-		$vars      = [ 'ID' => $form_id ];
-
+	public function test_add_hcaptcha( string $anchor ): void {
 		$subject = new DownloadManager();
-
-		self::assertSame( $expected, $subject->add_hcaptcha( $template, $vars ) );
-	}
-
-	/**
-	 * The signed widget follows native template data rather than a link in the HTML.
-	 *
-	 * @return void
-	 */
-	public function test_add_hcaptcha_uses_native_package_id(): void {
-		$subject  = new DownloadManager();
-		$template = '<ul class="list-group ml"></ul><a data-downloadurl="https://test.test/?wpdmdl=121">Download</a>';
-		$html     = $subject->add_hcaptcha( $template, [ 'ID' => '0012' ] );
-		$widget   = HCaptcha::widget_id_value(
+		$before  = '<a href="/details">Details</a>';
+		$after   = '<a href="/category">Category</a>';
+		$html    = $subject->add_hcaptcha( $before . $anchor . $after, [ 'ID' => '0012' ] );
+		$widget  = HCaptcha::widget_id_value(
 			[
-				'source'  => [ 'download-manager/download-manager.php' ],
+				'source'  => [ static::$plugin ],
 				'form_id' => 12,
 			]
 		);
 
-		self::assertStringContainsString( 'name="hcaptcha-widget-id"', $html );
+		self::assertStringStartsWith( $before . '<form method="post" action="/?wpdmdl=12&#038;refresh=123"', $html );
+		self::assertStringEndsWith( '<button type="submit" class="wpdm-download-link btn"><i></i> Download</button></form>' . $after, $html );
+		self::assertSame( 1, substr_count( $html, '<h-captcha' ) );
+		self::assertStringContainsString( 'value="' . $widget . '"', $html );
+	}
+
+	/**
+	 * Masked and plain link formats emitted by Download Manager.
+	 *
+	 * @return array
+	 */
+	public function download_link_provider(): array {
+		return [
+			'masked' => [ '<a class="wpdm-download-link download-on-click btn" href="#" data-downloadurl="/?wpdmdl=12&amp;refresh=123"><i></i> Download</a>' ],
+			'plain'  => [ "<a href='/?wpdmdl=12&refresh=123' class='wpdm-download-link btn'><i></i> Download</a>" ],
+		];
+	}
+
+	/**
+	 * Keep native locks, inactive links and package metadata intact.
+	 */
+	public function test_skip_non_download_controls(): void {
+		$subject = new DownloadManager();
+		$locked  = '<a href="#unlock" class="wpdm-download-link wpdm-download-locked" data-package="12">Unlock</a><div id="unlock"></div>';
+		$vars    = [
+			'ID'                     => 12,
+			'download_link'          => $locked,
+			'download_link_popup'    => '<a class="wpdm-download-link" href="#">Unavailable</a>',
+			'download_link_extended' => '<a class="wpdm-download-link" href="/?wpdmdl=12">Download</a>',
+			'page_link'              => '<a href="/package">Details</a>',
+		];
+
+		self::assertSame( $vars, $subject->filter_template_vars( $vars, '[page_link] [download_link] [download_link_popup]' ) );
+		self::assertSame( $vars['download_link_extended'], $subject->add_hcaptcha( $vars['download_link_extended'], [] ) );
+	}
+
+	/**
+	 * The signed widget follows native package data even when the URL contains a different ID.
+	 */
+	public function test_add_hcaptcha_uses_native_package_id(): void {
+		$subject = new DownloadManager();
+		$link    = '<a class="wpdm-download-link" href="/?wpdmdl=121">Download</a>';
+		$html    = $subject->add_hcaptcha( $link, [ 'ID' => '0012' ] );
+		$widget  = HCaptcha::widget_id_value(
+			[
+				'source'  => [ static::$plugin ],
+				'form_id' => 12,
+			]
+		);
+
 		self::assertStringContainsString( 'value="' . $widget . '"', $html );
 	}
 
@@ -219,12 +154,19 @@ HTML;
 	}
 
 	/**
-	 * Test hCaptcha in a package rendered by the live Download Manager template.
+	 * Test hCaptcha in native page and card templates with both link formats.
 	 *
-	 * @return void
+	 * @dataProvider package_template_provider
+	 *
+	 * @param string $template Template filename.
+	 * @param string $type     Page or link template.
+	 * @param int    $mask     Whether Download Manager masks the link.
+	 *
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
-	public function test_live_package_template(): void {
+	public function test_live_package_template( string $template, string $type, int $mask ): void {
+		update_option( '__wpdm_mask_dlink', $mask );
+
 		$package_id = PackageController::create(
 			[
 				'post_title'   => 'Live Download',
@@ -235,9 +177,9 @@ HTML;
 				'access'       => [ 'guest' ],
 			]
 		);
-		$subject    = new DownloadManager();
+		new DownloadManager();
 		$controller = new ReflectionClass( PackageController::class );
-		$html       = WPDM()->package->fetchTemplate( 'page-template-default.php', $package_id, 'page' );
+		$html       = WPDM()->package->fetchTemplate( $template, $package_id, $type );
 
 		self::assertTrue( is_plugin_active( static::$plugin ) );
 		self::assertSame( 'wpdmpro', get_post_type( $package_id ) );
@@ -245,11 +187,26 @@ HTML;
 			wp_normalize_path( WP_PLUGIN_DIR . '/download-manager/' ),
 			wp_normalize_path( (string) $controller->getFileName() )
 		);
-		self::assertStringContainsString( 'wpdm-button-area', $html );
-		self::assertStringContainsString( '<form method="post"', $html );
+		self::assertSame( 1, substr_count( $html, '<h-captcha' ) );
+		self::assertSame( 1, preg_match( '~<form method="post" action="([^"]+)"[^>]*>.*?<button type="submit"[^>]*>.*?</button></form>~s', $html, $form ) );
 		self::assertStringContainsString( 'name="hcaptcha_download_manager_nonce"', $html );
-		self::assertStringContainsString( 'wpdmdl=' . $package_id, $html );
-		self::assertSame( 10, has_filter( 'wpdm_after_fetch_template', [ $subject, 'add_hcaptcha' ] ) );
+		self::assertStringContainsString( 'wpdmdl=' . $package_id, $form[1] );
+	}
+
+	/**
+	 * Native download templates and link masking settings.
+	 *
+	 * @return array
+	 */
+	public function package_template_provider(): array {
+		return [
+			'page, masked'         => [ 'page-template-default.php', 'page', 1 ],
+			'page, plain'          => [ 'page-template-default.php', 'page', 0 ],
+			'default card, masked' => [ 'link-template-default.php', 'link', 1 ],
+			'default card, plain'  => [ 'link-template-default.php', 'link', 0 ],
+			'glass card, masked'   => [ 'link-template-glass.php', 'link', 1 ],
+			'glass card, plain'    => [ 'link-template-glass.php', 'link', 0 ],
+		];
 	}
 
 	/**
@@ -486,7 +443,7 @@ HTML;
 		$css = (string) ob_get_clean();
 
 		self::assertStringContainsString( '<style>', $css );
-		self::assertStringContainsString( '.wpdm-button-area', $css );
+		self::assertStringContainsString( '.hcaptcha-download-manager', $css );
 		self::assertStringContainsString( 'margin-bottom', $css );
 		self::assertStringContainsString( '--color-primary', $css );
 	}

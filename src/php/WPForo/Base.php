@@ -118,7 +118,7 @@ abstract class Base {
 	 * @return bool
 	 */
 	public function print_hcaptcha_scripts( $status ): bool {
-		return HCaptcha::did_filter( 'wpforo_template' ) || $status;
+		return did_filter( 'wpforo_template' ) || $status;
 	}
 
 	/**

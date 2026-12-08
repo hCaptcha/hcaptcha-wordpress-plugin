@@ -14,21 +14,22 @@
 
 namespace HCaptcha\Tests\Integration\Wordfence;
 
+use HCaptcha\Helpers\FormSubmitTime;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use HCaptcha\Wordfence\General;
 use HCaptcha\WP\Login;
 use HCaptcha\WP\Register;
 use ReflectionClass;
-use ReflectionException;
 use tad\FunctionMocker\FunctionMocker;
+use WordfenceLS\Controller_AJAX;
 use WordfenceLS\Controller_CAPTCHA as WordfenceCaptcha;
 use WordfenceLS\Controller_Settings as WordfenceSettings;
 use WordfenceLS\Controller_WordfenceLS;
 use WordfenceLS\Model_View as WordfenceView;
 use WordfenceLS\ViewNotFoundException;
 use WP_Error;
-use function Patchwork\relay;
+use WP_User;
 
 /**
  * Test General class.
@@ -40,16 +41,7 @@ class GeneralTest extends HCaptchaPluginWPTestCase {
 	 * Register the admin notice when the installed Wordfence API exposes native hCaptcha settings.
 	 */
 	public function test_admin_script_with_native_hcaptcha_capability(): void {
-		FunctionMocker::replace(
-			'defined',
-			static function ( string $name ): bool {
-				if ( 0 === strpos( $name, 'WordfenceLS\\Controller_' ) ) {
-					return true;
-				}
-
-				return relay();
-			}
-		);
+		$this->skip_unsupported_hcaptcha_provider( 'hcaptcha' );
 		hcaptcha()->settings()->set( 'wordfence_status', [ 'login' ] );
 		$subject = new General();
 
@@ -62,15 +54,61 @@ class GeneralTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
-	 * Wordfence enablement gates signed WordPress login protection.
+	 * Disabling the Wordfence integration leaves native WordPress login protected.
 	 */
-	public function test_login_protection_filter_uses_wordfence_setting(): void {
-		$subject = new General();
+	public function test_disabled_wordfence_integration_keeps_native_login_protected(): void {
+		update_option(
+			'hcaptcha_settings',
+			[
+				'wordfence_status' => [],
+				'wp_status'        => [ 'login' ],
+				'login_limit'      => 0,
+			]
+		);
+		hcaptcha()->init_hooks();
+		$wp_login = new Login();
+		new General();
+		$this->mark_native_login_context();
+		self::assertTrue( is_plugin_active( static::$plugin ) );
+		self::assertStringContainsString( 'recaptchacompat=off', hcaptcha()->get_api_src() );
 
-		self::assertFalse( $subject->filter_wp_login_protection_enabled( true ) );
-		hcaptcha()->settings()->set( 'wordfence_status', [ 'login' ] );
-		self::assertTrue( $subject->filter_wp_login_protection_enabled( true ) );
-		self::assertFalse( $subject->filter_wp_login_protection_enabled( false ) );
+		ob_start();
+		do_action( 'login_form' );
+		$form = (string) ob_get_clean();
+		$user = new WP_User( 1 );
+
+		self::assertStringContainsString( 'class="h-captcha', $form );
+		self::assertSame( 10, has_action( 'login_form', [ $wp_login, 'add_captcha' ] ) );
+		self::assertSame( PHP_INT_MAX, has_filter( 'wp_authenticate_user', [ $wp_login, 'check_signature' ] ) );
+		$result = apply_filters( 'wp_authenticate_user', $user, 'password' );
+		self::assertInstanceOf( WP_Error::class, $result );
+		self::assertSame( 'bad-signature', $result->get_error_code() );
+	}
+
+	/**
+	 * An unintegrated Wordfence CAPTCHA remains available alongside native hCaptcha.
+	 */
+	public function test_disabled_wordfence_integration_preserves_wordfence_captcha(): void {
+		$this->configure_wordfence_captcha( 'recaptcha' );
+		update_option(
+			'hcaptcha_settings',
+			[
+				'wordfence_status' => [],
+				'wp_status'        => [ 'login' ],
+			]
+		);
+		hcaptcha()->init_hooks();
+		new General();
+		$this->mark_native_login_context();
+
+		do_action( 'login_enqueue_scripts' );
+
+		self::assertTrue( wp_script_is( 'wordfence-ls-recaptcha' ) );
+		self::assertTrue( $this->wordfence_captcha_required_during_authentication() );
+		self::assertStringContainsString( 'recaptchacompat=off', hcaptcha()->get_api_src() );
+		$result = apply_filters( 'authenticate', null, 'nonexistent-wordfence-user', 'invalid-password' );
+		self::assertInstanceOf( WP_Error::class, $result );
+		self::assertSame( 'wfls_captcha_verify', $result->get_error_code() );
 	}
 
 	/**
@@ -192,10 +230,7 @@ class GeneralTest extends HCaptchaPluginWPTestCase {
 
 		$subject = new General();
 
-		self::assertSame(
-			10,
-			has_filter( 'hcap_wp_login_protection_enabled', [ $subject, 'filter_wp_login_protection_enabled' ] )
-		);
+		self::assertTrue( apply_filters( 'hcap_wp_login_protection_enabled', true ) );
 
 		if ( 'login' === $wordfence_status ) {
 			self::assertSame( [ 'on' ], hcaptcha()->settings()->get( 'recaptcha_compat_off' ) );
@@ -205,8 +240,6 @@ class GeneralTest extends HCaptchaPluginWPTestCase {
 				self::has_native_hcaptcha_support() ? 10 : false,
 				has_action( 'admin_enqueue_scripts', [ $subject, 'admin_enqueue_scripts' ] )
 			);
-		} else {
-			self::assertSame( 10, has_action( 'plugins_loaded', [ $subject, 'remove_wp_login_hcaptcha_hooks' ] ) );
 		}
 	}
 
@@ -284,6 +317,43 @@ class GeneralTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * Protected native login omits Wordfence CAPTCHA while retaining its 2FA script.
+	 */
+	public function test_protected_login_removes_wordfence_captcha_script(): void {
+		$this->configure_wordfence_captcha( 'recaptcha' );
+		$this->enable_wordfence_integration( [ 'login' ] );
+		$this->mark_native_login_context();
+
+		do_action( 'login_enqueue_scripts' );
+
+		self::assertFalse( wp_script_is( 'wordfence-ls-recaptcha' ) );
+		self::assertTrue( wp_script_is( 'wordfence-ls-login' ) );
+		self::assertStringContainsString(
+			'WFLSVars.useCAPTCHA = false',
+			implode( "\n", wp_scripts()->get_data( 'wordfence-ls-login', 'before' ) )
+		);
+	}
+
+	/** A per-form exemption leaves the native Wordfence provider available. */
+	public function test_native_login_with_form_exemption_keeps_wordfence(): void {
+		$this->configure_wordfence_captcha( 'recaptcha' );
+		$this->enable_wordfence_integration( [ 'login' ] );
+		$this->mark_native_login_context();
+		add_filter( 'hcap_protect_form', '__return_false' );
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+			[
+				'source'  => HCaptcha::get_class_source( Login::class ),
+				'form_id' => 'login',
+			]
+		);
+
+		do_action( 'login_enqueue_scripts' );
+
+		self::assertTrue( wp_script_is( 'wordfence-ls-recaptcha' ) );
+		self::assertTrue( $this->wordfence_captcha_required_during_authentication() );
+	}
+
+	/**
 	 * Data provider for native pages that remain owned by Wordfence.
 	 *
 	 * @return array
@@ -291,7 +361,6 @@ class GeneralTest extends HCaptchaPluginWPTestCase {
 	public function dp_test_preserve_wordfence_captcha_script(): array {
 		return [
 			'login hCaptcha off'        => [ 'login', [] ],
-			'login hCaptcha on'         => [ 'login', [ 'login' ] ],
 			'registration hCaptcha off' => [ 'register', [ 'login' ] ],
 		];
 	}
@@ -342,13 +411,136 @@ class GeneralTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
-	 * Wordfence AJAX credential preflight must keep its CAPTCHA requirement.
+	 * A widget identity alone cannot replace CAPTCHA during authentication.
 	 */
 	public function test_native_wordfence_login_preflight_with_hcaptcha_replacement(): void {
 		$this->configure_wordfence_captcha( 'recaptcha' );
 		$this->enable_wordfence_integration( [ 'login' ] );
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+			[
+				'source'  => HCaptcha::get_class_source( Login::class ),
+				'form_id' => 'login',
+			]
+		);
 
 		self::assertTrue( $this->wordfence_captcha_required_during_authentication() );
+		$result = apply_filters( 'authenticate', null, 'nonexistent-wordfence-user', 'invalid-password' );
+		self::assertInstanceOf( WP_Error::class, $result );
+		self::assertSame( 'wfls_captcha_verify', $result->get_error_code() );
+
+		$this->mark_native_login_context();
+		self::assertFalse( $this->wordfence_captcha_required_during_authentication() );
+
+		$login = hcaptcha()->get( Login::class );
+		remove_filter( 'wp_authenticate_user', [ $login, 'check_signature' ], PHP_INT_MAX );
+		self::assertTrue( $this->wordfence_captcha_required_during_authentication() );
+	}
+
+	/**
+	 * A Wordfence password check and the final native login share one remote verification.
+	 */
+	public function test_wordfence_preflight_redeems_once_for_the_same_login(): void {
+		$this->configure_wordfence_captcha( 'recaptcha' );
+		$this->enable_wordfence_integration( [ 'login' ] );
+		$this->prepare_verify_post( 'hcaptcha_login_nonce', 'hcaptcha_login' );
+		$source = HCaptcha::get_class_source( Login::class );
+		$login  = hcaptcha()->get( Login::class );
+
+		hcaptcha()->settings()->set( 'set_min_submit_time', [ 'on' ] );
+		hcaptcha()->settings()->set( 'min_submit_time', 1 );
+		remove_filter( 'hcap_verify_fst_token', '__return_true' );
+		$preflight_fst = $this->create_timing_token();
+
+		$_POST['hcap_fst_token'] = $preflight_fst;
+		$_POST['action']         = 'wordfence_ls_authenticate';
+		$_POST['log']            = 'wordfence-grant-user';
+		$_POST['pwd']            = 'wordfence-test-password';
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
+		$name = HCaptcha::HCAPTCHA_SIGNATURE . '-' . base64_encode( Login::class );
+
+		$_POST[ $name ]                        = $this->get_encoded_signature( Login::class, $source, 'wp-login', true );
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+			[
+				'source'  => $source,
+				'form_id' => 'login',
+			]
+		);
+
+		$user_id = $this->factory()->user->create(
+			[
+				'user_login' => 'wordfence-grant-user',
+				'user_pass'  => 'wordfence-test-password',
+			]
+		);
+
+		$calls = 0;
+		add_filter(
+			'pre_http_request',
+			static function ( $result, $args, $url ) use ( &$calls ) {
+				if ( hcaptcha()->get_verify_url() === $url ) {
+					++$calls;
+					return [ 'body' => wp_json_encode( [ 'success' => 1 === $calls ] ) ];
+				}
+				return $result;
+			},
+			PHP_INT_MAX,
+			3
+		);
+
+		// Run the installed credential verifier without the AJAX controller's terminal wp_send_json().
+		$hook = 'wp_ajax_nopriv_wordfence_ls_authenticate';
+		remove_action( $hook, [ Controller_AJAX::shared(), '_ajax_handler' ] );
+		add_action(
+			$hook,
+			static function () use ( $user_id ) {
+				$username = 'wordfence-grant-user';
+				$password = 'wordfence-test-password';
+				do_action_ref_array( 'wp_authenticate', [ &$username, &$password ] );
+				$result = Controller_WordfenceLS::shared()->authenticate_preflight( $username, $password );
+				self::assertInstanceOf( WP_User::class, $result['user'] );
+				self::assertSame( $user_id, $result['user']->ID );
+			}
+		);
+		do_action( $hook );
+		self::assertSame( 1, $calls );
+
+		unset( $_POST['action'] );
+		$this->mark_native_login_context();
+		$_POST['log'] = 'different-user';
+		self::assertNull( apply_filters( 'hcap_login_verified_response', null, $login ) );
+		$_POST['log'] = 'wordfence-grant-user';
+		$_POST['pwd'] = 'different-password';
+		self::assertNull( apply_filters( 'hcap_login_verified_response', null, $login ) );
+		$_POST['pwd'] = 'wordfence-test-password';
+
+		// The live timing token is refreshed while the visitor enters a second factor.
+		$_POST['hcap_fst_token'] = $this->create_timing_token();
+		self::assertNull( apply_filters( 'hcap_login_verified_response', null, $login ) );
+		$_POST['hcap_wordfence_fst_token'] = $preflight_fst;
+
+		hcaptcha()->has_result = false;
+		self::assertNull( $login->verify_login_challenge() );
+		self::assertSame( 1, $calls );
+
+		hcaptcha()->has_result = false;
+		self::assertNotNull( $login->verify_login_challenge() );
+		self::assertSame( 2, $calls );
+	}
+
+	/** Create a timing token old enough to pass the real minimum-time check. */
+	private function create_timing_token(): string {
+		$fst = hcaptcha()->get( FormSubmitTime::class );
+
+		return $this->set_method_accessibility( $fst, 'allocate_token' )->invoke(
+			$fst,
+			[
+				'post_id'   => 0,
+				'issued_at' => time() - 10,
+				'ttl'       => FormSubmitTime::DEFAULT_TOKEN_TTL,
+				'token_id'  => wp_generate_password( 32, false ),
+			],
+			hash_hmac( 'sha256', hcap_get_user_ip( false ), wp_salt( 'nonce' ) )
+		);
 	}
 
 	/**
@@ -642,36 +834,6 @@ class GeneralTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
-	 * Test remove_wp_login_hcaptcha_hooks().
-	 *
-	 * @return void
-	 * @throws ReflectionException ReflectionException.
-	 */
-	public function test_remove_wp_login_hcaptcha_hooks(): void {
-		$subject = new General();
-
-		$subject->remove_wp_login_hcaptcha_hooks();
-
-		$main     = hcaptcha();
-		$wp_login = new Login();
-
-		$loaded_classes                 = $this->get_protected_property( $main, 'loaded_classes' );
-		$loaded_classes[ Login::class ] = $wp_login;
-
-		$this->set_protected_property( $main, 'loaded_classes', $loaded_classes );
-
-		$wp_login = hcaptcha()->get( Login::class );
-
-		self::assertSame( 10, has_action( 'login_form', [ $wp_login, 'add_captcha' ] ) );
-		self::assertSame( PHP_INT_MAX, has_filter( 'wp_authenticate_user', [ $wp_login, 'check_signature' ] ) );
-
-		$subject->remove_wp_login_hcaptcha_hooks();
-
-		self::assertFalse( has_action( 'login_form', [ $wp_login, 'add_captcha' ] ) );
-		self::assertFalse( has_filter( 'wp_authenticate_user', [ $wp_login, 'check_signature' ] ) );
-	}
-
-	/**
 	 * Test print_inline_styles().
 	 *
 	 * @return void
@@ -730,7 +892,11 @@ CSS;
 			$values[ WordfenceSettings::OPTION_HCAPTCHA_SECRET ]   = 'wordfence-hcaptcha-secret';
 		}
 
-		$settings->set_multiple( $values, true );
+		if ( defined( WordfenceSettings::class . '::VALIDATION_SKIP_RECAPTCHA' ) ) {
+			$settings->set_multiple( $values, true, [ WordfenceSettings::VALIDATION_SKIP_RECAPTCHA => true ] );
+		} else {
+			$settings->set_multiple( $values, true );
+		}
 	}
 
 	/**

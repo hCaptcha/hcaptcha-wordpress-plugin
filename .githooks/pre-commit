@@ -4,6 +4,12 @@ set -eu
 
 cd "$(git rev-parse --show-toplevel)"
 
+case "$(uname -s)" in
+  Windows_NT|MINGW*|MSYS*|CYGWIN*) composer.bat audit ;;
+  *) composer audit ;;
+esac
+yarn npm audit
+
 if git diff --cached --quiet -- readme.txt changelog.txt; then
   exit 0
 fi
@@ -13,6 +19,5 @@ if ! git diff --quiet -- changelog.txt; then
   exit 1
 fi
 
-php_binary=$(git config --get hcaptcha.phpPath || echo php)
-"$php_binary" .github/scripts/update-changelog.php --staged
+sh .github/scripts/update-changelog.sh --staged
 git add -- changelog.txt

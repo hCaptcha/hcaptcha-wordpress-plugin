@@ -145,11 +145,9 @@ class FormSubmitTime {
 	/**
 	 * Generates and issues a token with a unique payload.
 	 *
-	 * TTL is clamped to 60-3,600 seconds. Issuance is limited to 10 outstanding
-	 * tokens per trusted client identity and 1,000 per site. The bounded registry
-	 * is database-authoritative and uses a fixed lock, including when a persistent
-	 * object cache is active. Overflow returns HTTP 429; storage contention or
-	 * failure returns HTTP 503 without issuing a token.
+	 * TTL is clamped to 60-3,600 seconds. When the bounded legacy registry is
+	 * full, a signed stateless token is issued instead. Its first verification
+	 * is recorded atomically without blocking other clients from receiving tokens.
 	 *
 	 * @return void Outputs a JSON-encoded token and terminates the script execution.
 	 * @noinspection PhpUnreachableStatementInspection
@@ -217,24 +215,11 @@ class FormSubmitTime {
 			'ttl'       => $ttl,
 			'token_id'  => wp_generate_password( self::TOKEN_ID_LENGTH, false ),
 		];
-		$token     = $this->token_from_payload( $payload );
-		$signature = $this->parse_token( $token )[1];
 		$client_id = hash_hmac( 'sha256', $client_ip, wp_salt( 'nonce' ) );
-		$replace   = $this->replacement_from_request();
-		$stored    = ( new FormSubmitTimeStore() )->reserve(
-			$signature,
-			$payload,
-			$client_id,
-			$issued_at + $ttl,
-			$issued_at,
-			$replace['signature'],
-			$replace['payload']
-		);
+		$token     = $this->allocate_token( $payload, $client_id );
 
-		if ( is_wp_error( $stored ) ) {
-			$status = 'fst-rate-limited' === $stored->get_error_code() ? 429 : 503;
-
-			$this->send_issue_error( $stored->get_error_code(), $status );
+		if ( is_wp_error( $token ) ) {
+			$this->send_issue_error( $token->get_error_code(), 503 );
 
 			return;
 		}
@@ -262,6 +247,50 @@ class FormSubmitTime {
 				'ttl'   => $ttl,
 			]
 		);
+	}
+
+	/**
+	 * Reserve legacy storage when available, otherwise issue a stateless token.
+	 *
+	 * @param array  $payload   Signed token payload.
+	 * @param string $client_id Hashed trusted client identity.
+	 *
+	 * @return string|WP_Error Signed token or a storage error.
+	 */
+	private function allocate_token( array $payload, string $client_id ) {
+		$store = new FormSubmitTimeStore();
+		$full  = $store->capacity_reached( $client_id, $payload['issued_at'] );
+
+		if ( is_wp_error( $full ) ) {
+			return $full;
+		}
+
+		if ( ! $full ) {
+			$token     = $this->token_from_payload( $payload );
+			$signature = $this->parse_token( $token )[1];
+			$replace   = $this->replacement_from_request();
+			$stored    = $store->reserve(
+				$signature,
+				$payload,
+				$client_id,
+				$payload['issued_at'] + $payload['ttl'],
+				$payload['issued_at'],
+				$replace['signature'],
+				$replace['payload']
+			);
+
+			if ( is_wp_error( $stored ) && 'fst-rate-limited' !== $stored->get_error_code() ) {
+				return $stored;
+			}
+
+			if ( ! is_wp_error( $stored ) ) {
+				return $token;
+			}
+		}
+
+		$payload['version'] = 2;
+
+		return $this->token_from_payload( $payload );
 	}
 
 	/**
@@ -298,6 +327,10 @@ class FormSubmitTime {
 			return $payload;
 		}
 
+		if ( 2 === ( $payload['version'] ?? null ) ) {
+			return $this->verify_stateless_token( $signature, $payload, $min_submit_time, $delete_nonce );
+		}
+
 		$storage = $this->get_token_storage( $signature, $payload );
 
 		if ( is_wp_error( $storage ) ) {
@@ -317,6 +350,37 @@ class FormSubmitTime {
 		}
 
 		return $timing;
+	}
+
+	/**
+	 * Verify a token issued after the bounded registry reached a quota.
+	 *
+	 * @param string $signature       Token signature.
+	 * @param array  $payload         Signed token payload.
+	 * @param int    $min_submit_time Minimum submit time in seconds.
+	 * @param bool   $delete_nonce    Whether to consume the token.
+	 *
+	 * @return true|WP_Error Verification result.
+	 */
+	private function verify_stateless_token( string $signature, array $payload, int $min_submit_time, bool $delete_nonce ) {
+		$store      = new FormSubmitTimeStore();
+		$expires_at = $payload['issued_at'] + $payload['ttl'];
+
+		if ( $delete_nonce ) {
+			$consumed = $store->consume_stateless( $signature, $expires_at );
+		} else {
+			$consumed = $store->is_consumed( $signature, $expires_at );
+
+			if ( true === $consumed ) {
+				return hcap_get_wp_error( 'fst-replayed-or-expired' );
+			}
+		}
+
+		if ( is_wp_error( $consumed ) ) {
+			return $consumed;
+		}
+
+		return $this->check_token_timing( $payload, $min_submit_time );
 	}
 
 	/**
@@ -366,6 +430,7 @@ class FormSubmitTime {
 		$post_id   = $payload['post_id'] ?? null;
 
 		if (
+			( isset( $payload['version'] ) && 2 !== $payload['version'] ) ||
 			! is_int( $issued_at ) ||
 			$issued_at <= 0 ||
 			! is_int( $ttl ) ||

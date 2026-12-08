@@ -216,6 +216,7 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 	 * @return array
 	 * @noinspection HtmlUnknownTarget
 	 * @noinspection HtmlUnknownAnchorTarget
+	 * @noinspection HtmlUnknownAttribute
 	 */
 	public function dp_test_html_form_actions_verify_actual_target(): array {
 		return [
@@ -250,6 +251,86 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 			'fragment action'       => [ '<form action="#submit" method=post>', '/render/contact' ],
 			'valid single quotes'   => [ "<form action='/submit/' method='post'>", '/submit', true ],
 			'valid uppercase'       => [ '<FORM ACTION="/submit/" method=post>', '/submit', true ],
+		];
+	}
+
+	/**
+	 * Dot segments in a request must not bypass a registered login-script form.
+	 *
+	 * @dataProvider dp_test_login_request_dot_segments
+	 *
+	 * @param string $request_uri Request URI.
+	 * @param bool   $is_protected Whether the registered form owns the path.
+	 * @param bool   $with_widget_id Whether the request includes the public form widget ID.
+	 */
+	public function test_login_request_dot_segments( string $request_uri, bool $is_protected = true, bool $with_widget_id = false ): void {
+		$old_script_name = array_intersect_key( $_SERVER, [ 'SCRIPT_NAME' => true ] );
+
+		try {
+			$_SERVER['REQUEST_URI'] = '/render/contact/';
+			$subject                = new AutoVerify();
+			$subject->init();
+			$content = str_replace(
+				'<form method="post">',
+				'<form action="/wp-login.php?action=lostpassword" method="post">',
+				$this->get_test_content()
+			);
+			$subject->content_filter( do_shortcode( $content ) );
+			$forms = $this->get_registered_action_forms( '/wp-login.php' );
+			self::assertCount( 1, $forms );
+
+			$_SERVER['REQUEST_METHOD'] = 'POST';
+			$_SERVER['REQUEST_URI']    = $request_uri;
+			$_SERVER['SCRIPT_NAME']    = '/wp-login.php';
+			$_POST                     = [ 'test_input' => 'value' ];
+
+			if ( $with_widget_id ) {
+				$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = $forms[0]['widget_id'];
+			}
+
+			$die_arr = [];
+			add_filter(
+				'wp_die_handler',
+				static function () use ( &$die_arr ) {
+					return static function ( $message, $title, $args ) use ( &$die_arr ) {
+						$die_arr = [ $message, $title, $args ];
+					};
+				}
+			);
+
+			$subject->verify();
+
+			if ( $is_protected ) {
+				$expected_error = $with_widget_id ? 'Please complete the hCaptcha.' : 'Bad hCaptcha signature!';
+				self::assertSame( $expected_error, $die_arr[0] ?? null );
+				self::assertSame( 403, $die_arr[2]['response'] ?? null );
+				self::assertSame( [], $_POST ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+			} else {
+				self::assertSame( [], $die_arr );
+				self::assertSame( [ 'test_input' => 'value' ], $_POST ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+			}
+		} finally {
+			unset( $_SERVER['SCRIPT_NAME'] );
+			$_SERVER += $old_script_name;
+		}
+	}
+
+	/**
+	 * Login-script request aliases and an unrelated path.
+	 *
+	 * @return array
+	 */
+	public function dp_test_login_request_dot_segments(): array {
+		return [
+			'ordinary'             => [ '/wp-login.php?action=lostpassword' ],
+			'dot segment'          => [ '/./wp-login.php?action=lostpassword' ],
+			'dot with widget'      => [ '/./wp-login.php?action=lostpassword', true, true ],
+			'parent segment'       => [ '/login/../wp-login.php?action=lostpassword' ],
+			'encoded dot'          => [ '/%2e/wp-login.php?action=lostpassword' ],
+			'encoded parent'       => [ '/login/%2e%2e/wp-login.php?action=lostpassword' ],
+			'encoded slash dot'    => [ '/%2F./wp-login.php?action=lostpassword' ],
+			'encoded slash parent' => [ '/login%2F../wp-login.php?action=lostpassword' ],
+			'unrelated path'       => [ '/other/./wp-login.php?action=lostpassword', false ],
 		];
 	}
 
@@ -332,6 +413,26 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 		self::assertSame( $expected, $method->invoke( $subject, '<form action="/?tracking=1&amp;page_id=' . $page_id . '">' ) );
 		self::assertSame( $expected, $method->invoke( $subject, '<form action="#fragment">' ) );
 		self::assertSame( '/', $method->invoke( $subject, '<form action="/?tracking=1&amp;amp;page_id=' . $page_id . '">' ) );
+	}
+
+	/**
+	 * Nested form fields in an action URL do not interfere with its page ID.
+	 */
+	public function test_form_action_resolves_page_with_array_fields(): void {
+		$page_id = $this->factory()->post->create( [ 'post_type' => 'page' ] );
+		$action  = add_query_arg(
+			[
+				'page_id'    => $page_id,
+				'attachment' => [ [ 'caption' => 'Slide' ] ],
+			],
+			'/'
+		);
+		$content = str_replace( '<form method="post">', '<form method="post" action="' . esc_url( $action ) . '">', $this->get_test_content() );
+		$subject = new AutoVerify();
+		$subject->init();
+		apply_filters( 'the_content', $content );
+
+		self::assertCount( 1, $this->get_registered_action_forms( 'post:' . $page_id . ':/' ) );
 	}
 
 	/**
@@ -522,6 +623,7 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 			'percent numeric suffix' => [ '/', '/fresh-path', 'page_id={id}%25201' ],
 			'encoded slug value'     => [ '/', '/fresh-path', 'pagename=%2570rotected-auto-form' ],
 			'name selector'          => [ '/', '/fresh-path', 'post_type=page&name=protected-auto-form' ],
+			'post type list'         => [ '/', '/fresh-path', 'post_type[]=post&post_type[]=page&name=protected-auto-form' ],
 			'post name selector'     => [ '/', '/fresh-path', 'name=protected-auto-form', false, false, '', false, 'post' ],
 			'attachment ID alias'    => [ '/', '/fresh-path', 'attachment_id={id}&post_type=page' ],
 			'subpost ID alias'       => [ '/', '/fresh-path', 'subpost_id={id}&post_type=page' ],
@@ -771,6 +873,21 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 
 		$subject = new AutoVerify();
 		$subject->verify();
+	}
+
+	/**
+	 * AutoVerify leaves MetaSlider's slide fields available to its save handler.
+	 */
+	public function test_verify_preserves_nested_attachment_fields(): void {
+		$slides                    = [ 42 => [ 'caption' => 'Slide' ] ];
+		$_POST                     = [ 'attachment' => $slides ];
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_SERVER['REQUEST_URI']    = '/slideshow-editor';
+
+		$subject = new AutoVerify();
+		$subject->verify();
+
+		self::assertSame( [ 'attachment' => $slides ], $_POST ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
 	}
 
 	/**
@@ -1584,6 +1701,7 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 			],
 			'protect'       => true,
 			'mandatory'     => false,
+			'nonce_referer' => true,
 		];
 
 		return [

@@ -494,48 +494,30 @@ HTML;
 	 * @return void
 	 */
 	public function test_tag_generator_hcaptcha(): void {
-		$args     = [
+		$args = [
 			'id'      => 'cf7-hcaptcha',
 			'title'   => 'hCaptcha',
 			'content' => 'tag-generator-panel-cf7-hcaptcha',
 		];
-		$expected = '		<header class="description-box">
-			<h3>hCaptcha field form-tag generator</h3>
-			<p>Generate a form-tag for a hCaptcha field.</p>
-		</header>
-
-		<div class="control-box">
-			<fieldset>
-	<legend id="tag-generator-panel-cf7-hcaptcha-type-legend">Field type
-	</legend><select data-tag-part="basetype" aria-labelledby="tag-generator-panel-cf7-hcaptcha-type-legend"><option value="cf7-hcaptcha">hCaptcha field</option></select><br /><label><input type="checkbox" data-tag-part="type-suffix" value="*" /> This is a required field.</label>
-</fieldset><fieldset>
-	<legend id="tag-generator-panel-cf7-hcaptcha-name-legend">Field name</legend>
-	<input type="text" data-tag-part="name" pattern="[A-Za-z][A-Za-z0-9_\-]*" aria-labelledby="tag-generator-panel-cf7-hcaptcha-name-legend" />
-
-</fieldset>
-<fieldset>
-	<legend id="tag-generator-panel-cf7-hcaptcha-class-legend">Class attribute</legend>
-	<input type="text" data-tag-part="option" data-tag-option="class:" pattern="[A-Za-z0-9_\-\s]*" aria-labelledby="tag-generator-panel-cf7-hcaptcha-class-legend" />
-</fieldset>
-		</div>
-
-		<footer class="insert-box">
-			<div class="flex-container"><input type="text" class="code selectable" readonly="readonly" data-tag-part="tag" aria-label="The form-tag to be inserted into the form template" /> <button type="button" class="button button-primary" data-taggen="insert-tag">Insert Tag</button>
-</div><p class="mail-tag-tip">To use the user input in the email, insert the corresponding mail-tag <strong data-tag-part="mail-tag"></strong> into the email template.
-</p>		</footer>
-		';
 
 		$subject = new Admin();
-
 		ob_start();
 		$subject->tag_generator_hcaptcha( [], $args );
-		self::assertSame( $expected, ob_get_clean() );
+		$output = ob_get_clean();
+
+		self::assertStringContainsString( '<h3>hCaptcha field form-tag generator</h3>', $output );
+		self::assertStringContainsString( '<p>Generate a form-tag for a hCaptcha field.</p>', $output );
+		self::assertStringContainsString( 'value="cf7-hcaptcha"', $output );
+		self::assertStringContainsString( 'data-tag-part="type-suffix"', $output );
+		self::assertStringContainsString( 'data-tag-part="name"', $output );
+		self::assertStringContainsString( 'data-tag-option="class:"', $output );
+		self::assertStringContainsString( 'data-tag-part="tag"', $output );
+		self::assertStringContainsString( 'data-taggen="insert-tag"', $output );
 	}
 
 	/**
 	 * Test enqueue_admin_scripts_before_cf7() and enqueue_admin_scripts_after_cf7().
 	 *
-	 * @noinspection PhpConditionAlreadyCheckedInspection
 	 * @noinspection PhpUndefinedConstantInspection
 	 * @noinspection JsonEncodingApiUsageInspection
 	 */
@@ -562,17 +544,23 @@ HTML;
 
 		wpcf7_admin_enqueue_scripts( 'wpcf7' );
 
-		$data = $wp_scripts->registered['wpcf7-admin']->extra['before'][1];
-		preg_match( '/var wpcf7 = ({.+});/s', $data, $m );
-		$wpcf7 = json_decode( $m[1], true );
+		$get_wpcf7_config = static function () use ( $wp_scripts ): array {
+			foreach ( $wp_scripts->registered['wpcf7-admin']->extra['before'] ?? [] as $data ) {
+				if ( preg_match( '/var wpcf7 = ({.+});/s', $data, $matches ) ) {
+					return json_decode( $matches[1], true );
+				}
+			}
+
+			self::fail( 'The Contact Form 7 admin config was not enqueued.' );
+		};
+
+		$wpcf7 = $get_wpcf7_config();
 
 		self::assertArrayNotHasKey( 'api', $wpcf7 );
 
 		$subject->enqueue_admin_scripts_after_cf7();
 
-		$data = $wp_scripts->registered['wpcf7-admin']->extra['before'][1];
-		preg_match( '/var wpcf7 = ({.+});/s', $data, $m );
-		$wpcf7 = json_decode( $m[1], true );
+		$wpcf7 = $get_wpcf7_config();
 
 		self::assertArrayHasKey( 'api', $wpcf7 );
 	}

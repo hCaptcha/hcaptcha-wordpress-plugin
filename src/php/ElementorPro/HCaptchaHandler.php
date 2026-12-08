@@ -17,6 +17,8 @@ use Elementor\Controls_Stack;
 use Elementor\Plugin;
 use Elementor\Settings;
 use Elementor\Widget_Base;
+use Elementor\Modules\AtomicWidgets\Elements\Base\Atomic_Widget_Base;
+use ElementorPro\Modules\AtomicForm\Atomic_Form_Controller;
 use ElementorPro\Modules\Forms\Classes\Ajax_Handler;
 use ElementorPro\Modules\Forms\Classes\Form_Record;
 use ElementorPro\Modules\Forms\Module as FormsModule;
@@ -74,11 +76,64 @@ class HCaptchaHandler {
 		add_action( 'elementor/init', [ $this, 'init' ], 20 );
 
 		add_filter( 'hcap_print_hcaptcha_scripts', [ $this, 'print_hcaptcha_scripts' ] );
+		add_filter( 'elementor_pro/forms/render/item', [ $this, 'hide_other_captcha_item' ], 20, 3 );
+		add_action( 'elementor_pro/forms/validation', [ $this, 'skip_other_captcha_validation' ], 9, 2 );
 
 		// Block native integration.
 		add_filter( 'pre_option_elementor_pro_hcaptcha_site_key', '__return_empty_string' );
 		add_filter( 'pre_option_elementor_pro_hcaptcha_secret_key', '__return_empty_string' );
 		add_action( 'elementor/init', [ $this, 'block_native_integration' ], 20 );
+	}
+
+	/**
+	 * Hide native CAPTCHA fields only when the current form has our hCaptcha field.
+	 *
+	 * @param array $item  Field settings.
+	 * @param int   $index Field index.
+	 * @param mixed $widget Form widget.
+	 *
+	 * @return array
+	 * @noinspection PhpUnusedParameterInspection
+	 */
+	public function hide_other_captcha_item( array $item, int $index, $widget ): array {
+		if ( ! in_array( $item['field_type'] ?? '', [ 'recaptcha', 'recaptcha_v3', 'turnstile' ], true ) ) {
+			return $item;
+		}
+
+		foreach ( (array) $widget->get_settings_for_display( 'form_fields' ) as $field ) {
+			if ( self::FIELD_ID === ( $field['field_type'] ?? '' ) ) {
+				$item['field_type']  = 'hcap-disabled-native-captcha';
+				$item['field_label'] = false;
+
+				break;
+			}
+		}
+
+		return $item;
+	}
+
+	/**
+	 * Skip native provider validation for a form containing our hCaptcha field.
+	 *
+	 * @param mixed $record       Submitted form record.
+	 * @param mixed $ajax_handler Elementor AJAX handler.
+	 *
+	 * @noinspection PhpUnusedParameterInspection
+	 */
+	public function skip_other_captcha_validation( $record, $ajax_handler ): void {
+		if ( ! class_exists( FormsModule::class ) || ! $record->get_field( [ 'type' => self::FIELD_ID ] ) ) {
+			return;
+		}
+
+		$module = FormsModule::instance();
+
+		foreach ( [ 'recaptcha', 'recaptcha_v3', 'turnstile' ] as $provider ) {
+			$handler = $module->get_component( $provider );
+
+			if ( $handler && method_exists( $handler, 'validation' ) ) {
+				remove_action( 'elementor_pro/forms/validation', [ $handler, 'validation' ] );
+			}
+		}
 	}
 
 	/**
@@ -118,6 +173,14 @@ class HCaptchaHandler {
 	 * @return void
 	 */
 	public function init(): void {
+		if (
+			class_exists( Atomic_Widget_Base::class ) &&
+			class_exists( Atomic_Form_Controller::class ) &&
+			Plugin::$instance->experiments->is_feature_active( 'e_pro_atomic_form' )
+		) {
+			( new AtomicForm() )->init();
+		}
+
 		if ( ! class_exists( FormsModule::class, false ) ) {
 			// @codeCoverageIgnoreStart
 			return;
@@ -576,7 +639,8 @@ class HCaptchaHandler {
 		background: transparent !important;
 	}
 
-	.elementor-field-type-hcaptcha .h-captcha {
+	.elementor-field-type-hcaptcha .h-captcha,
+	.hcaptcha-atomic-form .h-captcha {
 		margin-bottom: unset;
 	}
 ';

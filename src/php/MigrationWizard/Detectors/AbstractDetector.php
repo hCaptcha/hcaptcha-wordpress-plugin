@@ -38,20 +38,21 @@ abstract class AbstractDetector implements SourceDetectorInterface {
 	/**
 	 * Build a DetectionResult for a given surface.
 	 *
-	 * @param string $provider   Provider (recaptcha/turnstile).
+	 * @param string $provider   Provider (recaptcha/turnstile/mtcaptcha).
 	 * @param string $surface_id Normalized surface identifier.
 	 * @param string $confidence Confidence level.
 	 * @param string $notes      Optional notes.
+	 * @param string $label      Optional display label for an unsupported surface.
 	 *
 	 * @return DetectionResult
 	 */
-	protected function build_result( string $provider, string $surface_id, string $confidence, string $notes = '' ): DetectionResult {
+	protected function build_result( string $provider, string $surface_id, string $confidence, string $notes = '', string $label = '' ): DetectionResult {
 		$mapping = SurfaceMapping::get( $surface_id );
 
 		$support_status        = $mapping ? DetectionResult::STATUS_SUPPORTED : DetectionResult::STATUS_UNSUPPORTED;
 		$hcaptcha_option_key   = $mapping[0] ?? '';
 		$hcaptcha_option_value = $mapping[1] ?? '';
-		$surface_label         = $mapping[2] ?? $surface_id;
+		$surface_label         = $label ?: ( $mapping[2] ?? $surface_id );
 
 		return new DetectionResult(
 			[

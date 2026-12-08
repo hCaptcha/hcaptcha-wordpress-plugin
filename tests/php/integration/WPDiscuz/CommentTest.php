@@ -198,7 +198,8 @@ class CommentTest extends HCaptchaWPTestCase {
 	 */
 	public function test_add_captcha(): void {
 		$args      = [
-			'id' => [
+			'hcaptcha_class' => 'h-captcha hcaptcha-api-delayed',
+			'id'             => [
 				'source'  => [ 'wpdiscuz/class.WpdiscuzCore.php' ],
 				'form_id' => 0,
 			],

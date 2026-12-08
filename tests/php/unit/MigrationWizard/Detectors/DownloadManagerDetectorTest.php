@@ -86,11 +86,18 @@ class DownloadManagerDetectorTest extends HCaptchaTestCase {
 		WP_Mock::userFunction( 'get_option' )
 			->with( '_wpdm_recaptcha_project_id', '' )
 			->andReturn( 'my-project' );
+		WP_Mock::userFunction( 'get_option' )
+			->with( '__wpdm_recaptcha_loginform', 0 )
+			->andReturn( '1' );
+		WP_Mock::userFunction( 'get_option' )
+			->with( '__wpdm_recaptcha_regform', 0 )
+			->andReturn( '1' );
+		WP_Mock::userFunction( 'get_posts' )->andReturn( [ 10 ] );
 
 		$detector = new DownloadManagerDetector();
 		$results  = $detector->detect();
 
-		self::assertCount( 1, $results );
+		self::assertCount( 3, $results );
 		$result = $results[0]->to_array();
 
 		self::assertSame( 'download_manager_button', $result['surface'] );
@@ -99,6 +106,34 @@ class DownloadManagerDetectorTest extends HCaptchaTestCase {
 		self::assertSame( 'recaptcha', $result['provider'] );
 		self::assertSame( DetectionResult::CONFIDENCE_HIGH, $result['confidence'] );
 		self::assertSame( DetectionResult::STATUS_SUPPORTED, $result['support_status'] );
+		self::assertSame( 'download_manager_login', $results[1]->get_surface() );
+		self::assertSame( 'download_manager_register', $results[2]->get_surface() );
+	}
+
+	/**
+	 * Configured keys without a protected package do not imply a download lock.
+	 *
+	 * @return void
+	 */
+	public function test_detect_login_without_package_lock(): void {
+		WP_Mock::userFunction( 'get_option' )->andReturnUsing(
+			static function ( $option ) {
+				$settings = [
+					'_wpdm_recaptcha_site_key'   => 'site',
+					'_wpdm_recaptcha_secret_key' => 'secret',
+					'_wpdm_recaptcha_project_id' => 'project',
+					'__wpdm_recaptcha_loginform' => '1',
+				];
+
+				return $settings[ $option ] ?? '0';
+			}
+		);
+		WP_Mock::userFunction( 'get_posts' )->andReturn( [] );
+
+		$results = ( new DownloadManagerDetector() )->detect();
+
+		self::assertCount( 1, $results );
+		self::assertSame( 'download_manager_login', $results[0]->get_surface() );
 	}
 
 	/**

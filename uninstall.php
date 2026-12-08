@@ -94,7 +94,7 @@ function hcap_cleanup_data(): void {
 
 	// Perform plugin cleanup tasks.
 	$settings    = [ PluginSettingsBase::OPTION_NAME, PluginSettingsBase::OPTION_NAME . SettingsBase::NETWORK_WIDE ];
-	$other       = [ Migrations::MIGRATED_VERSIONS_OPTION_NAME ];
+	$other       = [ Migrations::MIGRATED_VERSIONS_OPTION_NAME, Migrations::LEGACY_OPTIONS_CHECKED ];
 	$all_options = array_merge( $settings, $other );
 
 	if ( ! is_multisite() ) {

@@ -229,6 +229,7 @@ class FormTest extends HCaptchaWPTestCase {
 		$subject->enqueue_scripts();
 
 		self::assertSame( $form_shown || $is_shop, hcaptcha()->form_shown );
+		self::assertSame( $is_shop ? 'hCaptchaFormInteraction' : '', hcaptcha()->get_delay_api_event() );
 		self::assertSame( $expected, wp_script_is( 'hcaptcha-back-in-stock-notifier' ) );
 
 		if ( $expected ) {

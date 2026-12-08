@@ -4,6 +4,8 @@
 
 /* global hcaptcha, HCaptchaMainObject */
 
+import { getFormSelector } from './form-selector';
+
 /**
  * @param form.submitButtonElement
  */
@@ -124,7 +126,7 @@ class HCaptcha {
 		/**
 		 * @type {HTMLFormElement} formElement
 		 */
-		const formElement = currentTarget.closest( this.formSelector );
+		const formElement = currentTarget.closest( this.formSelector ) ?? currentTarget.form;
 
 		/**
 		 * @type {{submitButtonElement: HTMLElement, widgetId: string}|null}
@@ -182,7 +184,7 @@ class HCaptcha {
 	/**
 	 * Get forms.
 	 *
-	 * @return {*[]} Forms.
+	 * @return {Element[]} Forms.
 	 */
 	getForms() {
 		return [ ...document.querySelectorAll( this.formSelector ) ];
@@ -191,7 +193,7 @@ class HCaptcha {
 	/**
 	 * Get params.
 	 *
-	 * @return {*} Params.
+	 * @return {Object} Params.
 	 */
 	getParams() {
 		if ( this.params !== null ) {
@@ -214,7 +216,7 @@ class HCaptcha {
 	/**
 	 * Set params.
 	 *
-	 * @param {{}} params Params.
+	 * @param {Object} params Params.
 	 */
 	setParams( params ) {
 		this.params = params;
@@ -365,7 +367,12 @@ class HCaptcha {
 						/**
 						 * @type {HTMLElement}
 						 */
-						const hcaptchaElement = formElement.querySelector( '.h-captcha' );
+						const hcaptchaElement = formElement?.querySelector( '.h-captcha' );
+
+						if ( ! hcaptchaElement ) {
+							return form;
+						}
+
 						const dataset = hcaptchaElement.dataset;
 
 						if ( dataset.size === 'invisible' || dataset.force === 'true' ) {
@@ -436,8 +443,8 @@ class HCaptcha {
 	/**
 	 * Run a named callback without replacing the plugin's internal callback.
 	 *
-	 * @param {string|Function} callback     Callback or its name.
-	 * @param {...*}            callbackArgs Callback arguments.
+	 * @param {string|function(...unknown): void} callback     Callback or its name.
+	 * @param {...unknown}                        callbackArgs Callback arguments.
 	 */
 	runCallback( callback, ...callbackArgs ) {
 		if ( typeof callback === 'function' ) {
@@ -478,7 +485,7 @@ class HCaptcha {
 	 *
 	 * @param {HTMLDivElement} hcaptchaElement hCaptcha element.
 	 *
-	 * @return {{}} Widget rendering parameters.
+	 * @return {Object<string, string>} Widget rendering parameters.
 	 */
 	getWidgetParams( hcaptchaElement ) {
 		const dataset = hcaptchaElement.dataset;
@@ -507,9 +514,9 @@ class HCaptcha {
 	/**
 	 * Apply auto theme.
 	 *
-	 * @param {*} params Params.
+	 * @param {Object} params Params.
 	 *
-	 * @return {*} Params.
+	 * @return {Object} Params.
 	 */
 	applyAutoTheme( params ) {
 		if ( params.theme !== 'auto' ) {
@@ -571,6 +578,7 @@ class HCaptcha {
 
 		globalParams.size = hcaptchaElement.dataset.size;
 		globalParams = this.applyAutoTheme( globalParams );
+		globalParams = wp.hooks.applyFilters( 'hcaptcha.renderParams', globalParams, hcaptchaElement );
 
 		return hcaptcha.render( hcaptchaElement, globalParams );
 	}
@@ -595,12 +603,13 @@ class HCaptcha {
 			return;
 		}
 
-		const inputs = [ ...formElement.querySelectorAll( 'input,select,textarea,button' ) ]
+		const candidates = [ ...formElement.querySelectorAll( 'input,select,textarea,button' ) ]
 			// Do not insert inside .h-captcha element - it may be re-rendered later.
 			// Do not insert before hidden inputs and submit buttons. They may be re-rendered later.
 			.filter(
 				( el ) => el !== hpInput && el.type !== 'hidden' && el.type !== 'submit' && ! el.closest( '.h-captcha' ),
 			);
+		const inputs = wp.hooks.applyFilters( 'hcaptcha.honeypotInputs', candidates, formElement );
 
 		if ( ! inputs.length ) {
 			return;
@@ -647,12 +656,7 @@ class HCaptcha {
 	 * @param {HTMLElement|null} el Element.
 	 */
 	bindEvents( el = null ) {
-		this.formSelector = wp.hooks.applyFilters(
-			'hcaptcha.formSelector',
-			'form' +
-			', section.cwginstock-subscribe-form, div.sdm_download_item' +
-			', .gform_editor, #nf-builder, .wpforms-captcha-preview',
-		);
+		this.formSelector = getFormSelector();
 		this.submitButtonSelector = wp.hooks.applyFilters(
 			'hcaptcha.submitButtonSelector',
 			'*[type="submit"]:not(.quform-default-submit), #check_config' +
@@ -663,7 +667,7 @@ class HCaptcha {
 		this.responseSelector = 'textarea[name="h-captcha-response"]';
 
 		this.getForms().map( ( formElement ) => {
-			const hcaptchaElement = formElement.querySelector( '.h-captcha' );
+			const hcaptchaElement = formElement.querySelector( '.h-captcha:not([data-hcap-cf7apps])' );
 
 			// Ignore forms not having hcaptcha.
 			if ( null === hcaptchaElement ) {
@@ -686,7 +690,9 @@ class HCaptcha {
 			hcaptchaElement.innerHTML = '';
 
 			const hCaptchaId = this.generateID();
-			const submitButtonElement = formElement.querySelectorAll( this.submitButtonSelector )[ 0 ];
+			const defaultSubmitButton = formElement.querySelector( this.submitButtonSelector ) ??
+				Array.from( formElement.elements ?? [] ).find( ( control ) => control.matches( this.submitButtonSelector ) );
+			const submitButtonElement = wp.hooks.applyFilters( 'hcaptcha.submitButton', defaultSubmitButton, formElement );
 			const widgetId = this.render( hcaptchaElement );
 			formElement.dataset.hCaptchaId = hCaptchaId;
 
@@ -769,6 +775,10 @@ class HCaptcha {
 		}
 
 		if ( formElement.requestSubmit ) {
+			if ( ! formElement.noValidate && ! submitButtonElement.formNoValidate && ! formElement.reportValidity() ) {
+				return;
+			}
+
 			formElement.requestSubmit( submitButtonElement );
 		} else {
 			// Legacy fallback: click the submitter to preserve its name/value in POST.

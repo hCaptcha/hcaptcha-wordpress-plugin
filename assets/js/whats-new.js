@@ -17,7 +17,7 @@
 const whatsNew = ( $ ) => {
 	/**
 	 * @typedef {jQuery} jQuery
-	 * @property {Function} fadeOut Function to fade out the modal.
+	 * @property {function(number, function(): void): jQuery} fadeOut Function to fade out the modal.
 	 */
 
 	function getModal() {
