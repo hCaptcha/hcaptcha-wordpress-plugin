@@ -10,11 +10,18 @@ namespace HCaptcha\GiveWP;
 use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
+use HCaptcha\Helpers\Request;
 use WP_REST_Request;
 use WP_REST_Response;
 
 /** Protects the donor dashboard email access request. */
 class DonorDashboard {
+	/** REST route for the dashboard's email access form. */
+	private const EMAIL_ROUTE = '/give-api/v2/donor-dashboard/verify-email';
+
+	/** GiveWP setting filter shared with legacy email access. */
+	private const RECAPTCHA_FILTER = 'give_get_option_enable_recaptcha';
+
 	/** Nonce action. */
 	private const ACTION = 'hcaptcha_give_wp_donor_dashboard';
 
@@ -29,14 +36,14 @@ class DonorDashboard {
 		// GiveWP removes queued scripts at priority 2 and prints them at priority 9.
 		add_action( 'give_embed_head', [ $this, 'enqueue_scripts' ], 7 );
 		add_filter( 'rest_pre_dispatch', [ $this, 'verify' ], 10, 3 );
+		add_filter( self::RECAPTCHA_FILTER, [ $this, 'filter_embed_recaptcha' ] );
+		add_filter( 'rest_request_before_callbacks', [ $this, 'before_email_callback' ], 10, 3 );
+		add_filter( 'rest_request_after_callbacks', [ $this, 'after_email_callback' ], 10, 3 );
 	}
 
 	/** Load the widget in GiveWP's dashboard iframe. */
 	public function enqueue_scripts(): void {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only embed selection.
-		$embed = isset( $_GET['give-embed'] ) ? sanitize_text_field( wp_unslash( $_GET['give-embed'] ) ) : '';
-
-		if ( 'donor-dashboard' !== $embed ) {
+		if ( ! $this->is_dashboard_embed() ) {
 			return;
 		}
 
@@ -71,7 +78,7 @@ class DonorDashboard {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function verify( $result, $server, WP_REST_Request $request ) {
-		if ( null !== $result || 'POST' !== $request->get_method() || 0 !== strcasecmp( '/give-api/v2/donor-dashboard/verify-email', $request->get_route() ) ) {
+		if ( null !== $result || ! $this->is_email_request( $request ) ) {
 			return $result;
 		}
 
@@ -98,6 +105,70 @@ class DonorDashboard {
 				],
 			]
 		);
+	}
+
+	/**
+	 * Disable the native widget while GiveWP builds the dashboard iframe.
+	 *
+	 * @param mixed $enabled Native setting.
+	 * @return mixed
+	 */
+	public function filter_embed_recaptcha( $enabled ) {
+		return doing_action( 'give_embed_head' ) && $this->is_dashboard_embed() ? 'disabled' : $enabled;
+	}
+
+	/**
+	 * Disable native verification for the dashboard callback after hCaptcha verification.
+	 *
+	 * @param mixed           $response Prior REST response.
+	 * @param array           $handler  Selected REST handler.
+	 * @param WP_REST_Request $request  REST request.
+	 * @return mixed
+	 */
+	public function before_email_callback( $response, array $handler, WP_REST_Request $request ) {
+		if ( $this->is_email_request( $request ) ) {
+			add_filter( self::RECAPTCHA_FILTER, [ $this, 'disable_recaptcha' ] );
+		}
+
+		return $response;
+	}
+
+	/**
+	 * Restore the native option after the dashboard callback.
+	 *
+	 * @param mixed           $response REST response.
+	 * @param array           $handler  Selected REST handler.
+	 * @param WP_REST_Request $request  REST request.
+	 * @return mixed
+	 */
+	public function after_email_callback( $response, array $handler, WP_REST_Request $request ) {
+		if ( $this->is_email_request( $request ) ) {
+			remove_filter( self::RECAPTCHA_FILTER, [ $this, 'disable_recaptcha' ] );
+		}
+
+		return $response;
+	}
+
+	/** Disable the native CAPTCHA for the dashboard REST callback. */
+	public function disable_recaptcha(): string {
+		return 'disabled';
+	}
+
+	/** Whether GiveWP is rendering the donor dashboard iframe. */
+	private function is_dashboard_embed(): bool {
+		return 'donor-dashboard' === Request::filter_input( INPUT_GET, 'give-embed' );
+	}
+
+	/**
+	 * Check whether this is GiveWP's dashboard email access request.
+	 *
+	 * The route is matched as WP_REST_Server matches it. Its pattern also matches a path
+	 * with a trailing newline, so an exact comparison would let such a request skip hCaptcha.
+	 *
+	 * @param WP_REST_Request $request REST request.
+	 */
+	private function is_email_request( WP_REST_Request $request ): bool {
+		return 'POST' === $request->get_method() && 1 === preg_match( '@^' . self::EMAIL_ROUTE . '$@i', $request->get_route() );
 	}
 
 	/** Get the signed form identity. */

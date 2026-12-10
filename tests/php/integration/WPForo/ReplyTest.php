@@ -75,10 +75,9 @@ class ReplyTest extends HCaptchaPluginWPTestCase {
 			'some key' => 'some value',
 		];
 		$args     = [
-			'action'         => 'hcaptcha_wpforo_reply',
-			'name'           => 'hcaptcha_wpforo_reply_nonce',
-			'hcaptcha_class' => 'h-captcha hcaptcha-api-delayed',
-			'id'             => [
+			'action' => 'hcaptcha_wpforo_reply',
+			'name'   => 'hcaptcha_wpforo_reply_nonce',
+			'id'     => [
 				'source'  => [ 'wpforo/wpforo.php' ],
 				'form_id' => $topic_id,
 			],

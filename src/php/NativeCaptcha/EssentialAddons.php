@@ -11,6 +11,7 @@ use HCaptcha\EssentialAddons\Login;
 use HCaptcha\EssentialAddons\LostPassword;
 use HCaptcha\EssentialAddons\Register;
 use HCaptcha\Helpers\HCaptcha;
+use HCaptcha\Helpers\Request;
 use HCaptcha\MigrationWizard\SurfaceMapping;
 use JsonException;
 
@@ -47,16 +48,19 @@ class EssentialAddons {
 	/**
 	 * Filter only Elementor's saved widget JSON for protected requests.
 	 *
-	 * @param mixed  $value     Short-circuit value.
-	 * @param int    $object_id Post ID.
-	 * @param string $meta_key  Metadata key.
-	 * @param bool   $single    Whether one value is requested.
-	 * @param string $meta_type Metadata type.
+	 * @param mixed        $value     Short-circuit value.
+	 * @param int          $object_id Post ID.
+	 * @param string|mixed $meta_key  Metadata key.
+	 * @param bool|mixed   $single    Whether one value is requested.
+	 * @param string       $meta_type Metadata type.
 	 *
 	 * @return mixed
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function filter_elementor_data( $value, int $object_id, string $meta_key, bool $single, string $meta_type ) {
+	public function filter_elementor_data( $value, int $object_id, $meta_key, $single, string $meta_type ) {
+		$meta_key = (string) $meta_key;
+		$single   = (bool) $single;
+
 		if ( null !== $value || '_elementor_data' !== $meta_key || ! $single ) {
 			return $value;
 		}
@@ -95,13 +99,15 @@ class EssentialAddons {
 	/**
 	 * Remove v3 controls that are shared by protected and unprotected forms.
 	 *
-	 * @param string $content Rendered widget HTML.
-	 * @param mixed  $widget  Elementor widget.
+	 * @param string|mixed $content Rendered widget HTML.
+	 * @param mixed        $widget  Elementor widget.
 	 *
 	 * @return string
 	 * @noinspection UnnecessaryCastingInspection
 	 */
-	public function filter_widget_content( string $content, $widget ): string {
+	public function filter_widget_content( $content, $widget ): string {
+		$content = (string) $content;
+
 		if (
 			! is_object( $widget ) ||
 			is_admin() ||
@@ -146,18 +152,7 @@ class EssentialAddons {
 			}
 
 			if ( 'eael-login-register' === ( $element['widgetType'] ?? '' ) ) {
-				$settings = (array) ( $element['settings'] ?? [] );
-
-				foreach ( $forms as $type ) {
-					$settings[ 'enable_' . $type . '_recaptcha' ]          = '';
-					$settings[ 'enable_cloudflare_turnstile_on_' . $type ] = '';
-				}
-
-				if ( $this->is_form_submission() || count( $forms ) === count( self::FORMS ) ) {
-					$settings['login_register_recaptcha_version'] = 'v2';
-				}
-
-				$element['settings'] = $settings;
+				$element['settings'] = $this->mask_widget_settings( (array) ( $element['settings'] ?? [] ), $forms );
 			}
 
 			if ( is_array( $element['elements'] ?? null ) ) {
@@ -168,6 +163,33 @@ class EssentialAddons {
 	}
 
 	/**
+	 * Mask the CAPTCHA switches of one login and register widget.
+	 *
+	 * @param array $settings Widget settings.
+	 * @param array $forms    Protected form types.
+	 *
+	 * @return array
+	 */
+	private function mask_widget_settings( array $settings, array $forms ): array {
+		foreach ( $forms as $type ) {
+			$settings[ 'enable_' . $type . '_recaptcha' ]          = '';
+			$settings[ 'enable_cloudflare_turnstile_on_' . $type ] = '';
+		}
+
+		if ( $this->is_form_submission() || count( $forms ) === count( self::FORMS ) ) {
+			$settings['login_register_recaptcha_version'] = 'v2';
+		}
+
+		// Essential Addons checks a login against the register reCAPTCHA v2 switch,
+		// so a login without a rendered reCAPTCHA would fail while it is on.
+		if ( in_array( 'login', $forms, true ) && $this->is_form_submission() ) {
+			$settings['enable_register_recaptcha'] = '';
+		}
+
+		return $settings;
+	}
+
+	/**
 	 * Return protected form types, scoped to the submitted form in admin AJAX.
 	 *
 	 * @return string[]
@@ -175,7 +197,9 @@ class EssentialAddons {
 	private function protected_forms(): array {
 		$submitted_type = $this->get_submitted_type();
 
-		if ( ! $submitted_type && is_admin() ) {
+		// Mask only while a page renders or a signed form submits. REST, WP-CLI, and
+		// other code that reads and saves Elementor data must get the saved settings.
+		if ( ! $submitted_type && ! Request::is_frontend() ) {
 			return [];
 		}
 

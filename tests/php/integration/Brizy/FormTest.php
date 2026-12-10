@@ -102,6 +102,46 @@ class FormTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Hidden reCAPTCHA accounts stay in a project that is saved in the same request.
+	 */
+	public function test_hidden_recaptcha_accounts_are_kept_on_save(): void {
+		$recaptcha = [
+			'id'    => 'recaptcha-1',
+			'group' => 'recaptcha',
+		];
+		$mailchimp = [
+			'id'    => 'mailchimp-1',
+			'group' => 'marketing',
+		];
+		$added     = [
+			'id'    => 'added-1',
+			'group' => 'marketing',
+		];
+		$project   = Mockery::mock( Brizy_Editor_Project::class );
+		$subject   = new Form();
+
+		$project->shouldReceive( 'getAccounts' )->once()->andReturn( [ $recaptcha, $mailchimp ] );
+		$project->shouldReceive( 'setAccounts' )->once()->with( [ $mailchimp ] );
+
+		$subject->hide_recaptcha_accounts( $project );
+
+		$saved = sanitize_meta(
+			'brizy-project',
+			[
+				'data'     => 'project',
+				'accounts' => [ $mailchimp, $added ],
+			],
+			'post'
+		);
+
+		self::assertSame( [ $mailchimp, $added, $recaptcha ], $saved['accounts'] );
+		self::assertSame( 'project', $saved['data'] );
+		self::assertSame( [ 'data' => 'other' ], sanitize_meta( 'brizy-project', [ 'data' => 'other' ], 'post' ) );
+
+		remove_filter( 'sanitize_post_meta_brizy-project', [ $subject, 'restore_hidden_accounts' ] );
+	}
+
+	/**
 	 * Test that submitted fields are passed to verification.
 	 */
 	public function test_verify(): void {

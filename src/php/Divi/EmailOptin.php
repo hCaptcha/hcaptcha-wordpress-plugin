@@ -75,20 +75,17 @@ class EmailOptin {
 	/**
 	 * Mask Divi's per-module spam switch without changing the saved option.
 	 *
+	 * Divi reads the switch et_pb_signup_{checksum} in its submit handler. Its provider,
+	 * account, and score options share the prefix and stay untouched. On other requests
+	 * Divi 5 compares the switch with the module settings and saves it on a mismatch,
+	 * so the switch is masked only in a signed hCaptcha submission.
+	 *
 	 * @param mixed  $value  Short-circuit value.
 	 * @param string $option Option name.
 	 * @return mixed
 	 */
 	public function filter_native_spam_option( $value, string $option ) {
-		if ( 0 !== strpos( $option, 'et_pb_signup_' ) ) {
-			return $value;
-		}
-
-		if ( ! is_admin() ) {
-			return 'off';
-		}
-
-		if ( ! wp_doing_ajax() ) {
+		if ( ! preg_match( '/^et_pb_signup_[0-9a-f]{32}$/', $option ) || ! wp_doing_ajax() ) {
 			return $value;
 		}
 

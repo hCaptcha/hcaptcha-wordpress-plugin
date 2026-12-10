@@ -59,7 +59,6 @@ abstract class Base {
 		add_action( static::VERIFY_HOOK, [ $this, 'verify' ] );
 		add_action( 'wp_ajax_give_paypal_commerce_create_order', [ $this, 'verify_paypal_order' ], 0 );
 		add_action( 'wp_ajax_nopriv_give_paypal_commerce_create_order', [ $this, 'verify_paypal_order' ], 0 );
-		add_action( 'hcap_givewp_paypal_cleanup', [ PayPalGrant::class, 'cleanup' ] );
 
 		add_action( 'template_redirect', [ $this, 'verify_block' ], 9 );
 

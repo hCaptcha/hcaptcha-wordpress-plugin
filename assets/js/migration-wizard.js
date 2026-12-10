@@ -199,8 +199,8 @@
 		const migratableMsg = pluralize( i18n.migratableCount, data.migratable );
 
 		summaryMessage.innerHTML =
-			'<p><strong>' + totalMsg + '</strong></p>' +
-			'<p>' + migratableMsg + '</p>';
+			'<p><strong>' + escapeHtml( totalMsg ) + '</strong></p>' +
+			'<p>' + escapeHtml( migratableMsg ) + '</p>';
 
 		// Supported results.
 		const supported = results.filter( ( r ) => r.is_migratable );
@@ -218,11 +218,11 @@
 				const notes = [];
 
 				if ( result.notes ) {
-					notes.push( result.notes );
+					notes.push( escapeHtml( result.notes ) );
 				}
 
 				if ( isAlready ) {
-					notes.push( '<strong>' + i18n.alreadyEnabled + '</strong>' );
+					notes.push( '<strong>' + escapeHtml( i18n.alreadyEnabled ) + '</strong>' );
 				}
 
 				const tr = document.createElement( 'tr' );
@@ -230,17 +230,17 @@
 					'<td class="check-column">' +
 					'<input type="checkbox" class="wizard-surface-cb" ' +
 					'data-index="' + index + '" ' +
-					'data-surface="' + escapeAttr( result.surface ) + '" ' +
-					'data-option-key="' + escapeAttr( result.hcaptcha_option_key ) + '" ' +
-					'data-option-value="' + escapeAttr( result.hcaptcha_option_value ) + '" ' +
+					'data-surface="' + escapeHtml( result.surface ) + '" ' +
+					'data-option-key="' + escapeHtml( result.hcaptcha_option_key ) + '" ' +
+					'data-option-value="' + escapeHtml( result.hcaptcha_option_value ) + '" ' +
 					( isChecked ? 'checked' : '' ) +
 					( isAlready ? ' disabled' : '' ) +
 					'></td>' +
-					'<td>' + result.surface_label + '</td>' +
-					'<td>' + getProviderName( result.provider ) + '</td>' +
-					'<td>' + result.source_name + '</td>' +
-					'<td><span class="confidence-badge ' + getConfidenceClass( result.confidence ) + '">' +
-					getConfidenceName( result.confidence ) + '</span></td>' +
+					'<td>' + escapeHtml( result.surface_label ) + '</td>' +
+					'<td>' + escapeHtml( getProviderName( result.provider ) ) + '</td>' +
+					'<td>' + escapeHtml( result.source_name ) + '</td>' +
+					'<td><span class="confidence-badge ' + escapeHtml( getConfidenceClass( result.confidence ) ) + '">' +
+					escapeHtml( getConfidenceName( result.confidence ) ) + '</span></td>' +
 					'<td>' + notes.join( '<br>' ) + '</td>';
 
 				tbody.appendChild( tr );
@@ -258,10 +258,10 @@
 			unsupported.forEach( ( result ) => {
 				const tr = document.createElement( 'tr' );
 				tr.innerHTML =
-					'<td>' + result.surface_label + '</td>' +
-					'<td>' + getProviderName( result.provider ) + '</td>' +
-					'<td>' + result.source_name + '</td>' +
-					'<td>' + ( result.notes || '' ) + '</td>';
+					'<td>' + escapeHtml( result.surface_label ) + '</td>' +
+					'<td>' + escapeHtml( getProviderName( result.provider ) ) + '</td>' +
+					'<td>' + escapeHtml( result.source_name ) + '</td>' +
+					'<td>' + escapeHtml( result.notes ) + '</td>';
 
 				tbody.appendChild( tr );
 			} );
@@ -298,12 +298,12 @@
 
 		if ( data.enabled && data.enabled.length > 0 ) {
 			html += '<div class="notice notice-success inline"><p>' +
-				data.message + '</p></div>';
+				escapeHtml( data.message ) + '</p></div>';
 		}
 
 		if ( data.failed && data.failed.length > 0 ) {
 			html += '<div class="notice notice-error inline"><p>' +
-				i18n.enabledFailed + ': ' + data.failed.join( ', ' ) + '</p></div>';
+				escapeHtml( i18n.enabledFailed + ': ' + data.failed.join( ', ' ) ) + '</p></div>';
 		}
 
 		summary.innerHTML = html;
@@ -439,13 +439,15 @@
 	};
 
 	/**
-	 * Escape attribute value.
+	 * Escape a value for HTML text or a quoted attribute.
 	 *
-	 * @param {string} str Input string.
+	 * Scan and apply responses carry plain text only.
+	 *
+	 * @param {string|number|null|undefined} value Input value.
 	 * @return {string} Escaped string.
 	 */
-	const escapeAttr = ( str ) => {
-		return str
+	const escapeHtml = ( value ) => {
+		return String( value ?? '' )
 			.replace( /&/g, '&amp;' )
 			.replace( /"/g, '&quot;' )
 			.replace( /'/g, '&#39;' )

@@ -82,11 +82,13 @@ class CF7Apps {
 	/**
 	 * Enable rendering with the shared SDK or hide the stale markup of a disabled app.
 	 *
-	 * @param string $html CF7 form elements.
+	 * @param string|mixed $html CF7 form elements.
 	 *
 	 * @return string
 	 */
-	public function prepare_widgets( string $html ): string {
+	public function prepare_widgets( $html ): string {
+		$html = (string) $html;
+
 		// CF7 Apps renders its widget immediately before the validation field.
 		return preg_replace_callback(
 			'#<div(\s+class="h-captcha(?:\s[^"]*)?"[^>]*)></div>' .

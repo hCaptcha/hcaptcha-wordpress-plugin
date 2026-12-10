@@ -47,7 +47,6 @@ class Booking {
 	public function prepare_booking_form( $abort ) {
 		if ( false === $abort ) {
 			hcaptcha()->form_shown = true;
-			add_filter( 'hcap_delay_api_event', '__return_true' );
 		}
 
 		return $abort;
@@ -61,7 +60,6 @@ class Booking {
 	 * @return void
 	 */
 	public function add_hcaptcha( $event_id ): void {
-		add_filter( 'hcap_delay_api_event', '__return_true' );
 		?>
 		<div class="mec-form-row hcaptcha-mec-booking">
 			<?php
@@ -84,10 +82,7 @@ class Booking {
 	 * @return void
 	 */
 	public function verify(): void {
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- API::verify_post() checks the hCaptcha nonce below.
-		$step = isset( $_POST['step'] ) && is_scalar( $_POST['step'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['step'] ) ) : '';
-
-		if ( '2' !== $step ) {
+		if ( ! $this->is_attendee_submission() ) {
 			return;
 		}
 
@@ -121,6 +116,26 @@ class Booking {
 				'message' => esc_html( $error_message ),
 			]
 		);
+	}
+
+	/**
+	 * Check whether MEC will process attendee data or booking files in this request.
+	 *
+	 * MEC uploads booking files before it reads the step. It then takes the step from
+	 * $_REQUEST and matches it with a loose switch, so '02' and '2.0' also select step 2.
+	 *
+	 * @return bool
+	 */
+	private function is_attendee_submission(): bool {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- API::verify_post() checks the hCaptcha nonce.
+		if ( ! empty( $_FILES['book'] ) ) {
+			return true;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- API::verify_post() checks the hCaptcha nonce.
+		$step = isset( $_REQUEST['step'] ) && is_scalar( $_REQUEST['step'] ) ? sanitize_text_field( wp_unslash( (string) $_REQUEST['step'] ) ) : '';
+
+		return is_numeric( $step ) && 2.0 === (float) $step;
 	}
 
 	/**

@@ -97,4 +97,17 @@ class LostPassword extends FormOwnerBase {
 	protected function is_owner_action(): bool {
 		return $this->is_wp_login_action( 'lostpassword' );
 	}
+
+	/**
+	 * Whether the request submits the bbPress lost password form, which posts to wp-login.php.
+	 *
+	 * Without this check, the static widget ID of the bbPress form claimed the lost password
+	 * forms of WooCommerce, Classified Listing and Theme My Login, and their verifiers skipped.
+	 *
+	 * @return bool
+	 */
+	protected function can_handle_request(): bool {
+		return 'wp-login.php' === ( $GLOBALS['pagenow'] ?? '' ) &&
+			( $this->is_wp_login_action( 'lostpassword' ) || $this->is_wp_login_action( 'retrievepassword' ) );
+	}
 }

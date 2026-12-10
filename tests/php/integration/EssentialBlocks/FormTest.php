@@ -56,6 +56,13 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * A parsed block returned as null by another filter passes through.
+	 */
+	public function test_disable_native_recaptcha_block_accepts_null(): void {
+		self::assertSame( [], ( new Form() )->disable_native_recaptcha_block( null ) );
+	}
+
+	/**
 	 * Fall back to the form element ID when the submit button has no native ID.
 	 */
 	public function test_get_form_id_without_native_submit_button(): void {

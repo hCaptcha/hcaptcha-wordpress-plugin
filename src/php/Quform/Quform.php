@@ -84,11 +84,13 @@ class Quform {
 	/**
 	 * Remove native reCAPTCHA and Turnstile before Quform creates their fields.
 	 *
-	 * @param array $config Form configuration.
+	 * @param array|mixed $config Form configuration.
 	 * @return array
 	 */
-	public function remove_other_captcha_elements( array $config ): array {
-		if ( ! is_array( $config['elements'] ) || ! isset( $config['elements'] ) || is_admin() ) {
+	public function remove_other_captcha_elements( $config ): array {
+		$config = (array) $config;
+
+		if ( ! isset( $config['elements'] ) || ! is_array( $config['elements'] ) || is_admin() ) {
 			return $config;
 		}
 

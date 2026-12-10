@@ -1704,6 +1704,13 @@ CSS;
 	}
 
 	/**
+	 * Field settings returned as null by another filter pass through.
+	 */
+	public function test_hide_other_captcha_item_accepts_null(): void {
+		self::assertSame( [], ( new HCaptchaHandler() )->hide_other_captcha_item( null, 0, null ) );
+	}
+
+	/**
 	 * Native reCAPTCHA validation is removed from a submitted hCaptcha form.
 	 */
 	public function test_skip_other_captcha_validation(): void {

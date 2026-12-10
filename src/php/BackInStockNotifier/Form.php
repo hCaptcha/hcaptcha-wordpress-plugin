@@ -169,7 +169,6 @@ class Form {
 			 * Here we signal the Main class to load hcaptcha script.
 			 */
 			hcaptcha()->form_shown = true;
-			hcaptcha()->enable_form_interaction();
 		}
 
 		if ( ! hcaptcha()->form_shown ) {

@@ -30,6 +30,7 @@ class AvadaDetectorTest extends HCaptchaTestCase {
 			]
 		);
 		WP_Mock::userFunction( 'get_posts' )->andReturn( [ 10 ] );
+		WP_Mock::userFunction( 'wp_cache_delete' );
 		WP_Mock::userFunction( 'get_post_field' )->with( 'post_content', 10 )->andReturn( '[fusion_form_recaptcha /][fusion_form_turnstile /]' );
 
 		$results = ( new AvadaDetector() )->detect();
@@ -51,6 +52,7 @@ class AvadaDetectorTest extends HCaptchaTestCase {
 			]
 		);
 		WP_Mock::userFunction( 'get_posts' )->andReturn( [ 10 ] );
+		WP_Mock::userFunction( 'wp_cache_delete' );
 		WP_Mock::userFunction( 'get_post_field' )->with( 'post_content', 10 )->andReturn( '[fusion_form_recaptcha_fake /]' );
 
 		self::assertSame( [], ( new AvadaDetector() )->detect() );
@@ -69,6 +71,7 @@ class AvadaDetectorTest extends HCaptchaTestCase {
 			]
 		);
 		WP_Mock::userFunction( 'get_posts' )->andReturn( [] );
+		WP_Mock::userFunction( 'wp_cache_delete' );
 
 		$results = ( new AvadaDetector() )->detect();
 

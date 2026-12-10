@@ -14,7 +14,7 @@
 * Added Modern Events Calendar Pro booking and frontend event submission form support.
 * Added Modern Events Calendar Pro reCAPTCHA and MTCaptcha detection to the Migration Wizard.
 * Added notices and locked native hCaptcha settings for 16 integrations when their hCaptcha integrations are enabled.
-* Enabled form-interaction API loading by default in 29 more integrations.
+* Extended optional form-interaction API loading to 29 more integrations.
 * Expanded migration detection for Avada, Beaver Builder, Classified Listing, Download Manager, Easy Digital Downloads, Essential Addons, GiveWP, SupportCandy, and wpForo.
 * Improved migration detection for existing reCAPTCHA and Turnstile integrations by checking active protection settings and configured keys.
 * Limited wizard application to forms confirmed by the saved site scan.

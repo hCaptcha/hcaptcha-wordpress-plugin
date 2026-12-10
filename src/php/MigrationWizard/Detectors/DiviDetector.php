@@ -75,28 +75,25 @@ class DiviDetector extends AbstractDetector {
 			return [];
 		}
 
-		$posts = get_posts(
-			[
-				'post_type'      => 'any',
-				'post_status'    => [ 'publish', 'private' ],
-				'posts_per_page' => -1,
-				'fields'         => 'ids',
-			]
-		);
-
 		$found = [];
 
-		foreach ( $posts as $post_id ) {
-			$content = (string) get_post_field( 'post_content', $post_id );
+		$this->each_post(
+			[
+				'post_type'   => 'any',
+				'post_status' => [ 'publish', 'private' ],
+			],
+			function ( int $post_id ) use ( &$found ): void {
+				$content = (string) get_post_field( 'post_content', $post_id );
 
-			if ( false !== strpos( $content, '[et_pb_' ) ) {
-				$this->scan_shortcodes( $content, $found );
-			}
+				if ( false !== strpos( $content, '[et_pb_' ) ) {
+					$this->scan_shortcodes( $content, $found );
+				}
 
-			if ( false !== strpos( $content, '<!-- wp:divi/' ) ) {
-				$this->scan_blocks( parse_blocks( $content ), $found );
+				if ( false !== strpos( $content, '<!-- wp:divi/' ) ) {
+					$this->scan_blocks( parse_blocks( $content ), $found );
+				}
 			}
-		}
+		);
 
 		$results = [];
 

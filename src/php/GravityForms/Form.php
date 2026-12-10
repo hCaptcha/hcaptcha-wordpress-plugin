@@ -138,9 +138,7 @@ class Form extends Base {
 			return $button_input;
 		}
 
-		$form_id = $form['id'] ?? 0;
-
-		if ( $this->has_hcaptcha( $form_id ) ) {
+		if ( $this->has_hcaptcha( $form ) ) {
 			return $button_input;
 		}
 
@@ -408,7 +406,7 @@ class Form extends Base {
 			return true;
 		}
 
-		if ( $this->has_hcaptcha( $form_id ) ) {
+		if ( $this->has_hcaptcha( (array) GFFormsModel::get_form_meta( $form_id ) ) ) {
 			// Verify only a form having hCaptcha field.
 			return true;
 		}
@@ -448,25 +446,17 @@ class Form extends Base {
 	/**
 	 * Whether form has hCaptcha.
 	 *
-	 * @param int $form_id Form id.
+	 * @param array $form Gravity Forms form.
 	 *
 	 * @return bool
 	 */
-	private function has_hcaptcha( int $form_id ): bool {
-		$form = GFFormsModel::get_form_meta( $form_id );
-
-		if ( ! $form ) {
-			return false;
-		}
-
-		$captcha_types = [ 'captcha', 'hcaptcha' ];
-
-		foreach ( $form['fields'] as $field ) {
+	private function has_hcaptcha( array $form ): bool {
+		foreach ( $form['fields'] ?? [] as $field ) {
 			$type    = $field->type ?? '';
 			$content = $field->content ?? '';
 
 			if (
-				( $this->mode_embed && in_array( $type, $captcha_types, true ) ) ||
+				( $this->mode_embed && 'hcaptcha' === $type ) ||
 				has_shortcode( $content, 'hcaptcha' )
 			) {
 				return true;
@@ -498,7 +488,7 @@ class Form extends Base {
 	 */
 	private function get_expected_id( int $form_id ): array {
 		return [
-			'source'  => HCaptcha::get_class_source( $this->has_hcaptcha_field( $form_id ) ? Field::class : __CLASS__ ),
+			'source'  => HCaptcha::get_class_source( $this->mode_embed && $this->has_hcaptcha_field( $form_id ) ? Field::class : __CLASS__ ),
 			'form_id' => $form_id,
 		];
 	}

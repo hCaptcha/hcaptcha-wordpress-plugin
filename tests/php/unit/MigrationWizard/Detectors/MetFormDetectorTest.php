@@ -23,11 +23,25 @@ class MetFormDetectorTest extends HCaptchaTestCase {
 	 * MetForm posts query arguments.
 	 */
 	private const POSTS_QUERY_ARGS = [
-		'post_type'   => 'metform-form',
-		'post_status' => 'any',
-		'numberposts' => -1,
-		'fields'      => 'ids',
+		'post_type'              => 'metform-form',
+		'post_status'            => 'any',
+		'posts_per_page'         => 100,
+		'orderby'                => 'ID',
+		'order'                  => 'ASC',
+		'no_found_rows'          => true,
+		'update_post_term_cache' => false,
+		'update_post_meta_cache' => true,
+		'paged'                  => 1,
 	];
+
+	/**
+	 * Set up test.
+	 */
+	public function setUp(): void {
+		parent::setUp();
+
+		WP_Mock::userFunction( 'wp_cache_delete' );
+	}
 
 	/**
 	 * Test get_source_plugin().

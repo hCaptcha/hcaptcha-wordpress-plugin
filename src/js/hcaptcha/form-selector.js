@@ -14,3 +14,18 @@ export function getFormSelector( forInteraction = false ) {
 		forInteraction,
 	);
 }
+
+/**
+ * Get the selector for controls that send a protected form.
+ *
+ * @return {string} Submit control selector.
+ */
+export function getSubmitButtonSelector() {
+	return wp.hooks.applyFilters(
+		'hcaptcha.submitButtonSelector',
+		'*[type="submit"]:not(.quform-default-submit), #check_config' +
+		', button[type="button"].ff-btn, a.et_pb_newsletter_button.et_pb_button' +
+		', .forminator-button-submit, .frm_button_submit, a.sdm_download' +
+		', .uagb-forms-main-submit-button', // Spectra.
+	);
+}

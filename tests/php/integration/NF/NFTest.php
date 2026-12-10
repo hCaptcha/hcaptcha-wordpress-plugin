@@ -459,6 +459,16 @@ JSON;
 	}
 
 	/**
+	 * Undecodable form data, which Ninja Forms passes on as null, leaves no form identity.
+	 */
+	public function test_set_submission_form_id_accepts_null(): void {
+		$subject = new NF();
+
+		self::assertSame( [], $subject->set_submission_form_id( null ) );
+		self::assertSame( 0, $this->get_protected_property( $subject, 'form_id' ) );
+	}
+
+	/**
 	 * Test before_nf_settings().
 	 */
 	public function test_before_nf_settings(): void {

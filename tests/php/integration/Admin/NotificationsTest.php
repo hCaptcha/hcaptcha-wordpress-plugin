@@ -564,9 +564,8 @@ class NotificationsTest extends HCaptchaWPTestCase {
 		$actual_notifications   = preg_replace( '/hcaptcha_onboarding_nonce=[^"&]+/', 'hcaptcha_onboarding_nonce=NONCE', $actual_notifications );
 		$actual_notifications   = $this->normalize_anchor_attributes( $actual_notifications );
 
-		if ( version_compare( $GLOBALS['wp_version'], '7.0-RC1', '>=' ) ) {
-			$expected_notifications = str_replace( '&#038;', '&amp;', $expected_notifications );
-		}
+		$expected_notifications = str_replace( [ '&#038;', '&#38;' ], '&amp;', $expected_notifications );
+		$actual_notifications   = str_replace( [ '&#038;', '&#38;' ], '&amp;', $actual_notifications );
 
 		$sorted_actual_notifications = [];
 
@@ -645,9 +644,8 @@ class NotificationsTest extends HCaptchaWPTestCase {
 		$actual_notifications   = preg_replace( '/hcaptcha_onboarding_nonce=[^"&]+/', 'hcaptcha_onboarding_nonce=NONCE', $actual_notifications );
 		$actual_notifications   = $this->normalize_anchor_attributes( $actual_notifications );
 
-		if ( version_compare( $GLOBALS['wp_version'], '7.0-RC1', '>=' ) ) {
-			$expected_notifications = str_replace( '&#038;', '&amp;', $expected_notifications );
-		}
+		$expected_notifications = str_replace( [ '&#038;', '&#38;' ], '&amp;', $expected_notifications );
+		$actual_notifications   = str_replace( [ '&#038;', '&#38;' ], '&amp;', $actual_notifications );
 
 		$sorted_actual_notifications = [];
 

@@ -64,12 +64,12 @@ class FrontendEventSubmissionTest extends HCaptchaTestCase {
 	}
 
 	/**
-	 * Render a movable widget and delay loading until form interaction.
+	 * Render a movable widget using the site's delay settings.
 	 *
 	 * @return void
 	 */
 	public function test_add_hcaptcha(): void {
-		WP_Mock::expectFilterAdded( 'hcap_delay_api_event', '__return_true' );
+		WP_Mock::expectFilterNotAdded( 'hcap_delay_api_event', '__return_true', 10, 1 );
 		WP_Mock::userFunction( 'wp_enqueue_script' )->once();
 		WP_Mock::userFunction( 'hcap_min_suffix' )->andReturn( '.min' );
 		FunctionMocker::replace(

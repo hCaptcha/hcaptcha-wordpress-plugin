@@ -38,7 +38,7 @@
   "engines": {
     "node": ">=26.13.1"
   },
-  "packageManager": "yarn@4.18.1",
+  "packageManager": "yarn@4.19.0",
   "devDependencies": {
     "@babel/core": "^7.29.13",
     "@babel/preset-env": "^7.29.14",
@@ -75,9 +75,9 @@
     "js-yaml": "^4.3.0",
     "micromatch": "^4.0.8",
     "minimatch@npm:^3": "^3.1.5",
-    "minimatch@npm:^10.2.2": "^11.0.4",
-    "minimatch@npm:^10.2.4": "^11.0.4",
-    "minimatch@npm:^10.2.6": "^11.0.4",
+    "minimatch@npm:^10.2.2": "^11.0.12",
+    "minimatch@npm:^10.2.4": "^11.0.12",
+    "minimatch@npm:^10.2.6": "^11.0.12",
     "nanoid": "^6.0.1",
     "picomatch@npm:^2": "^2.3.14",
     "picomatch@npm:^4": "^4.0.5",
@@ -85,7 +85,7 @@
     "qs": "^6.15.3",
     "serialize-javascript": "^7.1.4",
     "svgo": "^4.1.0",
-    "tar": "^8.1.4",
+    "tar": "^8.1.7",
     "terser": "^5.51.4",
     "undici": "^7.30.1"
   }

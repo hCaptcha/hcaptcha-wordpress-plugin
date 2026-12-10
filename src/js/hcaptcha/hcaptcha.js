@@ -4,7 +4,7 @@
 
 /* global hcaptcha, HCaptchaMainObject */
 
-import { getFormSelector } from './form-selector';
+import { getFormSelector, getSubmitButtonSelector } from './form-selector';
 
 /**
  * @param form.submitButtonElement
@@ -657,13 +657,7 @@ class HCaptcha {
 	 */
 	bindEvents( el = null ) {
 		this.formSelector = getFormSelector();
-		this.submitButtonSelector = wp.hooks.applyFilters(
-			'hcaptcha.submitButtonSelector',
-			'*[type="submit"]:not(.quform-default-submit), #check_config' +
-			', button[type="button"].ff-btn, a.et_pb_newsletter_button.et_pb_button' +
-			', .forminator-button-submit, .frm_button_submit, a.sdm_download' +
-			', .uagb-forms-main-submit-button', // Spectra.
-		);
+		this.submitButtonSelector = getSubmitButtonSelector();
 		this.responseSelector = 'textarea[name="h-captcha-response"]';
 
 		this.getForms().map( ( formElement ) => {

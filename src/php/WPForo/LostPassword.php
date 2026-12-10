@@ -45,10 +45,8 @@ class LostPassword {
 	 * @return void
 	 */
 	public function verify( $errors ): void {
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing
-		$action = isset( $_POST['wpfaction'] ) ? sanitize_key( wp_unslash( $_POST['wpfaction'] ) ) : '';
-
-		if ( 'lostpassword' !== $action ) {
+		// wpForo routes wpfaction from POST and GET, so check the dispatched action instead.
+		if ( ! doing_action( 'wpforo_action_lostpassword' ) ) {
 			return;
 		}
 

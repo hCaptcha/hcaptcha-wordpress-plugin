@@ -277,13 +277,16 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
-	 * Native reCAPTCHA widget markup is removed from protected MetForm forms.
+	 * Native reCAPTCHA widget markup is replaced with the empty response field MetForm requires.
 	 */
 	public function test_hide_other_captcha_widget(): void {
 		$widget = Mockery::mock( Widget_Base::class );
 		$widget->shouldReceive( 'get_name' )->once()->andReturn( 'mf-recaptcha' );
 
-		self::assertSame( '', ( new Form() )->add_hcaptcha( '<div class="g-recaptcha"></div>', $widget ) );
+		self::assertSame(
+			'<input type="hidden" name="g-recaptcha-response" value="" />',
+			( new Form() )->add_hcaptcha( '<div class="g-recaptcha"></div>', $widget )
+		);
 	}
 
 	/**

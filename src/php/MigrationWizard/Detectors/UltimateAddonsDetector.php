@@ -53,49 +53,50 @@ class UltimateAddonsDetector extends AbstractDetector {
 			return [];
 		}
 
+		$found = false;
+
 		// The Elementor data index narrows the scan to posts containing this widget.
-		$post_ids = get_posts(
+		$this->each_post(
 			[
-				'post_type'      => 'any',
-				'post_status'    => [ 'publish', 'private' ],
-				'posts_per_page' => -1,
-				'fields'         => 'ids',
-				'no_found_rows'  => true,
+				'post_type'   => 'any',
+				'post_status' => [ 'publish', 'private' ],
 				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
-				'meta_query'     => [
+				'meta_query'  => [
 					[
 						'key'     => '_elementor_data',
 						'value'   => 'uael-registration-form',
 						'compare' => 'LIKE',
 					],
 				],
-			]
+			],
+			function ( int $post_id ) use ( &$found ): bool {
+				$data = get_post_meta( $post_id, '_elementor_data', true );
+
+				try {
+					$decoded_data = is_string( $data ) ? json_decode( $data, true, 512, JSON_THROW_ON_ERROR ) : null;
+				} catch ( JsonException $e ) {
+					$decoded_data = null;
+				}
+
+				$found = is_array( $decoded_data ) && $this->has_recaptcha_field( $decoded_data );
+
+				return $found;
+			},
+			true
 		);
 
-		foreach ( $post_ids as $post_id ) {
-			$data = get_post_meta( (int) $post_id, '_elementor_data', true );
-
-			try {
-				$decoded_data = json_decode( $data, true, 512, JSON_THROW_ON_ERROR );
-			} catch ( JsonException $e ) {
-				$decoded_data = null;
-			}
-
-			$data = is_string( $data ) ? $decoded_data : null;
-
-			if ( is_array( $data ) && $this->has_recaptcha_field( $data ) ) {
-				return [
-					$this->build_result(
-						'recaptcha',
-						'ultimate_addons_register',
-						DetectionResult::CONFIDENCE_HIGH,
-						'Disable the Ultimate Addons reCAPTCHA field after verifying hCaptcha on the registration form.'
-					),
-				];
-			}
+		if ( ! $found ) {
+			return [];
 		}
 
-		return [];
+		return [
+			$this->build_result(
+				'recaptcha',
+				'ultimate_addons_register',
+				DetectionResult::CONFIDENCE_HIGH,
+				'Disable the Ultimate Addons reCAPTCHA field after verifying hCaptcha on the registration form.'
+			),
+		];
 	}
 
 	/**

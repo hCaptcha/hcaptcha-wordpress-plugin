@@ -263,11 +263,16 @@ class Form {
 	/**
 	 * Remove competing CAPTCHA fields before Forminator builds its validation data.
 	 *
+	 * Forminator applies this filter right after it records the form's CAPTCHA field, both
+	 * on submission and on its PayPal and Stripe payment requests.
+	 *
 	 * @param array|mixed  $data   Prepared submission data.
 	 * @param object|mixed $module Forminator form model.
 	 * @return array|mixed
 	 */
 	public function remove_other_captcha_fields( $data, $module ) {
+		$this->clear_other_captcha_settings();
+
 		if ( ! is_object( $module ) || ! isset( $module->fields ) || ! is_array( $module->fields ) ) {
 			return $data;
 		}
@@ -283,6 +288,26 @@ class Form {
 		}
 
 		return $data;
+	}
+
+	/**
+	 * Stop Forminator from checking a competing CAPTCHA that hCaptcha replaced.
+	 *
+	 * Forminator records the settings of the form's CAPTCHA field and later checks its
+	 * token. The field is not rendered, so the token is always missing.
+	 *
+	 * @return void
+	 */
+	private function clear_other_captcha_settings(): void {
+		if ( ! class_exists( 'Forminator_Front_Action', false ) ) {
+			return;
+		}
+
+		$captcha_settings = Forminator_Front_Action::$info['captcha_settings'] ?? [];
+
+		if ( is_array( $captcha_settings ) && $this->is_other_captcha_field( $captcha_settings ) ) {
+			Forminator_Front_Action::$info['captcha_settings'] = [];
+		}
 	}
 
 	/**

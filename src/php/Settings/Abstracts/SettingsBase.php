@@ -39,6 +39,11 @@ abstract class SettingsBase {
 	public const NETWORK_WIDE = '_network_wide';
 
 	/**
+	 * Suffix of the submitted flag that removes a saved removable sensitive value.
+	 */
+	public const REMOVE_SUFFIX = '__remove';
+
+	/**
 	 * Pages mode.
 	 */
 	public const MODE_PAGES = 'pages';
@@ -1043,6 +1048,8 @@ abstract class SettingsBase {
 			$one_pass_ignore = 'true';
 		}
 
+		$saved_value = $value;
+
 		if ( ! empty( $arguments['sensitive'] ) ) {
 			$placeholder = empty( $value ) ? '' : $placeholder;
 			$value       = '';
@@ -1064,6 +1071,16 @@ abstract class SettingsBase {
 			esc_attr( $lp_ignore ),
 			esc_attr( $one_pass_ignore )
 		);
+
+		// A blank sensitive field keeps its saved value, so removal needs its own control.
+		if ( ! empty( $arguments['sensitive'] ) && ! empty( $arguments['removable'] ) && ! empty( $saved_value ) ) {
+			printf(
+				'<label class="kagg-remove-sensitive"><input type="checkbox" name="%1$s[%2$s]" value="1" /> %3$s</label>',
+				esc_attr( $this->option_name() ),
+				esc_attr( $arguments['field_id'] . self::REMOVE_SUFFIX ),
+				esc_html__( 'Remove the saved key', 'hcaptcha-for-forms-and-more' )
+			);
+		}
 	}
 
 	/**
@@ -1508,6 +1525,7 @@ abstract class SettingsBase {
 				'placeholder'  => '',
 				'supplemental' => '',
 				'sensitive'    => false,
+				'removable'    => false,
 				'type'         => '',
 				'text'         => '',
 				'data'         => [],
@@ -1876,7 +1894,14 @@ abstract class SettingsBase {
 				continue;
 			}
 
-			if (
+			$remove_key = $key . self::REMOVE_SUFFIX;
+			$remove     = ! empty( $form_field['sensitive'] ) && ! empty( $form_field['removable'] ) && ! empty( $value[ $remove_key ] );
+
+			unset( $value[ $remove_key ] );
+
+			if ( $remove ) {
+				$value[ $key ] = '';
+			} elseif (
 				! empty( $form_field['sensitive'] ) &&
 				array_key_exists( $key, $active_value ) &&
 				'' === ( $value[ $key ] ?? '' )

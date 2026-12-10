@@ -558,9 +558,9 @@ class SignupDispatchTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
-	 * Automatic verification and the native guard share one genuine single-use timing proof.
+	 * The native guard consumes a genuine single-use timing proof without URL registration.
 	 */
-	public function test_registered_signup_reuses_genuine_timing_proof(): void {
+	public function test_native_signup_consumes_genuine_timing_proof(): void {
 		$payload                         = $this->prepare_payload();
 		$settings                        = (array) get_option( 'hcaptcha_settings', [] );
 		$settings['set_min_submit_time'] = 'on';
@@ -610,7 +610,7 @@ class SignupDispatchTest extends HCaptchaPluginWPTestCase {
 			self::assertSame( 'success', $result['status'] );
 			self::assertCount( 1, $this->contacts );
 			self::assertSame( 1, $this->remote_calls );
-			self::assertSame( [ -PHP_INT_MAX, 9 ], array_values( array_unique( array_column( $verification_checks, 'priority' ) ) ) );
+			self::assertSame( [ 9 ], array_values( array_unique( array_column( $verification_checks, 'priority' ) ) ) );
 			self::assertSame( array_fill( 0, count( $verification_checks ), null ), array_column( $verification_checks, 'result' ) );
 			self::assertSame( [ true ], $timing_checks );
 			self::assertSame( [], (array) get_option( FormSubmitTimeStore::REGISTRY_OPTION, [] ) );

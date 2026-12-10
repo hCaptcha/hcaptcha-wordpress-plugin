@@ -69,6 +69,18 @@ class CheckoutTest extends HCaptchaWPTestCase {
 		self::assertStringContainsString( 'h-captcha', $output );
 	}
 
+	/** Classic checkout fires both hooks in one form. */
+	public function test_classic_checkout_renders_one_honeypot_signature(): void {
+		new Checkout();
+
+		ob_start();
+		do_action( 'edd_purchase_form_before_submit' );
+		do_action( 'edd_checkout_form_bottom' );
+		$output = (string) ob_get_clean();
+
+		self::assertSame( 1, substr_count( $output, 'name="hcap_hp_sig"' ) );
+	}
+
 	/**
 	 * Test a filled honeypot blocks checkout.
 	 *

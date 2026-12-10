@@ -48,6 +48,17 @@ class RegisterTest extends HCaptchaPluginWPTestCase {
 	protected static bool $force_plugin_load_hooks = true;
 
 	/**
+	 * Tear down the test.
+	 *
+	 * @return void
+	 */
+	public function tearDown(): void {
+		unset( $_GET['action'] );
+
+		parent::tearDown();
+	}
+
+	/**
 	 * Test init_hooks().
 	 *
 	 * @return void
@@ -191,6 +202,7 @@ HTML;
 
 		$this->prepare_verify_post( 'hcaptcha_bbp_register_nonce', 'hcaptcha_bbp_register' );
 		$this->prepare_widget_id();
+		$this->on_wp_login_register();
 
 		$subject = new Register();
 
@@ -216,6 +228,7 @@ HTML;
 
 		$this->prepare_verify_post( 'hcaptcha_bbp_register_nonce', 'hcaptcha_bbp_register', false );
 		$this->prepare_widget_id();
+		$this->on_wp_login_register();
 
 		self::assertEquals( $expected, $subject->verify( $errors, $sanitized_user_login, $user_email ) );
 	}
@@ -227,6 +240,7 @@ HTML;
 		$errors = new WP_Error();
 
 		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = 'invalid';
+		$this->on_wp_login_register();
 
 		$result = ( new Register() )->verify( $errors, '', '' );
 
@@ -244,6 +258,7 @@ HTML;
 		$subject = new Register();
 
 		new WPRegister();
+		$this->on_wp_login_register();
 
 		$_POST['action']                       = 'register';
 		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
@@ -255,6 +270,39 @@ HTML;
 
 		self::assertSame( $errors, $subject->verify( $errors, '', '' ) );
 		self::assertSame( [ 'some code' ], $errors->get_error_codes() );
+	}
+
+	/**
+	 * Registration forms of other plugins that run registration_errors are left to their verifiers.
+	 *
+	 * @return void
+	 */
+	public function test_verify_skips_other_registration_forms(): void {
+		$errors = new WP_Error( 'some code', 'some message' );
+
+		$_POST['wpdm_reg']                     = [ 'user_login' => 'login' ];
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+			[
+				'source'  => [ 'download-manager/download-manager.php' ],
+				'form_id' => 'register',
+			]
+		);
+
+		$result = ( new Register() )->verify( $errors, 'login', 'login@example.com' );
+
+		self::assertSame( $errors, $result );
+		self::assertSame( [ 'some code' ], $result->get_error_codes() );
+	}
+
+	/**
+	 * Serve a registration from wp-login.php, where the bbPress form posts.
+	 *
+	 * @return void
+	 */
+	private function on_wp_login_register(): void {
+		$GLOBALS['pagenow'] = 'wp-login.php'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+
+		$_GET['action'] = 'register';
 	}
 
 	/**

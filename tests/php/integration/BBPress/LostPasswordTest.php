@@ -8,6 +8,7 @@
 namespace HCaptcha\Tests\Integration\BBPress;
 
 use HCaptcha\BBPress\LostPassword;
+use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use ReflectionMethod;
 
@@ -88,6 +89,37 @@ class LostPasswordTest extends HCaptchaPluginWPTestCase {
 		self::assertFalse( $method->invoke( $subject ) );
 
 		unset( $_GET['action'] );
+	}
+
+	/**
+	 * The bbPress widget ID claims only lost password requests posted to wp-login.php.
+	 */
+	public function test_claims_only_wp_login_requests(): void {
+		$subject = new LostPassword();
+		$id      = [
+			'source'  => HCaptcha::get_class_source( LostPassword::class ),
+			'form_id' => 'lost_password',
+		];
+
+		// A WooCommerce lost password form submitted with the copied bbPress widget ID.
+		$_POST['wc_reset_password'] = 'true';
+
+		self::assertSame( '', $subject->claim_request_owner( '', $id ) );
+
+		$GLOBALS['pagenow'] = 'wp-login.php'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$_GET['action'] = 'lostpassword';
+
+		try {
+			self::assertSame( LostPassword::class, $subject->claim_request_owner( '', $id ) );
+
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$_GET['action'] = 'retrievepassword';
+
+			self::assertSame( LostPassword::class, $subject->claim_request_owner( '', $id ) );
+		} finally {
+			unset( $_GET['action'] );
+		}
 	}
 
 	/**

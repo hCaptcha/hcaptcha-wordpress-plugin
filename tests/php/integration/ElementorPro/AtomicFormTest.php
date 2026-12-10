@@ -20,6 +20,7 @@ use HCaptcha\ElementorPro\HCaptchaHandler;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Settings\General;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
+use RuntimeException;
 use function hcap_get_error_messages;
 
 /**
@@ -240,6 +241,92 @@ class AtomicFormTest extends HCaptchaPluginWPTestCase {
 		);
 
 		unset( $_POST['form_id'] );
+	}
+
+	/**
+	 * A spam result or translation returned as null by another filter passes through.
+	 *
+	 * @return void
+	 */
+	public function test_filters_accept_null(): void {
+		$subject = new AtomicForm();
+
+		self::assertFalse( $subject->spam_check( null, [], [], 0 ) );
+		self::assertSame( '', $subject->replace_spam_message( null, 'Other message' ) );
+	}
+
+	/**
+	 * A submission with files is rejected before Elementor stores the uploads.
+	 *
+	 * @return void
+	 */
+	public function test_verify_before_uploads_rejects_missing_proof(): void {
+		$post_id = $this->create_protected_form();
+
+		add_filter( 'hcap_site_key', static fn() => General::MODE_TEST_PUBLISHER_SITE_KEY );
+		add_filter( 'hcap_secret_key', static fn() => General::MODE_TEST_SECRET_KEY );
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter(
+			'wp_die_ajax_handler',
+			static function () {
+				return static function () {
+					throw new RuntimeException( 'wp_die' );
+				};
+			}
+		);
+
+		$_POST['post_id']     = (string) $post_id;
+		$_POST['form_id']     = 'form-1';
+		$_POST['form_fields'] = [
+			[
+				'id'    => 'name',
+				'type'  => 'text',
+				'value' => 'Jane',
+			],
+		];
+		$_FILES               = [ 'form_fields' => [ 'name' => [ 'file.txt' ] ] ];
+		$subject              = new AtomicForm();
+
+		ob_start();
+
+		try {
+			$subject->verify_before_uploads();
+			self::fail( 'The submission was not rejected.' );
+		} catch ( RuntimeException $e ) {
+			self::assertSame( 'wp_die', $e->getMessage() );
+		} finally {
+			$output = (string) ob_get_clean();
+			unset( $_POST['post_id'], $_POST['form_id'], $_POST['form_fields'] );
+			$_FILES = [];
+		}
+
+		self::assertSame(
+			[
+				'success' => false,
+				'data'    => [ 'message' => hcap_get_error_messages()['bad-signature'] ],
+			],
+			json_decode( $output, true )
+		);
+	}
+
+	/**
+	 * A submission without files is left to the spam check after Elementor's nonce check.
+	 *
+	 * @return void
+	 */
+	public function test_verify_before_uploads_skips_submission_without_files(): void {
+		$post_id = $this->create_protected_form();
+
+		$_POST['post_id'] = (string) $post_id;
+		$_POST['form_id'] = 'form-1';
+		$_FILES           = [];
+
+		ob_start();
+		( new AtomicForm() )->verify_before_uploads();
+
+		self::assertSame( '', ob_get_clean() );
+
+		unset( $_POST['post_id'], $_POST['form_id'] );
 	}
 
 	/**

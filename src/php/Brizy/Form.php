@@ -45,6 +45,18 @@ class Form extends Base {
 	protected const VERIFY_HOOK = 'brizy_form';
 
 	/**
+	 * Post meta key of the Brizy project.
+	 */
+	private const PROJECT_META_KEY = 'brizy-project';
+
+	/**
+	 * Native reCAPTCHA accounts hidden in this request.
+	 *
+	 * @var array
+	 */
+	private array $hidden_accounts = [];
+
+	/**
 	 * Register native reCAPTCHA coordination.
 	 */
 	protected function init_hooks(): void {
@@ -92,21 +104,69 @@ class Form extends Base {
 			return;
 		}
 
+		$this->hide_recaptcha_accounts( $project );
+	}
+
+	/**
+	 * Hide the project's reCAPTCHA accounts and keep them in any project saved in this request.
+	 *
+	 * The project is shared by the whole request. If Brizy saves it, the saved accounts must
+	 * still include the native reCAPTCHA, or it would be lost for good.
+	 *
+	 * @param Brizy_Editor_Project|object $project Brizy project.
+	 *
+	 * @return void
+	 */
+	public function hide_recaptcha_accounts( $project ): void {
 		$accounts = $project->getAccounts();
 		if ( ! is_array( $accounts ) ) {
 			return;
 		}
 
-		$project->setAccounts(
-			array_values(
-				array_filter(
-					$accounts,
-					static function ( $account ): bool {
-						return ! is_array( $account ) || 'recaptcha' !== ( $account['group'] ?? '' );
-					}
-				)
-			)
-		);
+		$visible = [];
+		$hidden  = [];
+
+		foreach ( $accounts as $account ) {
+			if ( is_array( $account ) && 'recaptcha' === ( $account['group'] ?? '' ) ) {
+				$hidden[] = $account;
+			} else {
+				$visible[] = $account;
+			}
+		}
+
+		if ( ! $hidden ) {
+			return;
+		}
+
+		$this->hidden_accounts = $hidden;
+
+		add_filter( 'sanitize_post_meta_' . self::PROJECT_META_KEY, [ $this, 'restore_hidden_accounts' ] );
+		$project->setAccounts( $visible );
+	}
+
+	/**
+	 * Put the hidden reCAPTCHA accounts back into a project that Brizy saves.
+	 *
+	 * @param mixed $value Project storage being saved.
+	 *
+	 * @return mixed
+	 */
+	public function restore_hidden_accounts( $value ) {
+		if ( ! is_array( $value ) || ! array_key_exists( 'accounts', $value ) ) {
+			return $value;
+		}
+
+		$accounts = is_array( $value['accounts'] ) ? array_values( $value['accounts'] ) : [];
+
+		foreach ( $this->hidden_accounts as $account ) {
+			if ( ! in_array( $account, $accounts, true ) ) {
+				$accounts[] = $account;
+			}
+		}
+
+		$value['accounts'] = $accounts;
+
+		return $value;
 	}
 
 	/**

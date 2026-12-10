@@ -1,11 +1,11 @@
 // noinspection JSUnresolvedReference
 
 describe( 'admin native hCaptcha settings', () => {
-	const run = ( integrations, html ) => {
+	const run = ( integrations, html, noticeLabel = 'hCaptcha plugin is active' ) => {
 		document.body.innerHTML = html;
 		global.HCaptchaNativeSettingsObject = {
 			integrations,
-			noticeLabel: 'hCaptcha plugin is active',
+			noticeLabel,
 			noticeDescription: 'Use the <a href="/hcaptcha">General settings page</a>.',
 		};
 		document.dispatchEvent( new Event( 'DOMContentLoaded' ) );
@@ -39,6 +39,22 @@ describe( 'admin native hCaptcha settings', () => {
 
 		expect( document.getElementById( 'cr_captcha_site_key' ).readOnly ).toBe( false );
 		expect( document.querySelector( '.hcaptcha-native-settings-notice' ) ).toBeNull();
+	} );
+
+	test( 'shows the notice label as text', () => {
+		const label = 'hCaptcha <img src="x"> & "Plugin"';
+
+		run( { customerReviews: true }, `
+			<table><tbody>
+				<tr><td><select id="cr_captcha_type"><option value="hcaptcha" selected>hCaptcha</option></select></td></tr>
+				<tr><td><input id="cr_captcha_site_key" value="site"></td></tr>
+			</tbody></table>
+		`, label );
+
+		const notice = document.querySelector( '.hcaptcha-native-settings-notice' );
+
+		expect( notice.querySelector( 'img' ) ).toBeNull();
+		expect( notice.firstElementChild.textContent ).toBe( label );
 	} );
 
 	test( 'locks Job Openings hCaptcha keys and failure message', () => {

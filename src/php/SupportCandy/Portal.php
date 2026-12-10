@@ -46,16 +46,18 @@ class Portal {
 	/**
 	 * Load widgets for the SupportCandy portal.
 	 *
-	 * @param string $hook Current admin page hook, when in the dashboard.
+	 * @param string|mixed $hook Current admin page hook, when in the dashboard.
 	 *
 	 * @return void
 	 */
-	public function enqueue_scripts( string $hook = '' ): void {
+	public function enqueue_scripts( $hook = '' ): void {
+		$hook = (string) $hook;
+
 		if ( ! class_exists( WPSC_Functions::class ) ) {
 			return;
 		}
 
-		if ( is_admin() ? false === strpos( $hook, 'wpsc-' ) : ! WPSC_Functions::is_load_scripts_page() ) {
+		if ( is_admin() ? false === strpos( $hook, 'wpsc-' ) : ! $this->is_scripts_page() ) {
 			return;
 		}
 
@@ -80,6 +82,29 @@ class Portal {
 		$min = hcap_min_suffix();
 		wp_enqueue_script( self::HANDLE, HCAPTCHA_URL . "/assets/js/hcaptcha-support-candy-portal$min.js", [ 'jquery', 'hcaptcha', 'wp-hooks' ], HCAPTCHA_VERSION, true );
 		wp_localize_script( self::HANDLE, 'HCaptchaSupportCandyPortal', [ 'widgets' => $widgets ] );
+	}
+
+	/**
+	 * Whether SupportCandy loads its scripts on the current front-end page.
+	 *
+	 * @return bool
+	 */
+	private function is_scripts_page(): bool {
+		// SupportCandy 3.5.0 and older have no page setting and load their scripts on every page.
+		if ( ! $this->has_scripts_page_setting() ) {
+			return true;
+		}
+
+		return WPSC_Functions::is_load_scripts_page();
+	}
+
+	/**
+	 * Whether SupportCandy can tell the pages that load its scripts (SupportCandy 3.5.1 and newer).
+	 *
+	 * @return bool
+	 */
+	protected function has_scripts_page_setting(): bool {
+		return method_exists( WPSC_Functions::class, 'is_load_scripts_page' );
 	}
 
 	/** Verify before SupportCandy accepts a portal action. */

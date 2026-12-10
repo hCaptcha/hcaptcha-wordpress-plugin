@@ -107,6 +107,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		self::assertSame( 10, has_action( 'admin_enqueue_scripts', [ $subject, 'admin_enqueue_scripts' ] ) );
 
 		self::assertSame( 10, has_filter( 'forminator_field_markup', [ $subject, 'replace_hcaptcha_field' ] ) );
+		self::assertSame( 10, has_filter( 'forminator_prepared_data', [ $subject, 'remove_other_captcha_fields' ] ) );
 	}
 
 	/**
@@ -573,6 +574,46 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		self::assertSame( [], $subject->remove_other_captcha_fields( [], $module ) );
 		self::assertCount( 1, $module->fields );
 		self::assertSame( $hcaptcha, end( $module->fields )->raw );
+	}
+
+	/**
+	 * Forminator does not check the token of a competing CAPTCHA that hCaptcha replaced.
+	 *
+	 * @param string $provider Native CAPTCHA provider.
+	 * @param bool   $cleared  Whether the native CAPTCHA check is skipped.
+	 *
+	 * @dataProvider dp_test_clear_other_captcha_settings
+	 */
+	public function test_clear_other_captcha_settings( string $provider, bool $cleared ): void {
+		$subject  = new Form();
+		$settings = [
+			'type'             => 'captcha',
+			'element_id'       => 'captcha-1',
+			'captcha_provider' => $provider,
+		];
+		$previous = Forminator_Front_Action::$info['captcha_settings'] ?? [];
+
+		Forminator_Front_Action::$info['captcha_settings'] = $settings;
+
+		try {
+			self::assertSame( [ 'data' ], $subject->remove_other_captcha_fields( [ 'data' ], null ) );
+			self::assertSame( $cleared ? [] : $settings, Forminator_Front_Action::$info['captcha_settings'] );
+		} finally {
+			Forminator_Front_Action::$info['captcha_settings'] = $previous;
+		}
+	}
+
+	/**
+	 * Data provider for test_clear_other_captcha_settings().
+	 *
+	 * @return array
+	 */
+	public function dp_test_clear_other_captcha_settings(): array {
+		return [
+			'recaptcha' => [ 'recaptcha', true ],
+			'turnstile' => [ 'turnstile', true ],
+			'hcaptcha'  => [ 'hcaptcha', false ],
+		];
 	}
 
 	/**

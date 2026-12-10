@@ -43,8 +43,6 @@ class FrontendEventSubmission {
 	 * @return void
 	 */
 	public function add_hcaptcha( object $post ): void {
-		add_filter( 'hcap_delay_api_event', '__return_true' );
-
 		wp_enqueue_script(
 			'hcaptcha-mec-fes',
 			constant( 'HCAPTCHA_URL' ) . '/assets/js/hcaptcha-mec-fes' . hcap_min_suffix() . '.js',

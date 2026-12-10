@@ -286,7 +286,12 @@ HTML;
 <!-- /wp:group -->
 HTML;
 
-		$post_id = wp_insert_post( [ 'post_content' => $post_content ] );
+		$post_id = wp_insert_post(
+			[
+				'post_content' => $post_content,
+				'post_status'  => 'publish',
+			]
+		);
 
 		$spectra_nonce      = wp_create_nonce( 'uagb_forms_ajax_nonce' );
 		$_POST['post_id']   = $post_id;
@@ -855,7 +860,7 @@ HTML;
 		} finally {
 			remove_filter( 'pre_wp_mail', $mail_capture, PHP_INT_MAX );
 		}
-		self::assertContains( 'From: Email <' . $email . '>', $native_headers );
+		self::assertContains( 'Reply-To: ' . $email, $native_headers );
 
 		$api_result     = 'verification did not run';
 		$policy_emails  = [];

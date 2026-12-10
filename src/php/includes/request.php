@@ -81,6 +81,39 @@ function hcap_filter_address_headers( array $address_headers, string $remote_add
 }
 
 /**
+ * Get the client address from a trusted address header.
+ *
+ * A proxy appends the address it received the request from, so the last entry of a
+ * chain is the one the trusted proxy added. Earlier entries come from the client and
+ * cannot be trusted, for example to match the IP allowlist.
+ *
+ * @param string $header Header name in $_SERVER.
+ * @param string $value  Header value.
+ *
+ * @return string
+ */
+function hcap_get_header_client_ip( string $header, string $value ): string {
+	$entries = array_values( array_filter( array_map( 'trim', explode( ',', $value ) ), 'strlen' ) );
+	$entry   = (string) end( $entries );
+
+	// The RFC 7239 Forwarded header keeps the address in its "for" parameter.
+	if ( 'HTTP_FORWARDED' === $header && preg_match( '/(?:^|;)\s*for\s*=\s*"?([^";]+)"?/i', $entry, $matches ) ) {
+		$entry = trim( $matches[1] );
+	}
+
+	// Remove the port from "[IPv6]:port" and "IPv4:port".
+	if ( preg_match( '/^\[([^\]]+)](?::\d+)?$/', $entry, $matches ) ) {
+		return $matches[1];
+	}
+
+	if ( preg_match( '/^(\d{1,3}(?:\.\d{1,3}){3}):\d+$/', $entry, $matches ) ) {
+		return $matches[1];
+	}
+
+	return $entry;
+}
+
+/**
  * Determines the user's actual IP address and attempts to partially
  * anonymize an IP address by converting it to a network ID.
  *
@@ -111,26 +144,27 @@ function hcap_get_user_ip( bool $filter_out_local = true ) {
 	$address_headers   = array_values( array_unique( $address_headers ) );
 
 	foreach ( $address_headers as $header ) {
-		if ( ! array_key_exists( $header, $_SERVER ) ) {
+		if ( ! array_key_exists( $header, $_SERVER ) || ! is_string( $_SERVER[ $header ] ) ) {
 			continue;
 		}
 
-		/*
-		 * A chain cannot be attributed to a client without trusted proxy-hop data.
-		 * Reject it so a client-supplied address cannot match the IP allowlist and disable hCaptcha.
-		 */
-		$address_chain = explode(
-			',',
-			filter_var( wp_unslash( $_SERVER[ $header ] ), FILTER_SANITIZE_FULL_SPECIAL_CHARS )
-		);
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Only a validated IP address is used.
+		$value = wp_unslash( $_SERVER[ $header ] );
 
-		if ( 1 !== count( $address_chain ) ) {
+		if ( 'REMOTE_ADDR' === $header ) {
+			$ip = trim( $value );
+
 			break;
 		}
 
-		$ip = trim( $address_chain[0] );
+		$candidate = hcap_get_header_client_ip( $header, $value );
 
-		break;
+		// An unusable trusted header falls back to the next source and finally to REMOTE_ADDR.
+		if ( false !== filter_var( $candidate, FILTER_VALIDATE_IP ) ) {
+			$ip = $candidate;
+
+			break;
+		}
 	}
 
 	// Filter out local addresses.

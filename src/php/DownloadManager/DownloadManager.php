@@ -47,12 +47,14 @@ class DownloadManager {
 	/**
 	 * Add hCaptcha to the download controls used by this package template.
 	 *
-	 * @param array  $vars     Package template variables.
-	 * @param string $template Template markup with unresolved tags.
+	 * @param array|mixed $vars     Package template variables.
+	 * @param string      $template Template markup with unresolved tags.
 	 *
 	 * @return array
 	 */
-	public function filter_template_vars( array $vars, string $template ): array {
+	public function filter_template_vars( $vars, string $template ): array {
+		$vars = (array) $vars;
+
 		foreach ( [ 'download_link', 'download_link_extended', 'download_link_popup' ] as $tag ) {
 			if ( isset( $vars[ $tag ] ) && false !== strpos( $template, '[' . $tag . ']' ) ) {
 				$vars[ $tag ] = $this->add_hcaptcha( $vars[ $tag ], $vars );
@@ -65,12 +67,13 @@ class DownloadManager {
 	/**
 	 * Turn a native download link into a package-specific POST form.
 	 *
-	 * @param string $link Native download control.
-	 * @param array  $vars Package data.
+	 * @param string|mixed $link Native download control.
+	 * @param array        $vars Package data.
 	 *
 	 * @return string
 	 */
-	public function add_hcaptcha( string $link, array $vars ): string {
+	public function add_hcaptcha( $link, array $vars ): string {
+		$link       = (string) $link;
 		$package_id = $this->get_package_id( $vars );
 
 		if ( ! $package_id || false === strpos( $link, 'wpdm-download-link' ) ) {

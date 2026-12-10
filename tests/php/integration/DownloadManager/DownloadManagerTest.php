@@ -124,6 +124,16 @@ class DownloadManagerTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * Template variables and links returned as null by another filter pass through.
+	 */
+	public function test_filters_accept_null(): void {
+		$subject = new DownloadManager();
+
+		self::assertSame( [], $subject->filter_template_vars( null, '[download_link]' ) );
+		self::assertSame( '', $subject->add_hcaptcha( null, [ 'ID' => 12 ] ) );
+	}
+
+	/**
 	 * The signed widget follows native package data even when the URL contains a different ID.
 	 */
 	public function test_add_hcaptcha_uses_native_package_id(): void {

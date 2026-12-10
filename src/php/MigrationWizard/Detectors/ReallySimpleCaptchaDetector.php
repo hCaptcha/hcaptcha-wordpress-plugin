@@ -47,33 +47,33 @@ class ReallySimpleCaptchaDetector extends AbstractDetector {
 	 * @return DetectionResult[]
 	 */
 	public function detect(): array {
-		$form_ids = get_posts(
+		$found = false;
+
+		$this->each_post(
 			[
-				'post_type'      => 'wpcf7_contact_form',
-				'post_status'    => [ 'publish', 'private' ],
-				'posts_per_page' => -1,
-				'fields'         => 'ids',
-				'no_found_rows'  => true,
-			]
+				'post_type'   => 'wpcf7_contact_form',
+				'post_status' => [ 'publish', 'private' ],
+			],
+			static function ( int $form_id ) use ( &$found ): bool {
+				$form  = get_post_meta( $form_id, '_form', true );
+				$found = is_string( $form ) && false !== strpos( $form, '[captchac' ) && false !== strpos( $form, '[captchar' );
+
+				return $found;
+			},
+			true
 		);
 
-		foreach ( $form_ids as $form_id ) {
-			$form = get_post_meta( (int) $form_id, '_form', true );
-
-			if ( ! is_string( $form ) || false === strpos( $form, '[captchac' ) || false === strpos( $form, '[captchar' ) ) {
-				continue;
-			}
-
-			return [
-				$this->build_result(
-					'really_simple_captcha',
-					'cf7_replace_rsc',
-					DetectionResult::CONFIDENCE_HIGH,
-					'Contact Form 7 contains Really Simple CAPTCHA tags. Check each form after replacement.'
-				),
-			];
+		if ( ! $found ) {
+			return [];
 		}
 
-		return [];
+		return [
+			$this->build_result(
+				'really_simple_captcha',
+				'cf7_replace_rsc',
+				DetectionResult::CONFIDENCE_HIGH,
+				'Contact Form 7 contains Really Simple CAPTCHA tags. Check each form after replacement.'
+			),
+		];
 	}
 }

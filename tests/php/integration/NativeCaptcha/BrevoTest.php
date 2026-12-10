@@ -34,6 +34,19 @@ class BrevoTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * A null query from a failed wpdb::prepare() reaches WordPress's empty-query check.
+	 */
+	public function test_null_query_passes_through(): void {
+		global $wpdb;
+
+		$subject = new Brevo();
+
+		self::assertSame( '', $subject->filter_form_query( null ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- Run the query filter as wpdb does.
+		self::assertFalse( $wpdb->query( null ) );
+	}
+
+	/**
 	 * Duplicate SQL aliases expose the disabled value to Brevo's array fetch.
 	 */
 	public function test_disabled_alias_overrides_original_column(): void {

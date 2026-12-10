@@ -288,6 +288,172 @@ describe( 'FormInteraction', () => {
 		expect( listener ).toHaveBeenCalledTimes( 1 );
 	} );
 
+	test( 'replays the first submit button activation after widget binding', async () => {
+		const form = document.getElementById( 'loginform' );
+		const button = document.createElement( 'button' );
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		button.type = 'submit';
+		button.name = 'wp-submit';
+		form.append( button );
+		form.addEventListener( 'submit', submit );
+		app.init();
+
+		button.dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+		button.click();
+		button.click();
+
+		expect( listener ).toHaveBeenCalledTimes( 1 );
+		expect( submit ).not.toHaveBeenCalled();
+
+		document.dispatchEvent( new CustomEvent( 'hCaptchaLoaded' ) );
+		await Promise.resolve();
+
+		expect( submit ).toHaveBeenCalledTimes( 1 );
+		expect( submit.mock.calls[ 0 ][ 0 ].submitter ).toBe( button );
+	} );
+
+	test( 'replays a held submission when the API script fails', async () => {
+		const form = document.getElementById( 'loginform' );
+		const button = document.createElement( 'button' );
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		const script = document.createElement( 'script' );
+		button.type = 'submit';
+		form.append( button );
+		form.addEventListener( 'submit', submit );
+		app.init();
+
+		button.dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+		button.click();
+
+		expect( submit ).not.toHaveBeenCalled();
+
+		script.src = 'https://js.hcaptcha.com/1/api.js?onload=hCaptchaOnLoad&render=explicit';
+		document.head.append( script );
+		script.dispatchEvent( new Event( 'error' ) );
+		await Promise.resolve();
+
+		expect( submit ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'drops a held submission and releases the form when the API is too slow', async () => {
+		jest.useFakeTimers( { doNotFake: [ 'queueMicrotask' ] } );
+
+		const form = document.getElementById( 'loginform' );
+		const button = document.createElement( 'button' );
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		button.type = 'submit';
+		form.append( button );
+		form.addEventListener( 'submit', submit );
+
+		try {
+			app.init();
+
+			button.dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+			button.click();
+			jest.advanceTimersByTime( 10000 );
+			await Promise.resolve();
+
+			// Sending it now would reach the server without a token.
+			expect( submit ).not.toHaveBeenCalled();
+
+			// A late API load does not replay it either.
+			document.dispatchEvent( new CustomEvent( 'hCaptchaLoaded' ) );
+			await Promise.resolve();
+
+			expect( submit ).not.toHaveBeenCalled();
+
+			// The next activation is no longer held.
+			button.click();
+
+			expect( submit ).toHaveBeenCalledTimes( 1 );
+			expect( listener ).toHaveBeenCalledTimes( 1 );
+		} finally {
+			jest.useRealTimers();
+		}
+	} );
+
+	test( 'removes its listeners without relying on AbortSignal', () => {
+		const add = jest.spyOn( document, 'addEventListener' );
+		const remove = jest.spyOn( document, 'removeEventListener' );
+
+		try {
+			app.init();
+
+			const added = add.mock.calls.slice();
+
+			app.destroy();
+
+			expect( added.length ).toBeGreaterThan( 0 );
+			expect( added.some( ( call ) => call[ 2 ]?.signal ) ).toBe( false );
+			expect( remove ).toHaveBeenCalledTimes( added.length );
+			added.forEach( ( [ type, handler, options ] ) => {
+				expect( remove ).toHaveBeenCalledWith( type, handler, options );
+			} );
+		} finally {
+			add.mockRestore();
+			remove.mockRestore();
+		}
+	} );
+
+	test( 'stops holding submissions after destroy, even if a listener stays attached', () => {
+		const form = document.getElementById( 'loginform' );
+		const button = document.createElement( 'button' );
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		const remove = jest.spyOn( document, 'removeEventListener' ).mockImplementation( () => {} );
+		button.type = 'submit';
+		form.append( button );
+		form.addEventListener( 'submit', submit );
+
+		try {
+			app.init();
+			app.destroy();
+			button.click();
+
+			expect( submit ).toHaveBeenCalledTimes( 1 );
+			expect( listener ).not.toHaveBeenCalled();
+		} finally {
+			remove.mockRestore();
+			app.init();
+			app.destroy();
+		}
+	} );
+
+	test( 'ignores errors of other scripts while the API loads', async () => {
+		const form = document.getElementById( 'loginform' );
+		const button = document.createElement( 'button' );
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		const script = document.createElement( 'script' );
+		button.type = 'submit';
+		form.append( button );
+		form.addEventListener( 'submit', submit );
+		script.src = 'https://example.com/other.js';
+		document.head.append( script );
+		app.init();
+
+		button.dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+		button.click();
+		script.dispatchEvent( new Event( 'error' ) );
+		await Promise.resolve();
+
+		expect( submit ).not.toHaveBeenCalled();
+	} );
+
+	test( 'loads when the page itself is shown in a same-origin iframe', () => {
+		const parentFrame = document.implementation.createHTMLDocument( 'parent' ).createElement( 'iframe' );
+
+		Object.defineProperty( window, 'frameElement', { value: parentFrame, configurable: true } );
+
+		try {
+			app.init();
+
+			document.querySelector( '#loginform input' ).dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+
+			expect( listener ).toHaveBeenCalledTimes( 1 );
+		} finally {
+			delete window.frameElement;
+		}
+	} );
+
 	test( 'ignores a form with only a widget identity field', () => {
 		app.init();
 		document.body.innerHTML = '<form><input name="email"><input type="hidden" class="h-captcha hcaptcha-widget-id"></form>';

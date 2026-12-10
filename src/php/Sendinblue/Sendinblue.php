@@ -92,7 +92,7 @@ class Sendinblue {
 		$args = [
 			'action' => self::ACTION,
 			'name'   => self::NONCE,
-			'auto'   => true,
+			'auto'   => false,
 			'id'     => [
 				'source'  => HCaptcha::get_class_source( static::class ),
 				'form_id' => $form_id,
@@ -106,13 +106,6 @@ class Sendinblue {
 			$hcaptcha . '$1',
 			(string) $output
 		);
-
-		/**
-		 * Register a form containing hCaptcha for auto-verification purposes.
-		 *
-		 * @param string $output HTML content.
-		 */
-		do_action( 'hcap_auto_verify_register', $output );
 
 		return $output;
 	}

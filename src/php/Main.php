@@ -39,6 +39,7 @@ use HCaptcha\DownloadManager\Login;
 use HCaptcha\DownloadManager\Register;
 use HCaptcha\ElementorPro\HCaptchaHandler;
 use HCaptcha\EventsManager\Booking;
+use HCaptcha\GiveWP\PayPalGrant;
 use HCaptcha\Helpers\FormSubmitTime;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Helpers\Install;
@@ -61,8 +62,10 @@ use HCaptcha\Settings\Settings;
 use HCaptcha\Settings\SystemInfo;
 use HCaptcha\Settings\Tools;
 use HCaptcha\Vendors\GeoIp2\Database\Reader;
+use HCaptcha\WC\OrderPayGrant;
 use HCaptcha\WCGermanized\ReturnRequest;
 use HCaptcha\WCWishlists\CreateList;
+use HCaptcha\Wordfence\LoginGrant;
 use Throwable;
 use WP_CLI;
 
@@ -79,41 +82,6 @@ class Main {
 	 * Built-in form interaction event.
 	 */
 	private const FORM_INTERACTION_EVENT = 'hCaptchaFormInteraction';
-
-	/**
-	 * Integration sources that load the API on form interaction by default.
-	 */
-	private const FORM_INTERACTION_SOURCES = [
-		'affiliates/affiliates.php',
-		'asgaros-forum/asgaros-forum.php',
-		'back-in-stock-notifier-for-woocommerce/cwginstocknotifier.php',
-		'brizy/brizy.php',
-		'classified-listing/classified-listing.php',
-		'content-protector/content-protector.php',
-		'customer-reviews-woocommerce/ivole.php',
-		'easy-digital-downloads/easy-digital-downloads.php',
-		'easy-login-woocommerce/xoo-el-main.php',
-		'email-subscribers-premium/email-subscribers-premium.php',
-		'email-subscribers/email-subscribers.php',
-		'events-manager/events-manager.php',
-		'html-forms/html-forms.php',
-		'learnpress/learnpress.php',
-		'memberpress/memberpress.php',
-		'profile-builder/index.php',
-		'quform/quform.php',
-		'sfwd-lms/sfwd_lms.php',
-		'simple-download-monitor/main.php',
-		'simple-membership/simple-wp-membership.php',
-		'subscriber/subscriber.php',
-		'supportcandy/supportcandy.php',
-		'theme-my-login/theme-my-login.php',
-		'userswp/userswp.php',
-		'woocommerce-germanized/woocommerce-germanized.php',
-		'woocommerce-wishlists/woocommerce-wishlists.php',
-		'wp-job-openings/wp-job-openings.php',
-		'wpdiscuz/class.WpdiscuzCore.php',
-		'wpforo/wpforo.php',
-	];
 
 	/**
 	 * WP hooks handle.
@@ -155,13 +123,6 @@ class Main {
 	 * @var boolean
 	 */
 	public bool $form_shown = false;
-
-	/**
-	 * Whether a protected form on this page requests interaction-based loading.
-	 *
-	 * @var bool
-	 */
-	private bool $form_interaction = false;
 
 	/**
 	 * We have the verification result of the hCaptcha widget.
@@ -226,6 +187,10 @@ class Main {
 	 * @return void
 	 */
 	public function init(): void {
+		add_action( LoginGrant::CLEANUP_HOOK, [ LoginGrant::class, 'cleanup' ] );
+		add_action( PayPalGrant::CLEANUP_HOOK, [ PayPalGrant::class, 'cleanup' ] );
+		add_action( OrderPayGrant::CLEANUP_HOOK, [ OrderPayGrant::class, 'cleanup' ] );
+
 		if ( ! Request::is_xml_rpc() ) {
 			$this->load( Install::class );
 			$this->load( Migrations::class );
@@ -305,6 +270,11 @@ class Main {
 			return;
 		}
 
+		// Action Scheduler also runs its queue from WP-Cron, so scheduled updates need their handlers there.
+		$this->load( MaxMindDb::class );
+		$this->load( DisposableEmail::class );
+		$this->load( Events::class );
+
 		if ( wp_doing_cron() ) {
 			$this->load_signup_guard();
 
@@ -313,10 +283,6 @@ class Main {
 
 		$this->load( PluginStats::class );
 		$this->load( AdminNotices::class );
-		$this->load( MaxMindDb::class );
-		$this->load( DisposableEmail::class );
-
-		$this->load( Events::class );
 		$this->load( Privacy::class );
 		$this->load( SupportModal::class );
 		$this->load( WhatsNew::class );
@@ -1174,75 +1140,23 @@ class Main {
 	}
 
 	/**
-	 * Enable form interaction when the integration supplies its form through AJAX.
-	 *
-	 * @return void
-	 */
-	public function enable_form_interaction(): void {
-		$this->form_interaction = true;
-	}
-
-	/**
-	 * Enable form interaction when a supported widget is rendered.
-	 *
-	 * @param array $id Validated widget identity.
-	 *
-	 * @return void
-	 */
-	public function register_form_interaction( array $id ): void {
-		if ( $this->form_interaction ) {
-			return;
-		}
-
-		if ( array_intersect( $id['source'], self::FORM_INTERACTION_SOURCES ) || $this->is_colorlib_form( $id ) ) {
-			$this->enable_form_interaction();
-		}
-	}
-
-	/**
-	 * Check whether Colorlib styles the native WordPress form being rendered.
-	 *
-	 * @param array $id Validated widget identity.
-	 *
-	 * @return bool
-	 */
-	private function is_colorlib_form( array $id ): bool {
-		if ( [ 'WordPress' ] !== $id['source'] || ! is_string( $id['form_id'] ) || ! did_action( 'login_head' ) ) {
-			return false;
-		}
-
-		$forms = [
-			'login'         => ColorlibCustomizer\Login::class,
-			'lost_password' => ColorlibCustomizer\LostPassword::class,
-			'register'      => ColorlibCustomizer\Register::class,
-		];
-		$class = $forms[ $id['form_id'] ] ?? '';
-
-		return null !== $this->get( $class );
-	}
-
-	/**
 	 * Get the delayed API event configuration.
 	 *
 	 * @return array{event: string, form_interaction: bool}
 	 */
 	private function get_delay_api_event_config(): array {
-		// Fluent Forms starts its conversational UI after the hCaptcha API loads.
-		$default = $this->form_interaction && ! did_action( 'fluentform/conversational_enqueue_assets' ) ? true : '';
-
 		/**
 		 * Filters event-based loading of the hCaptcha API script.
 		 *
 		 * Return true to use the built-in trigger for pointer and keyboard interaction with a protected form.
 		 * Return a non-empty string to wait for a custom browser event dispatched by external code.
-		 * Return false to use the existing API delay setting on pages that enable form interaction by default.
 		 *
 		 * When enabled, the delayed loader waits for the event on a document after hCaptchaBeforeAPI and
 		 * skips the default timer and user interaction listeners.
 		 *
 		 * @param bool|string $delay_api_event Whether to use built-in form interaction or a custom event name.
 		 */
-		$delay_api_event  = apply_filters( 'hcap_delay_api_event', $default );
+		$delay_api_event  = apply_filters( 'hcap_delay_api_event', '' );
 		$form_interaction = true === $delay_api_event;
 
 		return [

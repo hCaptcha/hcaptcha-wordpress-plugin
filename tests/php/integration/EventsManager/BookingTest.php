@@ -58,7 +58,7 @@ class BookingTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
-	 * Test the booking form enables interaction-based loading and contains honeypot fields.
+	 * Test the booking form uses the usual API delay and contains honeypot fields.
 	 *
 	 * @return void
 	 */
@@ -75,7 +75,7 @@ class BookingTest extends HCaptchaPluginWPTestCase {
 			'form_id' => 123,
 		];
 
-		self::assertStringContainsString( 'class="h-captcha hcaptcha-api-delayed"', $output );
+		self::assertStringContainsString( 'class="h-captcha"', $output );
 		self::assertStringContainsString( HCaptcha::widget_id_value( $id ), $output );
 		self::assertStringContainsString( 'name="hcap_hp_test"', $output );
 		self::assertStringContainsString( 'name="hcap_hp_sig"', $output );
@@ -85,8 +85,8 @@ class BookingTest extends HCaptchaPluginWPTestCase {
 		hcaptcha()->print_footer_scripts();
 		$scripts = (string) ob_get_clean();
 
-		self::assertStringContainsString( '"formInteractionEvent":"hCaptchaFormInteraction"', $scripts );
-		self::assertStringContainsString( 'const delayApiEvent="hCaptchaFormInteraction";', $scripts );
+		self::assertStringContainsString( 'api.js', $scripts );
+		self::assertStringNotContainsString( 'hCaptchaFormInteraction', $scripts );
 	}
 
 	/**

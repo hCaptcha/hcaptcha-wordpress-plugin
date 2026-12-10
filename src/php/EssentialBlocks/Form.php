@@ -75,10 +75,12 @@ class Form {
 	/**
 	 * Replace saved reCAPTCHA child blocks before their renderer enqueues scripts.
 	 *
-	 * @param array $block Parsed block.
+	 * @param array|mixed $block Parsed block.
 	 * @return array
 	 */
-	public function disable_native_recaptcha_block( array $block ): array {
+	public function disable_native_recaptcha_block( $block ): array {
+		$block = (array) $block;
+
 		if ( 'essential-blocks/form' === ( $block['blockName'] ?? '' ) ) {
 			$this->mask_recaptcha_children( $block['innerBlocks'] );
 		}

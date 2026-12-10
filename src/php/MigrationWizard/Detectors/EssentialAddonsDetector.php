@@ -55,31 +55,27 @@ class EssentialAddonsDetector extends AbstractDetector {
 			return [];
 		}
 
-		$documents = get_posts(
-			[
-				'post_type'      => 'any',
-				'post_status'    => [ 'publish', 'private' ],
-				'posts_per_page' => -1,
-				'fields'         => 'ids',
-				'meta_key'       => '_elementor_data', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Querying indexed meta keys only.
-			]
-		);
-
 		$found = [];
 
-		foreach ( $documents as $post_id ) {
-			try {
-				$data = json_decode( (string) get_post_meta( $post_id, '_elementor_data', true ), true, 512, JSON_THROW_ON_ERROR );
-			} catch ( JsonException $e ) {
-				$data = null;
-			}
+		$this->each_post(
+			[
+				'post_type'   => 'any',
+				'post_status' => [ 'publish', 'private' ],
+				'meta_key'    => '_elementor_data', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Querying indexed meta keys only.
+			],
+			function ( int $post_id ) use ( &$found ): void {
+				try {
+					$data = json_decode( (string) get_post_meta( $post_id, '_elementor_data', true ), true, 512, JSON_THROW_ON_ERROR );
+				} catch ( JsonException $e ) {
+					$data = null;
+				}
 
-			if ( ! is_array( $data ) ) {
-				continue;
-			}
-
-			$this->collect_widgets( $data, $found );
-		}
+				if ( is_array( $data ) ) {
+					$this->collect_widgets( $data, $found );
+				}
+			},
+			true
+		);
 
 		$results = [];
 

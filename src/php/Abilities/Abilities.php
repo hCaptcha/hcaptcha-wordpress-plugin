@@ -390,7 +390,7 @@ class Abilities {
 					'properties'           => [
 						'include_keys' => [
 							'type'        => 'boolean',
-							'description' => __( 'Include site and secret keys.', 'hcaptcha-for-forms-and-more' ),
+							'description' => __( 'Include site, secret, and MaxMind license keys.', 'hcaptcha-for-forms-and-more' ),
 							'default'     => false,
 						],
 					],
@@ -420,8 +420,9 @@ class Abilities {
 						'keys'     => [
 							'type'                 => 'object',
 							'properties'           => [
-								'site_key'   => [ 'type' => 'string' ],
-								'secret_key' => [ 'type' => 'string' ],
+								'site_key'    => [ 'type' => 'string' ],
+								'secret_key'  => [ 'type' => 'string' ],
+								'maxmind_key' => [ 'type' => 'string' ],
 							],
 							'required'             => [ 'site_key', 'secret_key' ],
 							'additionalProperties' => false,
@@ -465,7 +466,7 @@ class Abilities {
 						],
 						'allow_keys' => [
 							'type'        => 'boolean',
-							'description' => __( 'Allow importing keys block.', 'hcaptcha-for-forms-and-more' ),
+							'description' => __( 'Allow importing the keys block, the mode, and the Enterprise host settings.', 'hcaptcha-for-forms-and-more' ),
 							'default'     => false,
 						],
 						'dry_run'    => [

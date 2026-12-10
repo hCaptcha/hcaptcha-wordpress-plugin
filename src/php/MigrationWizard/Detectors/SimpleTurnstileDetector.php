@@ -48,7 +48,7 @@ class SimpleTurnstileDetector extends AbstractDetector {
 		'cfturnstile_woo_login'        => 'wc_login',
 		'cfturnstile_woo_register'     => 'wc_register',
 		'cfturnstile_woo_checkout'     => 'wc_checkout',
-		'cfturnstile_woo_checkout_pay' => 'wc_checkout',
+		'cfturnstile_woo_checkout_pay' => 'wc_order_pay',
 		'cfturnstile_woo_reset'        => 'wc_lost_password',
 		'cfturnstile_wpforms'          => [ 'wpforms_form', 'wpforms_embed' ],
 	];

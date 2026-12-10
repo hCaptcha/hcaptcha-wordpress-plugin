@@ -102,30 +102,29 @@ class MetFormDetector extends AbstractDetector {
 	 * @return bool
 	 */
 	private function has_form_recaptcha( array $global_settings ): bool {
-		$form_ids = get_posts(
+		$found = false;
+
+		$this->each_post(
 			[
 				'post_type'   => self::POST_TYPE,
 				'post_status' => 'any',
-				'numberposts' => -1,
-				'fields'      => 'ids',
-			]
+			],
+			function ( int $form_id ) use ( $global_settings, &$found ): bool {
+				$form_settings = get_post_meta( $form_id, self::FORM_SETTINGS_META, true );
+
+				if ( ! is_array( $form_settings ) ) {
+					return false;
+				}
+
+				$settings = $global_settings ? array_merge( $form_settings, $global_settings ) : $form_settings;
+				$found    = $this->has_recaptcha_keys( $settings );
+
+				return $found;
+			},
+			true
 		);
 
-		foreach ( $form_ids as $form_id ) {
-			$form_settings = get_post_meta( $form_id, self::FORM_SETTINGS_META, true );
-
-			if ( ! is_array( $form_settings ) ) {
-				continue;
-			}
-
-			$settings = $global_settings ? array_merge( $form_settings, $global_settings ) : $form_settings;
-
-			if ( $this->has_recaptcha_keys( $settings ) ) {
-				return true;
-			}
-		}
-
-		return false;
+		return $found;
 	}
 
 	/**

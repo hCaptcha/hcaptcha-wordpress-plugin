@@ -740,15 +740,13 @@ add_filter( 'hcap_delay_api_selector', static function ( $delay_api_selector ) {
 
 = How can I delay the hCaptcha API script until a custom event? =
 
-Supported integrations such as Events Manager already delay the API until the visitor interacts with a protected form. Developers can use the `hcap_delay_api_event` filter to control this behavior.
+By default, the API follows the delay configured in the plugin settings. Use the `hcap_delay_api_event` filter to wait for interaction with a protected form or for a custom event.
 
 Return `true` to use the built-in trigger. It loads the API after pointer or keyboard interaction with a protected form. Tab navigation into the form is supported, while programmatic focus is ignored. The trigger also supports forms built with containers, such as Back In Stock Notifier and Simple Download Monitor.
 
 `
 add_filter( 'hcap_delay_api_event', '__return_true' );
 `
-
-Return `false` to use the usual API delay setting on pages where form-interaction loading is enabled by default.
 
 Non-empty strings remain custom event names. In that mode, hCaptcha waits for `hCaptchaBeforeAPI`, then listens for the returned event on `document`. The integration is responsible for dispatching the event:
 
@@ -1091,7 +1089,7 @@ Instructions for popular native integrations are below:
 * Added Modern Events Calendar Pro booking and frontend event submission form support.
 * Added Modern Events Calendar Pro reCAPTCHA and MTCaptcha detection to the Migration Wizard.
 * Added notices and locked native hCaptcha settings for 16 integrations when their hCaptcha integrations are enabled.
-* Enabled form-interaction API loading by default in 29 more integrations.
+* Extended optional form-interaction API loading to 29 more integrations.
 * Expanded migration detection for Avada, Beaver Builder, Classified Listing, Download Manager, Easy Digital Downloads, Essential Addons, GiveWP, SupportCandy, and wpForo.
 * Improved migration detection for existing reCAPTCHA and Turnstile integrations by checking active protection settings and configured keys.
 * Limited wizard application to forms confirmed by the saved site scan.

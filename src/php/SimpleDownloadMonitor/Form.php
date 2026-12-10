@@ -9,6 +9,7 @@ namespace HCaptcha\SimpleDownloadMonitor;
 
 use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\HCaptcha;
+use HCaptcha\Helpers\Request;
 
 /**
  * Class Form.
@@ -120,13 +121,16 @@ class Form {
 	 * @return void
 	 */
 	private function show_direct_download_challenge( int $download_id ): void {
-		$url    = add_query_arg(
-			[
-				'sdm_process_download' => 1,
-				'download_id'          => $download_id,
-			],
-			home_url( '/' )
-		);
+		$query_args = [
+			'sdm_process_download' => 1,
+			'download_id'          => $download_id,
+		];
+
+		if ( '1' === Request::filter_input( INPUT_GET, 'sdm_ignore_logging' ) ) {
+			$query_args['sdm_ignore_logging'] = 1;
+		}
+
+		$url    = add_query_arg( $query_args, home_url( '/' ) );
 		$widget = HCaptcha::form(
 			[
 				'action' => self::ACTION,

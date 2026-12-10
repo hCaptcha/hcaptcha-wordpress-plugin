@@ -416,11 +416,21 @@ class API {
 		}
 
 		if ( self::$request_result['remote_pending'] ) {
+			$consume_fst   = self::$request_result['consume_fst'];
+			$remote_result = $preverified
+				? self::verification_outcome( null, [], $preverified['siteverify'] )
+				: self::process_request( self::get_params( $hcaptcha_response ) );
+
+			if ( $consume_fst && null === $remote_result['result'] ) {
+				$consumed = $consume_fst();
+
+				if ( is_wp_error( $consumed ) ) {
+					$remote_result = self::verification_outcome( $consumed->get_error_message(), $consumed->get_error_codes() );
+				}
+			}
+
 			self::$request_result = array_merge(
-				self::$request_result,
-				$preverified
-					? self::verification_outcome( null, [], $preverified['siteverify'] )
-					: self::process_request( self::get_params( $hcaptcha_response ) ),
+				$remote_result,
 				[
 					'verify_email'   => true,
 					'remote_pending' => false,
@@ -478,7 +488,8 @@ class API {
 
 		// Apply the form's protection settings before checking its timing token.
 		$protection_enabled = HCaptcha::is_protection_enabled( $expected_id );
-		$fst_check          = self::check_fst_token( $preverified );
+		$consume_fst        = null;
+		$fst_check          = self::check_fst_token( $preverified, $consume_fst );
 
 		/**
 		 * Filters the user IP to check whether it is denylisted.
@@ -537,6 +548,7 @@ class API {
 		$outcome                   = self::verification_outcome( null, [] );
 		$outcome['verify_email']   = true;
 		$outcome['remote_pending'] = true;
+		$outcome['consume_fst']    = $consume_fst;
 
 		return $outcome;
 	}
@@ -787,14 +799,15 @@ class API {
 	/**
 	 * Check and consume the Form Submit Time token.
 	 *
-	 * The token is consumed before any later verification branch can return, so
-	 * every form submission remains single-use, including early failures.
+	 * Consume stored timing tokens before evaluating subsequent guards. Defer
+	 * stateless consumption until a successful siteverify response.
 	 *
-	 * @param bool $preverified Whether this is an atomically redeemed second check.
+	 * @param bool          $preverified Whether this is an atomically redeemed second check.
+	 * @param callable|null $consume_fst Deferred stateless token consumption callback.
 	 *
 	 * @return true|WP_Error
 	 */
-	private static function check_fst_token( bool $preverified = false ) {
+	private static function check_fst_token( bool $preverified, ?callable &$consume_fst ) {
 		if ( ! hcaptcha()->settings()->is_on( 'set_min_submit_time' ) ) {
 			return true;
 		}
@@ -821,7 +834,16 @@ class API {
 		 *
 		 * @param true|WP_Error $check True, if the Form Submit Time token is valid. WP_Error object otherwise.
 		 */
-		return apply_filters( 'hcap_verify_fst_token', $fst_obj->verify_token( $min_submit_time ) );
+		return apply_filters(
+			'hcap_verify_fst_token',
+			$fst_obj->verify_token(
+				$min_submit_time,
+				true,
+				static function ( callable $consume ) use ( &$consume_fst ): void {
+					$consume_fst = $consume;
+				}
+			)
+		);
 	}
 
 	/**

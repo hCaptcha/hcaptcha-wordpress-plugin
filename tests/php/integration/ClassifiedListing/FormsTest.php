@@ -36,6 +36,17 @@ class FormsTest extends HCaptchaWPTestCase {
 		self::assertSame( $level, ob_get_level() );
 	}
 
+	/** A template part with a null name or path leaves the abuse report buffer alone. */
+	public function test_report_abuse_accepts_null_template_part(): void {
+		$subject = new ReportAbuse();
+		$level   = ob_get_level();
+
+		$subject->before_template_part( null, null, [] );
+		$subject->after_template_part( null, null, [] );
+
+		self::assertSame( $level, ob_get_level() );
+	}
+
 	/** The abuse report template receives a signed challenge. */
 	public function test_report_abuse_template_and_verification(): void {
 		$subject = new ReportAbuse();

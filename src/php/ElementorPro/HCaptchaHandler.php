@@ -88,14 +88,16 @@ class HCaptchaHandler {
 	/**
 	 * Hide native CAPTCHA fields only when the current form has our hCaptcha field.
 	 *
-	 * @param array $item  Field settings.
-	 * @param int   $index Field index.
-	 * @param mixed $widget Form widget.
+	 * @param array|mixed $item   Field settings.
+	 * @param int         $index  Field index.
+	 * @param mixed       $widget Form widget.
 	 *
 	 * @return array
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function hide_other_captcha_item( array $item, int $index, $widget ): array {
+	public function hide_other_captcha_item( $item, int $index, $widget ): array {
+		$item = (array) $item;
+
 		if ( ! in_array( $item['field_type'] ?? '', [ 'recaptcha', 'recaptcha_v3', 'turnstile' ], true ) ) {
 			return $item;
 		}

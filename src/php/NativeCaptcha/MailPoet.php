@@ -47,7 +47,7 @@ class MailPoet {
 	 * Disable MailPoet validation for a signed hCaptcha subscription request.
 	 */
 	public function mask_submission(): void {
-		if ( ! $this->is_enabled() ) {
+		if ( ! $this->is_enabled() || ! $this->is_verified_submission() ) {
 			return;
 		}
 
@@ -62,6 +62,19 @@ class MailPoet {
 		}
 
 		$this->mask_settings();
+	}
+
+	/**
+	 * Check that the MailPoet form verifier checks hCaptcha later in this request.
+	 *
+	 * Requests that the verifier skips keep MailPoet's own CAPTCHA.
+	 *
+	 * @return bool
+	 */
+	private function is_verified_submission(): bool {
+		return doing_action( 'mailpoet_api_setup' )
+			? Form::verifies_ajax_request()
+			: Form::verifies_admin_post_request();
 	}
 
 	/**

@@ -104,6 +104,27 @@ class RegisterTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * WordPress registration remains protected when only the login URL is filtered.
+	 */
+	public function test_native_registration_with_custom_login_url(): void {
+		$_SERVER['REQUEST_URI'] = '/wp-login.php?action=register';
+		$_GET['action']         = 'register';
+		$login_url              = static fn() => home_url( '/sign-in/' );
+		add_filter( 'login_url', $login_url );
+
+		try {
+			do_action( 'login_init' );
+			ob_start();
+			( new Register() )->add_captcha();
+			$output = (string) ob_get_clean();
+
+			self::assertStringContainsString( 'hcaptcha_registration_nonce', $output );
+		} finally {
+			remove_filter( 'login_url', $login_url );
+		}
+	}
+
+	/**
 	 * Test add_captcha() on a login URL renamed by AIOS.
 	 */
 	public function test_add_captcha_with_aios_renamed_login_url(): void {
@@ -310,6 +331,7 @@ class RegisterTest extends HCaptchaWPTestCase {
 	 * @dataProvider dp_test_auto_verify_defers_registered_owner
 	 */
 	public function test_auto_verify_defers_registered_owner( array $id ): void {
+		$GLOBALS['pagenow']        = 'wp-login.php'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$_SERVER['REQUEST_URI']    = '/wp-login.php?action=register';
 		$_POST['action']           = 'register';

@@ -32,6 +32,9 @@ class Migrations {
 	 */
 	public const LEGACY_OPTIONS_CHECKED = 'hcaptcha_legacy_options_checked';
 
+	/** Fields the legacy import owns across retries. */
+	public const LEGACY_IMPORT_FIELDS = 'hcaptcha_legacy_import_fields';
+
 	/**
 	 * Plugin version.
 	 */
@@ -177,6 +180,8 @@ class Migrations {
 
 			if ( ! $result && '2.0.0' === $upgrade_version ) {
 				// Later migrations read the consolidated settings. Retry the import first.
+				// The update is not complete yet, so do not report it on every retry.
+				remove_action( 'init', [ $this, 'send_plugin_stats' ] );
 				update_option( self::MIGRATED_VERSIONS_OPTION_NAME, $migrated );
 				return;
 			}
@@ -489,20 +494,47 @@ class Migrations {
 			}
 		}
 
-		// Preserve existing modern settings while migrating missing local fields.
-		$changes = array_diff_key( $new_options, SettingsStorage::get( false ) );
+		// Persist the intended fields before writing so partial imports can be retried.
+		$stored = SettingsStorage::get( false );
+		$fields = get_option( self::LEGACY_IMPORT_FIELDS, null );
 
-		if ( $changes ) {
-			SettingsStorage::update( $changes, [], false );
+		if ( null === $fields ) {
+			$fields = array_keys( array_diff_key( $new_options, $stored ) );
 
-			// An option filter can reject all or part of the writing. Keep the originals for a retry.
-			if ( array_diff_key( $changes, SettingsStorage::get( false ) ) ) {
+			if ( $fields && ! add_option( self::LEGACY_IMPORT_FIELDS, $fields, '', false ) ) {
 				return false;
 			}
 		}
 
+		$changes = array_intersect_key( $new_options, array_flip( (array) $fields ) );
+
+		if ( $changes && ! $this->save_legacy_settings( $changes ) ) {
+			return false;
+		}
+
 		foreach ( array_keys( $options_map ) as $old_option_name ) {
 			delete_option( $old_option_name );
+		}
+
+		delete_option( self::LEGACY_IMPORT_FIELDS );
+
+		return true;
+	}
+
+	/**
+	 * Verify every copied value before removing the legacy options.
+	 *
+	 * @param array $changes Settings imported from the legacy options.
+	 * @return bool
+	 */
+	private function save_legacy_settings( array $changes ): bool {
+		SettingsStorage::update( $changes, [], false );
+		$stored = SettingsStorage::get( false );
+
+		foreach ( $changes as $key => $value ) {
+			if ( ! array_key_exists( $key, $stored ) || $value !== $stored[ $key ] ) {
+				return false;
+			}
 		}
 
 		return true;

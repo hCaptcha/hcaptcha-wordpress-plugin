@@ -324,6 +324,26 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		];
 	}
 
+	/** Auto-Add substitutes hCaptcha for a saved native reCAPTCHA field. */
+	public function test_auto_add_replaces_native_captcha_with_embed_enabled(): void {
+		hcaptcha()->settings()->set( 'gravity_status', [ 'form', 'embed' ] );
+		$subject = new Form();
+		$form    = $this->create_gravity_form(
+			[
+				$this->get_gf_field(
+					[
+						'id'   => 1,
+						'type' => 'captcha',
+					]
+				),
+			]
+		);
+
+		$rendered = $subject->remove_native_captcha_fields( $form );
+		self::assertEmpty( $rendered['fields'] );
+		self::assertStringContainsString( 'h-captcha', $subject->add_hcaptcha( '', $rendered ) );
+	}
+
 	/**
 	 * Test add_captcha() in embed mode.
 	 *

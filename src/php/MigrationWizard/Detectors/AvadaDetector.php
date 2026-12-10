@@ -57,32 +57,29 @@ class AvadaDetector extends AbstractDetector {
 			'turnstile' => [ 'turnstile_site_key', 'turnstile_secret_key', 'fusion_form_turnstile' ],
 		];
 
-		$posts = get_posts(
-			[
-				'post_type'      => 'fusion_form',
-				'post_status'    => [ 'publish', 'private' ],
-				'posts_per_page' => -1,
-				'fields'         => 'ids',
-			]
-		);
-
 		$found = [];
 
-		foreach ( $posts as $post_id ) {
-			$content = (string) get_post_field( 'post_content', $post_id );
+		$this->each_post(
+			[
+				'post_type'   => 'fusion_form',
+				'post_status' => [ 'publish', 'private' ],
+			],
+			static function ( int $post_id ) use ( $options, $providers, &$found ): void {
+				$content = (string) get_post_field( 'post_content', $post_id );
 
-			foreach ( $providers as $provider => $settings ) {
-				[ $site_key, $secret_key, $shortcode ] = $settings;
+				foreach ( $providers as $provider => $settings ) {
+					[ $site_key, $secret_key, $shortcode ] = $settings;
 
-				if (
-					! empty( $options[ $site_key ] ) &&
-					! empty( $options[ $secret_key ] ) &&
-					preg_match( '~\[' . $shortcode . '[\s/\]]~', $content )
-				) {
-					$found[ $provider ] = true;
+					if (
+						! empty( $options[ $site_key ] ) &&
+						! empty( $options[ $secret_key ] ) &&
+						preg_match( '~\[' . $shortcode . '[\s/\]]~', $content )
+					) {
+						$found[ $provider ] = true;
+					}
 				}
 			}
-		}
+		);
 
 		$results = [];
 

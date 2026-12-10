@@ -32,14 +32,16 @@ class ReportAbuse {
 	/**
 	 * Start capturing the template that holds the report form.
 	 *
-	 * @param string $template_name Template name.
-	 * @param string $located       Template path.
-	 * @param mixed  $args          Template arguments.
+	 * @param string|mixed $template_name Template name.
+	 * @param string|mixed $located       Template path.
+	 * @param mixed        $args          Template arguments.
 	 *
 	 * @return void
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function before_template_part( string $template_name, string $located, $args ): void {
+	public function before_template_part( $template_name, $located, $args ): void {
+		$template_name = (string) $template_name;
+
 		if ( $this->is_report_template( $template_name ) ) {
 			ob_start();
 		}
@@ -48,14 +50,16 @@ class ReportAbuse {
 	/**
 	 * Add hCaptcha to the report form in either listing layout.
 	 *
-	 * @param string $template_name Template name.
-	 * @param string $located       Template path.
-	 * @param mixed  $args          Template arguments.
+	 * @param string|mixed $template_name Template name.
+	 * @param string|mixed $located       Template path.
+	 * @param mixed        $args          Template arguments.
 	 *
 	 * @return void
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function after_template_part( string $template_name, string $located, $args ): void {
+	public function after_template_part( $template_name, $located, $args ): void {
+		$template_name = (string) $template_name;
+
 		if ( ! $this->is_report_template( $template_name ) ) {
 			return;
 		}

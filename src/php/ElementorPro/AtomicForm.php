@@ -49,6 +49,34 @@ class AtomicForm {
 		add_action( 'elementor/widgets/register', [ $this, 'register_widget' ], 20 );
 		add_action( 'elementor/editor/after_enqueue_styles', [ $this, 'enqueue_editor_style' ] );
 		add_filter( 'elementor_pro/atomic_forms/spam_check', [ $this, 'spam_check' ], 10, 4 );
+		add_action( 'wp_ajax_elementor_pro_atomic_forms_send_form', [ $this, 'verify_before_uploads' ], 9 );
+		add_action( 'wp_ajax_nopriv_elementor_pro_atomic_forms_send_form', [ $this, 'verify_before_uploads' ], 9 );
+	}
+
+	/**
+	 * Reject a failed hCaptcha before Elementor stores uploaded files.
+	 *
+	 * Elementor saves uploads before it runs the spam check and keeps them when the
+	 * submission is flagged. The later spam check reuses this request's result.
+	 *
+	 * @return void
+	 * @noinspection PhpUnreachableStatementInspection
+	 */
+	public function verify_before_uploads(): void {
+		// Elementor checks its nonce in the same request; only the form selectors are read here.
+		// phpcs:disable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$post_id     = isset( $_POST['post_id'] ) && is_scalar( $_POST['post_id'] ) ? absint( $_POST['post_id'] ) : 0;
+		$form_fields = isset( $_POST['form_fields'] ) && is_array( $_POST['form_fields'] ) ? wp_unslash( $_POST['form_fields'] ) : [];
+		$has_files   = ! empty( $_FILES );
+		// phpcs:enable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+
+		if ( ! $has_files || ! $post_id || ! $this->spam_check( false, $form_fields, [], $post_id ) ) {
+			return;
+		}
+
+		remove_filter( 'gettext_elementor-pro', [ $this, 'replace_spam_message' ] );
+
+		wp_send_json_error( [ 'message' => sanitize_text_field( (string) $this->verification_error ) ] );
 	}
 
 	/**
@@ -78,15 +106,17 @@ class AtomicForm {
 	/**
 	 * Check an Atomic Form before Elementor runs its submit actions.
 	 *
-	 * @param bool  $is_spam         Previous spam result.
-	 * @param array $form_fields     Submitted fields.
-	 * @param array $widget_settings Form settings.
-	 * @param int   $post_id         Document ID.
+	 * @param bool|mixed $is_spam         Previous spam result.
+	 * @param array      $form_fields     Submitted fields.
+	 * @param array      $widget_settings Form settings.
+	 * @param int        $post_id         Document ID.
 	 *
 	 * @return bool
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function spam_check( bool $is_spam, array $form_fields, array $widget_settings, int $post_id ): bool {
+	public function spam_check( $is_spam, array $form_fields, array $widget_settings, int $post_id ): bool {
+		$is_spam = (bool) $is_spam;
+
 		remove_filter( 'gettext_elementor-pro', [ $this, 'replace_spam_message' ] );
 
 		$this->verification_error = null;
@@ -122,11 +152,13 @@ class AtomicForm {
 	/**
 	 * Pass the hCaptcha error through Elementor Pro's Atomic Form response.
 	 *
-	 * @param string $translation Translated generic message.
-	 * @param string $text        Original generic message.
+	 * @param string|mixed $translation Translated generic message.
+	 * @param string       $text        Original generic message.
 	 * @return string
 	 */
-	public function replace_spam_message( string $translation, string $text ): string {
+	public function replace_spam_message( $translation, string $text ): string {
+		$translation = (string) $translation;
+
 		if ( self::SPAM_MESSAGE !== $text || null === $this->verification_error ) {
 			return $translation;
 		}

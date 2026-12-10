@@ -150,27 +150,7 @@ class Form {
 	 * @return void
 	 */
 	public function verify( MailPoetAPI $api ): void {
-		// Match the action selected by WordPress admin-ajax.php, including a query-string action.
-		// Keep the raw selector: admin-ajax.php dispatches from this exact value.
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		$action = $_REQUEST['action'] ?? null;
-		// MailPoet resolves this normalized name to its Subscribers endpoint class.
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		$endpoint = $_POST['endpoint'] ?? null;
-
-		// MailPoet prefers mailpoet_method whenever it is set, even if its value is invalid.
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing
-		$method_name = isset( $_POST['mailpoet_method'] ) ? 'mailpoet_method' : 'method';
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		$method = $_POST[ $method_name ] ?? null;
-
-		if (
-			'mailpoet' !== $action ||
-			! is_string( $endpoint ) ||
-			! is_string( $method ) ||
-			'subscribe' !== trim( $method ) ||
-			'Subscribers' !== ucfirst( MailPoetHelpers::underscoreToCamelCase( trim( $endpoint ) ) )
-		) {
+		if ( ! self::verifies_ajax_request() ) {
 			// Process frontend subscription ajax request only.
 			return;
 		}
@@ -185,6 +165,43 @@ class Form {
 		$error_response = $api->createErrorResponse( $code, $error_message, Response::STATUS_UNAUTHORIZED );
 
 		$error_response->send();
+	}
+
+	/**
+	 * Whether verify() checks hCaptcha for the current MailPoet AJAX request.
+	 *
+	 * @return bool
+	 */
+	public static function verifies_ajax_request(): bool {
+		// Match the action selected by WordPress admin-ajax.php, including a query-string action.
+		// Keep the raw selector: admin-ajax.php dispatches from this exact value.
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$action = $_REQUEST['action'] ?? null;
+		// MailPoet resolves this normalized name to its Subscribers endpoint class.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$endpoint = $_POST['endpoint'] ?? null;
+
+		// MailPoet prefers mailpoet_method whenever it is set, even if its value is invalid.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$method_name = isset( $_POST['mailpoet_method'] ) ? 'mailpoet_method' : 'method';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$method = $_POST[ $method_name ] ?? null;
+
+		return 'mailpoet' === $action &&
+			is_string( $endpoint ) &&
+			is_string( $method ) &&
+			'subscribe' === trim( $method ) &&
+			'Subscribers' === ucfirst( MailPoetHelpers::underscoreToCamelCase( trim( $endpoint ) ) );
+	}
+
+	/**
+	 * Whether verify_admin_post() checks hCaptcha for the current admin-post request.
+	 *
+	 * @return bool
+	 */
+	public static function verifies_admin_post_request(): bool {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		return Request::is_post() && self::is_native_admin_post_subscription( $_REQUEST['data'] ?? null );
 	}
 
 	/**
@@ -211,7 +228,7 @@ class Form {
 			return;
 		}
 
-		if ( ! $this->is_native_admin_post_subscription( $data ) ) {
+		if ( ! self::is_native_admin_post_subscription( $data ) ) {
 			return;
 		}
 
@@ -246,7 +263,7 @@ class Form {
 	 * @param mixed $data Submitted form data.
 	 * @return bool
 	 */
-	private function is_native_admin_post_subscription( $data ): bool {
+	private static function is_native_admin_post_subscription( $data ): bool {
 		if ( ! is_array( $data ) || ! $data || ( isset( $data['form_id'] ) && ! is_scalar( $data['form_id'] ) ) ) {
 			return false;
 		}

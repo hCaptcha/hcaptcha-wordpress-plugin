@@ -42,7 +42,19 @@ class Login extends LoginBase {
 			return $output;
 		}
 
-		return $this->insert_before_submit( (string) $output, $this->get_hcaptcha() );
+		$hcaptcha = $this->get_hcaptcha();
+
+		// Avada posts to wp-login.php without firing login_form, so sign the form for every login verifier there.
+		ob_start();
+
+		/**
+		 * Display hCaptcha signature.
+		 */
+		do_action( 'hcap_signature', 'login' );
+
+		$signatures = (string) ob_get_clean();
+
+		return $this->insert_before_submit( (string) $output, $hcaptcha . $signatures );
 	}
 
 	/**

@@ -61,6 +61,141 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * A native admin-post subscription that hCaptcha verifies is masked.
+	 *
+	 * @return void
+	 */
+	public function test_mask_verified_admin_post_submission(): void {
+		$this->prepare_admin_post_request();
+		$this->prepare_widget_id( 1 );
+
+		self::assertSame( 'hcaptcha-managed', $this->get_captcha_type_after_mask() );
+	}
+
+	/**
+	 * Admin-post requests that the verifier skips keep MailPoet's own CAPTCHA.
+	 *
+	 * Older MailPoet versions route these shapes to Subscribers::subscribe() too.
+	 *
+	 * @param array $fields Fields that change the native request shape.
+	 *
+	 * @return void
+	 * @dataProvider dp_test_keep_native_captcha_on_unverified_admin_post
+	 */
+	public function test_keep_native_captcha_on_unverified_admin_post( array $fields ): void {
+		$this->prepare_admin_post_request();
+		$this->prepare_widget_id( 1 );
+
+		foreach ( $fields as $name => $value ) {
+			if ( null === $value ) {
+				unset( $_POST[ $name ], $_REQUEST[ $name ] );
+				continue;
+			}
+
+			$_POST[ $name ]    = $value;
+			$_REQUEST[ $name ] = $value;
+		}
+
+		self::assertSame( 'recaptcha', $this->get_captcha_type_after_mask() );
+	}
+
+	/**
+	 * Data provider for test_keep_native_captcha_on_unverified_admin_post().
+	 *
+	 * @return array
+	 */
+	public function dp_test_keep_native_captcha_on_unverified_admin_post(): array {
+		return [
+			'capitalized endpoint' => [ [ 'endpoint' => 'Subscribers' ] ],
+			'missing token'        => [ [ 'token' => null ] ],
+			'array form id'        => [ [ 'data' => [ 'form_id' => [ '1' ] ] ] ],
+		];
+	}
+
+	/**
+	 * A subscription AJAX request that hCaptcha verifies is masked.
+	 *
+	 * @return void
+	 */
+	public function test_mask_verified_ajax_submission(): void {
+		$this->prepare_ajax_request( 'subscribe' );
+		$this->prepare_widget_id( 1 );
+
+		self::assertSame( 'hcaptcha-managed', $this->get_captcha_type_after_mask( 'mailpoet_api_setup' ) );
+	}
+
+	/**
+	 * AJAX requests that the verifier skips keep MailPoet's own CAPTCHA.
+	 *
+	 * @return void
+	 */
+	public function test_keep_native_captcha_on_unverified_ajax(): void {
+		$this->prepare_ajax_request( 'Subscribe' );
+		$this->prepare_widget_id( 1 );
+
+		self::assertSame( 'recaptcha', $this->get_captcha_type_after_mask( 'mailpoet_api_setup' ) );
+	}
+
+	/**
+	 * Run the submission mask on a MailPoet settings cache with a native provider.
+	 *
+	 * @param string $hook Hook that runs the mask.
+	 *
+	 * @return string|null CAPTCHA type MailPoet reads after the mask.
+	 */
+	private function get_captcha_type_after_mask( string $hook = 'admin_post_nopriv_mailpoet_subscription_form' ): ?string {
+		$settings = ContainerWrapper::getInstance()->get( SettingsController::class );
+		$settings->get( 'captcha' );
+		$property = new ReflectionProperty( SettingsController::class, 'settings' );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$property->setAccessible( true );
+		}
+		$original         = $property->getValue( $settings );
+		$cache            = $original;
+		$cache['captcha'] = [ 'type' => 'recaptcha' ];
+		$property->setValue( $settings, $cache );
+		hcaptcha()->settings()->set( 'mailpoet_status', [ 'form' ] );
+
+		$subject = new NativeMailPoet();
+
+		remove_all_actions( $hook );
+		add_action( $hook, [ $subject, 'mask_submission' ] );
+
+		try {
+			do_action( $hook );
+
+			return $settings->get( 'captcha.type' );
+		} finally {
+			$property->setValue( $settings, $original );
+		}
+	}
+
+	/**
+	 * Prepare a MailPoet subscription AJAX request.
+	 *
+	 * @param string $method Requested endpoint method.
+	 *
+	 * @return void
+	 */
+	private function prepare_ajax_request( string $method ): void {
+		$this->set_request_method( 'POST' );
+		$_REQUEST['action'] = 'mailpoet';
+
+		$payload = [
+			'api_version' => 'v1',
+			'endpoint'    => 'subscribers',
+			'method'      => $method,
+			'token'       => 'mailpoet-token',
+			'data'        => [ 'form_id' => '1' ],
+		];
+
+		foreach ( $payload as $name => $value ) {
+			$_POST[ $name ]    = $value;
+			$_REQUEST[ $name ] = $value;
+		}
+	}
+
+	/**
 	 * Request method before an admin-post test changes it.
 	 *
 	 * @var string|null

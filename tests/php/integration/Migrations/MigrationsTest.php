@@ -54,6 +54,7 @@ class MigrationsTest extends HCaptchaWPTestCase {
 			delete_option( $name );
 		}
 		delete_option( Migrations::LEGACY_OPTIONS_CHECKED );
+		delete_option( Migrations::LEGACY_IMPORT_FIELDS );
 
 		// Disable temporary tables creating.
 		remove_all_filters( 'query', 10 );
@@ -275,18 +276,23 @@ class MigrationsTest extends HCaptchaWPTestCase {
 	/**
 	 * A rejected settings write preserves the 1.x data and retries dependent migrations in order.
 	 *
-	 * @param bool $partial_write Whether the filter accepts only some fields.
+	 * @param string $failure Behavior of the option filter.
 	 *
 	 * @dataProvider dp_failed_legacy_write
 	 */
-	public function test_legacy_import_retries_after_failed_write( bool $partial_write ): void {
+	public function test_legacy_import_retries_after_failed_write( string $failure ): void {
 		set_current_screen( 'plugins' );
 		delete_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME );
 		add_option( 'hcaptcha_wpforms_status', 'on', '', false );
 		$subject = new Migrations();
-		$reject  = static function ( $value, $old_value ) use ( $partial_write ) {
-			if ( $partial_write ) {
+		$reject  = static function ( $value, $old_value ) use ( $failure ) {
+			if ( 'drop' === $failure ) {
 				unset( $value['wpforms_status'] );
+				return $value;
+			}
+
+			if ( 'replace' === $failure ) {
+				$value['wpforms_status'] = [];
 				return $value;
 			}
 
@@ -304,9 +310,12 @@ class MigrationsTest extends HCaptchaWPTestCase {
 		self::assertSame( Migrations::FAILED, $history['2.0.0'] );
 		self::assertArrayNotHasKey( '3.6.0', $history );
 		self::assertSame( 'on', get_option( 'hcaptcha_wpforms_status' ) );
+		// A failed import is retried on the next request without reporting the update each time.
+		self::assertFalse( has_action( 'init', [ $subject, 'send_plugin_stats' ] ) );
 
 		$subject = new Migrations();
 		$subject->migrate();
+		self::assertSame( 10, has_action( 'init', [ $subject, 'send_plugin_stats' ] ) );
 		self::assertGreaterThan( 0, get_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME )['2.0.0'] );
 		self::assertSame( [ 'form' ], get_option( PluginSettingsBase::OPTION_NAME )['wpforms_status'] );
 		self::assertFalse( get_option( 'hcaptcha_wpforms_status' ) );
@@ -319,8 +328,9 @@ class MigrationsTest extends HCaptchaWPTestCase {
 	 */
 	public function dp_failed_legacy_write(): array {
 		return [
-			'full rejection'    => [ false ],
-			'partial rejection' => [ true ],
+			'full rejection'    => [ 'reject' ],
+			'partial rejection' => [ 'drop' ],
+			'replaced value'    => [ 'replace' ],
 		];
 	}
 

@@ -8,6 +8,7 @@
 namespace HCaptcha\NativeCaptcha;
 
 use HCaptcha\Helpers\HCaptcha;
+use HCaptcha\Helpers\Request;
 use HCaptcha\MigrationWizard\Detectors\AdvancedGoogleRecaptchaDetector;
 use HCaptcha\MigrationWizard\Detectors\AdvancedNoCaptchaDetector;
 use HCaptcha\MigrationWizard\Detectors\ClassifiedListingDetector;
@@ -31,43 +32,55 @@ class OptionFilter {
 		'themeisle_google_captcha_api_site_key' => [ 'otter_form' ],
 		'uag_recaptcha_site_key_v2'             => [ 'spectra_form' ],
 		'uag_recaptcha_site_key_v3'             => [ 'spectra_form' ],
-		'__wpdm_recaptcha_loginform'            => [ 'download_manager_login' ],
-		'__wpdm_recaptcha_regform'              => [ 'download_manager_register' ],
+		// Download Manager checks these on every WordPress login and registration, not only its own forms.
+		'__wpdm_recaptcha_loginform'            => [ 'download_manager_login', 'wp_login' ],
+		'__wpdm_recaptcha_regform'              => [ 'download_manager_register', 'wp_register' ],
 	];
+
+	/**
+	 * WordPress forms that hCaptcha verifies only on wp-login.php.
+	 */
+	private const WP_LOGIN_FORMS = [ 'login', 'register', 'lost_pass' ];
+
+	/**
+	 * Whether the filters of every instance are bypassed to read a stored value.
+	 *
+	 * @var bool
+	 */
+	private static bool $reading_raw = false;
 
 	/**
 	 * Register option filters without changing stored settings.
 	 */
 	public function __construct() {
-		add_filter( 'option_wpcaptcha_options', [ $this, 'filter_advanced_google' ] );
-		add_filter( 'option_c4wp_admin_options', [ $this, 'filter_advanced_nocaptcha' ] );
-		add_filter( 'option_gglcptch_options', [ $this, 'filter_google_captcha' ] );
-		add_filter( 'option_cwginstocksettings', [ $this, 'filter_back_in_stock' ] );
-		add_filter( 'option_rtcl_misc_settings', [ $this, 'filter_classified_listing' ] );
-		add_filter( 'option_edd_settings', [ $this, 'filter_edd' ] );
-		add_filter( 'option_hf_settings', [ $this, 'filter_html_forms' ] );
-		add_filter( 'option__fluentform_reCaptcha_details', [ $this, 'filter_fluent_captcha' ] );
-		add_filter( 'option__fluentform_turnstile_details', [ $this, 'filter_fluent_captcha' ] );
-		add_filter( 'option_tutor_option', [ $this, 'filter_tutor' ] );
-		add_filter( 'option_wpforo_recaptcha', [ $this, 'filter_wpforo' ] );
-		add_filter( 'option_awsm_jobs_enable_captcha', [ $this, 'filter_job_provider' ] );
-		add_filter( 'option_awsm_jobs_enable_recaptcha', [ $this, 'filter_job_legacy_recaptcha' ] );
-		add_filter( 'option_ivole_review_forms', [ $this, 'filter_review_forms' ] );
-		add_filter( 'option_ivole_enable_captcha', [ $this, 'filter_review_legacy_captcha' ] );
-		add_filter( 'option_ivole_qna_enable_captcha', [ $this, 'filter_qa_captcha' ] );
-		add_filter( 'option_sdm_advanced_options', [ $this, 'filter_simple_download' ] );
-		add_filter( 'option_password_protected_recaptcha', [ $this, 'filter_password_protected' ] );
-		add_filter( 'option_give_settings', [ $this, 'filter_give' ] );
-		add_filter( 'option_woocommerce_ppcp-recaptcha_settings', [ $this, 'filter_paypal_payments' ] );
-		add_filter( 'option_wpsc-recaptcha-settings', [ $this, 'filter_supportcandy' ] );
-		add_filter( 'option_wppb_manage_fields', [ $this, 'filter_profile_builder' ] );
-		add_filter( 'option_fusion_options', [ $this, 'filter_avada' ] );
+		$this->filter_option( 'wpcaptcha_options', [ $this, 'filter_advanced_google' ] );
+		$this->filter_option( 'c4wp_admin_options', [ $this, 'filter_advanced_nocaptcha' ] );
+		$this->filter_option( 'gglcptch_options', [ $this, 'filter_google_captcha' ] );
+		$this->filter_option( 'cwginstocksettings', [ $this, 'filter_back_in_stock' ] );
+		$this->filter_option( 'rtcl_misc_settings', [ $this, 'filter_classified_listing' ] );
+		$this->filter_option( 'edd_settings', [ $this, 'filter_edd' ] );
+		$this->filter_option( 'hf_settings', [ $this, 'filter_html_forms' ] );
+		$this->filter_option( '_fluentform_reCaptcha_details', [ $this, 'filter_fluent_captcha' ] );
+		$this->filter_option( '_fluentform_turnstile_details', [ $this, 'filter_fluent_captcha' ] );
+		$this->filter_option( 'tutor_option', [ $this, 'filter_tutor' ] );
+		$this->filter_option( 'wpforo_recaptcha', [ $this, 'filter_wpforo' ] );
+		$this->filter_option( 'awsm_jobs_enable_captcha', [ $this, 'filter_job_provider' ] );
+		$this->filter_option( 'awsm_jobs_enable_recaptcha', [ $this, 'filter_job_legacy_recaptcha' ] );
+		$this->filter_option( 'ivole_review_forms', [ $this, 'filter_review_forms' ] );
+		$this->filter_option( 'ivole_enable_captcha', [ $this, 'filter_review_legacy_captcha' ] );
+		$this->filter_option( 'ivole_qna_enable_captcha', [ $this, 'filter_qa_captcha' ] );
+		$this->filter_option( 'sdm_advanced_options', [ $this, 'filter_simple_download' ] );
+		$this->filter_option( 'password_protected_recaptcha', [ $this, 'filter_password_protected' ] );
+		$this->filter_option( 'woocommerce_ppcp-recaptcha_settings', [ $this, 'filter_paypal_payments' ] );
+		$this->filter_option( 'wpsc-recaptcha-settings', [ $this, 'filter_supportcandy' ] );
+		$this->filter_option( 'wppb_manage_fields', [ $this, 'filter_profile_builder' ] );
+		$this->filter_option( 'fusion_options', [ $this, 'filter_avada' ] );
 		add_filter( 'get_post_metadata', [ $this, 'filter_download_lock' ], 10, 5 );
 		add_filter( 'fl_builder_node_settings', [ $this, 'filter_beaver_builder' ], 10, 2 );
 
 		foreach ( self::SCALAR_OPTIONS as $option => $surfaces ) {
-			add_filter(
-				'option_' . $option,
+			$this->filter_option(
+				$option,
 				function ( $value ) use ( $surfaces ) {
 					return $this->mask_toggle( $value, $surfaces, '' );
 				}
@@ -75,26 +88,122 @@ class OptionFilter {
 		}
 
 		foreach ( SimpleTurnstileDetector::TOGGLE_MAP as $option => $surfaces ) {
-			// Paying for an existing order is not protected by the WooCommerce checkout integration.
-			if ( 'cfturnstile_woo_checkout_pay' === $option ) {
-				continue;
-			}
-
-			add_filter(
-				'option_' . $option,
+			$this->filter_option(
+				$option,
 				function ( $value ) use ( $surfaces ) {
 					return $this->mask_toggle( $value, (array) $surfaces, '0' );
 				}
 			);
 		}
 
+		add_action( 'login_init', [ $this, 'remove_turnstile_login_hooks' ] );
+
+		if ( $this->should_filter() && $this->is_enabled( 'wp_login' ) ) {
+			remove_filter( 'login_form_middle', 'cfturnstile_wp_login_form_field', 20 );
+		}
+
+		if ( $this->should_filter() && $this->is_enabled( 'wc_order_pay' ) ) {
+			remove_action( 'woocommerce_pay_order_before_submit', 'cfturnstile_field_checkout' );
+			remove_action( 'woocommerce_before_pay_action', 'cfturnstile_woo_checkout_pay_check' );
+		}
+
 		foreach ( RecaptchaWooDetector::SURFACE_MAP as $option => $surfaces ) {
-			add_filter(
-				'option_' . $option,
+			$this->filter_option(
+				$option,
 				function ( $value ) use ( $surfaces ) {
 					return $this->mask_toggle( $value, (array) $surfaces, '0' );
 				}
 			);
+		}
+	}
+
+	/**
+	 * Mask reads of a native option and keep the stored value if the masked one is saved back.
+	 *
+	 * @param string   $option   Option name.
+	 * @param callable $callback Option filter.
+	 *
+	 * @return void
+	 */
+	private function filter_option( string $option, callable $callback ): void {
+		add_filter( 'option_' . $option, $callback );
+		add_filter( 'pre_update_option_' . $option, [ $this, 'restore_masked_option' ], PHP_INT_MAX, 3 );
+	}
+
+	/**
+	 * Keep the stored native settings when code saves back the masked values it read.
+	 *
+	 * Native plugins update their options with the values they read, for example after
+	 * their own update. Masked switches would then be turned off for good.
+	 *
+	 * @param mixed  $value     New option value.
+	 * @param mixed  $old_value Option value read in this request, masked.
+	 * @param string $option    Option name.
+	 *
+	 * @return mixed
+	 */
+	public function restore_masked_option( $value, $old_value, string $option ) {
+		self::$reading_raw = true;
+
+		try {
+			$raw = get_option( $option );
+		} finally {
+			self::$reading_raw = false;
+		}
+
+		if ( $this->is_same_value( $old_value, $raw ) ) {
+			return $value;
+		}
+
+		if ( ! is_array( $value ) || ! is_array( $old_value ) || ! is_array( $raw ) ) {
+			return $this->is_same_value( $value, $old_value ) ? $raw : $value;
+		}
+
+		foreach ( $old_value as $key => $masked ) {
+			if (
+				array_key_exists( $key, $raw ) &&
+				array_key_exists( $key, $value ) &&
+				! $this->is_same_value( $masked, $raw[ $key ] ) &&
+				$this->is_same_value( $value[ $key ], $masked )
+			) {
+				$value[ $key ] = $raw[ $key ];
+			}
+		}
+
+		return $value;
+	}
+
+	/**
+	 * Compare option values, treating scalars by their string form.
+	 *
+	 * @param mixed $first  First value.
+	 * @param mixed $second Second value.
+	 *
+	 * @return bool
+	 */
+	private function is_same_value( $first, $second ): bool {
+		if ( is_scalar( $first ) && is_scalar( $second ) ) {
+			return (string) $first === (string) $second;
+		}
+
+		return $first === $second;
+	}
+
+	/** Remove Turnstile callbacks registered before the option filters were installed. */
+	public function remove_turnstile_login_hooks(): void {
+		if ( $this->is_enabled( 'wp_login' ) ) {
+			remove_action( 'login_form', 'cfturnstile_field_login' );
+			remove_filter( 'authenticate', 'cfturnstile_wp_login_check', 21 );
+		}
+
+		if ( $this->is_enabled( 'wp_register' ) ) {
+			remove_action( 'register_form', 'cfturnstile_field_register' );
+			remove_filter( 'registration_errors', 'cfturnstile_wp_register_check' );
+		}
+
+		if ( $this->is_enabled( 'wp_lost_password' ) ) {
+			remove_action( 'lostpassword_form', 'cfturnstile_field_reset' );
+			remove_action( 'lostpassword_post', 'cfturnstile_wp_reset_check' );
 		}
 	}
 
@@ -105,7 +214,7 @@ class OptionFilter {
 	 * @return mixed
 	 */
 	public function filter_advanced_google( $options ) {
-		return $this->mask_flags( $options, AdvancedGoogleRecaptchaDetector::SURFACE_MAP );
+		return $this->mask_flags( $options, AdvancedGoogleRecaptchaDetector::get_surface_map() );
 	}
 
 	/**
@@ -362,20 +471,6 @@ class OptionFilter {
 	}
 
 	/**
-	 * Disable GiveWP reCAPTCHA for protected donor dashboard access.
-	 *
-	 * @param mixed $options Native settings.
-	 * @return mixed
-	 */
-	public function filter_give( $options ) {
-		if ( is_array( $options ) && $this->should_filter() && $this->is_enabled( 'give_wp_donor_dashboard' ) ) {
-			$options['enable_recaptcha'] = 'disabled';
-		}
-
-		return $options;
-	}
-
-	/**
 	 * Disable PayPal Payments reCAPTCHA on protected payment buttons.
 	 *
 	 * @param mixed $options Native settings.
@@ -487,16 +582,19 @@ class OptionFilter {
 	/**
 	 * Disable Download Manager's package CAPTCHA lock when downloads use hCaptcha.
 	 *
-	 * @param mixed  $value     Short-circuited metadata value.
-	 * @param int    $object_id Package ID.
-	 * @param string $meta_key  Meta key.
-	 * @param bool   $single    Whether one value is requested.
-	 * @param string $meta_type Metadata type.
+	 * @param mixed        $value     Short-circuited metadata value.
+	 * @param int          $object_id Package ID.
+	 * @param string|mixed $meta_key  Meta key.
+	 * @param bool|mixed   $single    Whether one value is requested.
+	 * @param string       $meta_type Metadata type.
 	 *
 	 * @return mixed
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function filter_download_lock( $value, int $object_id, string $meta_key, bool $single, string $meta_type ) {
+	public function filter_download_lock( $value, int $object_id, $meta_key, $single, string $meta_type ) {
+		$meta_key = (string) $meta_key;
+		$single   = (bool) $single;
+
 		if (
 			'__wpdm_captcha_lock' !== $meta_key ||
 			( defined( 'REST_REQUEST' ) && REST_REQUEST ) ||
@@ -553,7 +651,7 @@ class OptionFilter {
 		}
 
 		foreach ( $map as $key => $surfaces ) {
-			if ( array_key_exists( $key, $options ) && $this->all_enabled( (array) $surfaces ) ) {
+			if ( array_key_exists( $key, $options ) && $this->all_enabled( (array) $surfaces ) && $this->should_mask( (array) $surfaces ) ) {
 				$options[ $key ] = 0;
 			}
 		}
@@ -570,7 +668,23 @@ class OptionFilter {
 	 * @return mixed
 	 */
 	private function mask_toggle( $value, array $surfaces, $disabled ) {
-		return $this->should_filter() && $this->all_enabled( $surfaces ) ? $disabled : $value;
+		return $this->should_filter() && $this->all_enabled( $surfaces ) && $this->should_mask( $surfaces ) ? $disabled : $value;
+	}
+
+	/**
+	 * Let an integration keep the native CAPTCHA of a form that hCaptcha does not verify in this request.
+	 *
+	 * @param array $surfaces Protected surfaces controlled by the native switch.
+	 * @return bool
+	 */
+	private function should_mask( array $surfaces ): bool {
+		/**
+		 * Filters whether a native CAPTCHA setting is masked in this read.
+		 *
+		 * @param bool     $mask     Whether to mask the native setting.
+		 * @param string[] $surfaces Protected surfaces controlled by the setting.
+		 */
+		return (bool) apply_filters( 'hcap_mask_native_captcha', true, $surfaces );
 	}
 
 	/**
@@ -596,10 +710,21 @@ class OptionFilter {
 	 * @return bool
 	 */
 	private function is_enabled( string $surface ): bool {
+		// Cron and WP-CLI read and save native settings; they do not render or check CAPTCHA.
+		if ( self::$reading_raw || Request::is_cli() || wp_doing_cron() ) {
+			return false;
+		}
+
 		$mapping  = SurfaceMapping::get( $surface );
 		$settings = hcaptcha()->settings();
 
 		if ( ! $mapping || ! $settings || ! $settings->is( $mapping[0], $mapping[1] ) ) {
+			return false;
+		}
+
+		// Native login, registration and lost password switches cover every form that uses
+		// the core hooks, but hCaptcha verifies only the wp-login.php forms.
+		if ( 'wp_status' === $mapping[0] && in_array( $mapping[1], self::WP_LOGIN_FORMS, true ) && ! $this->is_wp_login_page() ) {
 			return false;
 		}
 
@@ -667,11 +792,24 @@ class OptionFilter {
 	}
 
 	/**
-	 * Preserve native settings on admin screens.
+	 * Whether the request is served by wp-login.php.
+	 *
+	 * @return bool
+	 */
+	private function is_wp_login_page(): bool {
+		return 'wp-login.php' === ( $GLOBALS['pagenow'] ?? '' ) && ! wp_doing_ajax();
+	}
+
+	/**
+	 * Preserve native settings on admin screens, in cron and in WP-CLI.
 	 *
 	 * @return bool
 	 */
 	private function should_filter(): bool {
+		if ( self::$reading_raw || Request::is_cli() || wp_doing_cron() ) {
+			return false;
+		}
+
 		if ( ! is_admin() ) {
 			return true;
 		}

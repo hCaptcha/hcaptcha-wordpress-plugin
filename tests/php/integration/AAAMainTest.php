@@ -604,6 +604,11 @@ class AAAMainTest extends HCaptchaWPTestCase {
 
 		self::assertTrue( class_exists( Settings::class, false ) );
 		self::assertArrayNotHasKey( PluginStats::class, $loaded_classes );
+
+		// Action Scheduler runs these scheduled actions from WP-Cron too.
+		self::assertSame( 10, has_action( MaxMindDb::UPDATE_ACTION, [ $loaded_classes[ MaxMindDb::class ], 'update_db' ] ) );
+		self::assertSame( 10, has_action( DisposableEmail::UPDATE_ACTION, [ $loaded_classes[ DisposableEmail::class ], 'update_blocklist' ] ) );
+		self::assertSame( 10, has_action( Events::CLEANUP_ACTION, [ Events::class, 'cleanup_trash' ] ) );
 	}
 
 	/**
@@ -1758,7 +1763,6 @@ CSS;
 			$hcaptcha = hcaptcha();
 
 			$hcaptcha->form_shown = true;
-			$hcaptcha->enable_form_interaction();
 
 			$hcaptcha->init_hooks();
 
@@ -1780,53 +1784,6 @@ CSS;
 		} finally {
 			remove_filter( 'hcap_delay_api_event', $delay_api_event_filter );
 		}
-	}
-
-	/**
-	 * Test the default delay can be restored explicitly or for a conversational form.
-	 */
-	public function test_get_delay_api_event_can_use_the_regular_delay(): void {
-		$subject = new Main();
-		$subject->enable_form_interaction();
-
-		self::assertSame( 'hCaptchaFormInteraction', $subject->get_delay_api_event() );
-
-		add_filter( 'hcap_delay_api_event', '__return_false' );
-		self::assertSame( '', $subject->get_delay_api_event() );
-		remove_filter( 'hcap_delay_api_event', '__return_false' );
-
-		// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Third-party hook name.
-		do_action( 'fluentform/conversational_enqueue_assets' );
-		self::assertSame( '', $subject->get_delay_api_event() );
-	}
-
-	/**
-	 * Test Colorlib enables interaction only for its enabled WordPress login form.
-	 */
-	public function test_register_form_interaction_for_colorlib_login(): void {
-		$subject = new Main();
-		$id      = [
-			'source'  => [ 'WordPress' ],
-			'form_id' => 'login',
-		];
-
-		$this->set_protected_property(
-			$subject,
-			'loaded_classes',
-			[ \HCaptcha\ColorlibCustomizer\Login::class => (object) [] ]
-		);
-		$subject->register_form_interaction( $id );
-		self::assertSame( '', $subject->get_delay_api_event() );
-
-		ob_start();
-		do_action( 'login_head' );
-		ob_end_clean();
-
-		$subject->register_form_interaction( array_merge( $id, [ 'form_id' => 'register' ] ) );
-		self::assertSame( '', $subject->get_delay_api_event() );
-
-		$subject->register_form_interaction( $id );
-		self::assertSame( 'hCaptchaFormInteraction', $subject->get_delay_api_event() );
 	}
 
 	/**
@@ -2293,11 +2250,11 @@ CSS;
 		$subject->load_modules();
 
 		$expected_loaded_classes = [
-			PluginStats::class,
-			AdminNotices::class,
 			MaxMindDb::class,
 			DisposableEmail::class,
 			Events::class,
+			PluginStats::class,
+			AdminNotices::class,
 			Privacy::class,
 			SupportModal::class,
 			WhatsNew::class,

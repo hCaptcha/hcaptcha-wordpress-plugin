@@ -115,4 +115,16 @@ class WordfenceTest extends WooCommerceTestCase {
 			'neither account form enabled' => [ false, false, true ],
 		];
 	}
+
+	/** Widget parameters returned as null by another filter pass through. */
+	public function test_record_widget_accepts_null(): void {
+		$args = [
+			'id' => [
+				'source'  => [ 'woocommerce/woocommerce.php' ],
+				'form_id' => 'login',
+			],
+		];
+
+		self::assertSame( [], ( new WooCommerce() )->record_widget( null, $args ) );
+	}
 }

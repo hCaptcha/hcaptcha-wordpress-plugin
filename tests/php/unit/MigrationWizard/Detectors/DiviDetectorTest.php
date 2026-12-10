@@ -173,5 +173,6 @@ class DiviDetectorTest extends HCaptchaTestCase {
 		WP_Mock::userFunction( 'get_template' )->andReturn( $theme );
 		WP_Mock::userFunction( 'get_posts' )->andReturn( [ 42 ] );
 		WP_Mock::userFunction( 'get_post_field' )->with( 'post_content', 42 )->andReturn( $content );
+		WP_Mock::userFunction( 'wp_cache_delete' );
 	}
 }

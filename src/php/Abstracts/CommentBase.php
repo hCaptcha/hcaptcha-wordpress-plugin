@@ -66,9 +66,10 @@ abstract class CommentBase {
 	 * @return array|WP_Error
 	 */
 	public function verify_rest_comment( $prepared_comment, WP_REST_Request $request ) {
+		// Match the route as WP_REST_Server does: its pattern also matches a trailing newline.
 		if (
 			! $request->is_method( 'POST' ) ||
-			'/wp/v2/comments' !== strtolower( $request->get_route() ) ||
+			1 !== preg_match( '@^/wp/v2/comments$@i', $request->get_route() ) ||
 			'note' === $request['type'] ||
 			is_wp_error( $prepared_comment )
 		) {

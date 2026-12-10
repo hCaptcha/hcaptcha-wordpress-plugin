@@ -1120,15 +1120,15 @@ const general = function( $ ) {
 		const buttonHeight = $checkConfig.outerHeight();
 		const buttonTop = $checkConfig.offset().top;
 
+		// A complete callback runs once per element; the promise resolves once for both.
 		$( 'html, body' ).stop().animate(
 			{
 				scrollTop: buttonTop - viewportHeight + buttonHeight,
 			},
 			1000,
-			function() {
-				$checkConfig[ 0 ].click();
-			},
-		);
+		).promise().done( function() {
+			$checkConfig[ 0 ].click();
+		} );
 	} );
 
 	$siteKey.on( 'change', function( e ) {

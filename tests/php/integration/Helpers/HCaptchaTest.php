@@ -337,9 +337,9 @@ class HCaptchaTest extends HCaptchaWPTestCase {
 	}
 
 	/**
-	 * Test that only a rendered challenge from a supported integration enables interaction.
+	 * Test that an integration waits for form interaction only when the filter enables it.
 	 */
-	public function test_form_display_enables_interaction_for_protected_supported_forms(): void {
+	public function test_form_interaction_requires_opt_in(): void {
 		$args = [
 			'id' => [
 				'source'  => [ 'events-manager/events-manager.php' ],
@@ -347,27 +347,16 @@ class HCaptchaTest extends HCaptchaWPTestCase {
 			],
 		];
 
-		$html = HCaptcha::form(
-			[
-				'id' => [
-					'source'  => [ 'other/other.php' ],
-					'form_id' => 123,
-				],
-			]
-		);
-		self::assertStringContainsString( 'class="h-captcha"', $html );
+		self::assertStringContainsString( 'class="h-captcha"', HCaptcha::form( $args ) );
 		self::assertSame( '', hcaptcha()->get_delay_api_event() );
 
-		add_filter( 'hcap_protect_form', '__return_false' );
-		$html = HCaptcha::form( $args );
-		remove_filter( 'hcap_protect_form', '__return_false' );
-
-		self::assertStringNotContainsString( '<h-captcha', $html );
-		self::assertSame( '', hcaptcha()->get_delay_api_event() );
-
-		$html = HCaptcha::form( $args );
-		self::assertStringContainsString( 'class="h-captcha hcaptcha-api-delayed"', $html );
-		self::assertSame( 'hCaptchaFormInteraction', hcaptcha()->get_delay_api_event() );
+		add_filter( 'hcap_delay_api_event', '__return_true' );
+		try {
+			self::assertStringContainsString( 'class="h-captcha hcaptcha-api-delayed"', HCaptcha::form( $args ) );
+			self::assertSame( 'hCaptchaFormInteraction', hcaptcha()->get_delay_api_event() );
+		} finally {
+			remove_filter( 'hcap_delay_api_event', '__return_true' );
+		}
 	}
 
 	/**
@@ -620,11 +609,11 @@ HTML;
 			'description' => 'When hCaptcha plugin is active and integration is on, hCaptcha settings must be modified on the <a href="http://test.test/wp-admin/options-general.php?page=hcaptcha&#038;tab=general" target="_blank">General settings page</a>.',
 		];
 
-		if ( version_compare( $GLOBALS['wp_version'], '7.0-RC1', '>=' ) ) {
-			$expected['description'] = str_replace( '&#038;', '&amp;', $expected['description'] );
-		}
+		$actual                  = HCaptcha::get_hcaptcha_plugin_notice();
+		$expected['description'] = str_replace( [ '&#038;', '&#38;' ], '&amp;', $expected['description'] );
+		$actual['description']   = str_replace( [ '&#038;', '&#38;' ], '&amp;', $actual['description'] );
 
-		self::assertSame( $expected, HCaptcha::get_hcaptcha_plugin_notice() );
+		self::assertSame( $expected, $actual );
 	}
 
 	/**

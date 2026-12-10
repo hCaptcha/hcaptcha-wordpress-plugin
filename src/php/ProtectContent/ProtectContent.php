@@ -11,6 +11,7 @@ use Exception;
 use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Helpers\Request;
+use WP_Comment;
 use WP_Error;
 use WP_Post;
 use WP_Query;
@@ -60,6 +61,11 @@ class ProtectContent {
 	private const REST_QUERY_BATCH_SIZE = 500;
 
 	/**
+	 * Maximum candidate posts inspected for one public REST collection.
+	 */
+	private const REST_QUERY_MAX_CANDIDATES = 5000;
+
+	/**
 	 * Error message.
 	 *
 	 * @var string
@@ -92,11 +98,18 @@ class ProtectContent {
 	private array $protected_urls = [];
 
 	/**
-	 * REST requests containing a protected post without clearance.
+	 * REST requests denied by content protection or the candidate limit.
 	 *
-	 * @var array<int, bool>
+	 * @var array<int, int>
 	 */
 	private array $denied_rest_requests = [];
+
+	/**
+	 * Protection status of listed posts in this request, keyed by post ID and clearance cookies.
+	 *
+	 * @var array<string, bool>
+	 */
+	private array $protected_posts = [];
 
 	/**
 	 * Init class.
@@ -107,6 +120,7 @@ class ProtectContent {
 		$this->resource_scope       = '';
 		$this->protected_urls       = [];
 		$this->denied_rest_requests = [];
+		$this->protected_posts      = [];
 
 		$settings = hcaptcha()->settings();
 
@@ -120,6 +134,9 @@ class ProtectContent {
 
 		add_action( 'rest_api_init', [ $this, 'init_rest_hooks' ], PHP_INT_MAX );
 		add_filter( 'rest_request_after_callbacks', [ $this, 'protect_rest_response' ], PHP_INT_MAX, 3 );
+		add_filter( 'the_posts', [ $this, 'protect_listed_posts' ], PHP_INT_MAX, 2 );
+		add_filter( 'the_comments', [ $this, 'protect_comments' ], PHP_INT_MAX, 2 );
+		add_filter( 'oembed_request_post_id', [ $this, 'protect_oembed' ], PHP_INT_MAX );
 
 		if ( ! Request::is_frontend() ) {
 			return;
@@ -153,6 +170,55 @@ class ProtectContent {
 			add_filter( 'rest_' . $post_type . '_query', [ $this, 'protect_rest_query' ], PHP_INT_MAX, 2 );
 			add_filter( 'rest_prepare_' . $post_type, [ $this, 'protect_rest_post' ], PHP_INT_MAX, 3 );
 		}
+
+		add_filter( 'rest_prepare_comment', [ $this, 'protect_rest_comment' ], PHP_INT_MAX, 3 );
+	}
+
+	/**
+	 * Suppress a comment on a protected post before it enters a REST response.
+	 *
+	 * Comment collections are filtered by the_comments, but a single comment is loaded by ID.
+	 *
+	 * @param mixed           $response Prepared response.
+	 * @param WP_Comment      $comment  Server-selected comment.
+	 * @param WP_REST_Request $request  REST request.
+	 *
+	 * @return mixed
+	 */
+	public function protect_rest_comment( $response, $comment, WP_REST_Request $request ) {
+		if (
+			! $response instanceof WP_REST_Response ||
+			! $comment instanceof WP_Comment ||
+			( ! $request->is_method( 'GET' ) && ! $request->is_method( 'HEAD' ) ) ||
+			! $this->is_comment_hidden( $comment )
+		) {
+			return $response;
+		}
+
+		$this->denied_rest_requests[ spl_object_id( $request ) ] = 403;
+
+		return new WP_REST_Response( [], 403 );
+	}
+
+	/**
+	 * Do not embed a protected post: the oEmbed response carries its title and author.
+	 *
+	 * @param int|mixed $post_id Post ID selected by the oEmbed endpoint.
+	 *
+	 * @return int|mixed
+	 */
+	public function protect_oembed( $post_id ) {
+		if ( ! is_numeric( $post_id ) || (int) $post_id <= 0 ) {
+			return $post_id;
+		}
+
+		$post_id = (int) $post_id;
+
+		if ( current_user_can( 'edit_post', $post_id ) || ! $this->is_post_id_protected( $post_id ) ) {
+			return $post_id;
+		}
+
+		return 0;
 	}
 
 	/**
@@ -173,7 +239,7 @@ class ProtectContent {
 			return $response;
 		}
 
-		$this->denied_rest_requests[ spl_object_id( $request ) ] = true;
+		$this->denied_rest_requests[ spl_object_id( $request ) ] = 403;
 
 		return new WP_REST_Response( [], 403 );
 	}
@@ -194,7 +260,18 @@ class ProtectContent {
 			return $query_args;
 		}
 
+		// Users who edit these posts read them in the admin, and the block editor queries them over REST.
+		if ( $this->can_edit_post_types( $query_args['post_type'] ?? 'post' ) ) {
+			return $query_args;
+		}
+
 		if ( ! empty( $query_args['post__in'] ) ) {
+			if ( count( $query_args['post__in'] ) > self::REST_QUERY_MAX_CANDIDATES ) {
+				return $this->reject_large_rest_query( $query_args, $request );
+			}
+
+			$this->prime_post_caches( $query_args['post__in'] );
+
 			$visible_ids = array_filter(
 				$query_args['post__in'],
 				function ( $post_id ) use ( $request ) {
@@ -208,6 +285,19 @@ class ProtectContent {
 			return $query_args;
 		}
 
+		return $this->filter_rest_query_candidates( $query_args, $request );
+	}
+
+	/**
+	 * Find uncleared post IDs while enforcing the scan budget.
+	 *
+	 * @param array           $query_args Native query arguments.
+	 * @param WP_REST_Request $request    REST request.
+	 *
+	 * @return array
+	 */
+	private function filter_rest_query_candidates( array $query_args, WP_REST_Request $request ): array {
+
 		$candidate_args                   = $query_args;
 		$candidate_args['fields']         = 'ids';
 		$candidate_args['posts_per_page'] = self::REST_QUERY_BATCH_SIZE;
@@ -216,9 +306,11 @@ class ProtectContent {
 		$candidate_args['no_found_rows']  = true;
 		$protected_ids                    = [];
 
-		for ( $offset = 0; ; $offset += self::REST_QUERY_BATCH_SIZE ) {
+		for ( $offset = 0; $offset < self::REST_QUERY_MAX_CANDIDATES; $offset += self::REST_QUERY_BATCH_SIZE ) {
 			$candidate_args['offset'] = $offset;
 			$candidates               = new WP_Query( $candidate_args );
+
+			$this->prime_post_caches( $candidates->posts );
 
 			foreach ( $candidates->posts as $post_id ) {
 				if ( $this->is_rest_post_protected( get_post( $post_id ), $request ) ) {
@@ -228,6 +320,15 @@ class ProtectContent {
 
 			if ( count( $candidates->posts ) < self::REST_QUERY_BATCH_SIZE ) {
 				break;
+			}
+
+			if ( self::REST_QUERY_MAX_CANDIDATES === $offset + self::REST_QUERY_BATCH_SIZE ) {
+				$candidate_args['offset']         = self::REST_QUERY_MAX_CANDIDATES;
+				$candidate_args['posts_per_page'] = 1;
+
+				if ( ( new WP_Query( $candidate_args ) )->posts ) {
+					return $this->reject_large_rest_query( $query_args, $request );
+				}
 			}
 		}
 
@@ -239,6 +340,178 @@ class ProtectContent {
 	}
 
 	/**
+	 * Load candidate posts and their terms in batches before permalinks are built.
+	 *
+	 * ID-only queries do not fill the post cache, so each permalink would otherwise query the database.
+	 *
+	 * @param array $post_ids Post IDs.
+	 *
+	 * @return void
+	 */
+	private function prime_post_caches( array $post_ids ): void {
+		$post_ids = array_filter( array_map( 'absint', $post_ids ) );
+
+		if ( $post_ids ) {
+			_prime_post_caches( array_unique( $post_ids ), true, false );
+		}
+	}
+
+	/**
+	 * Fail closed when exact REST totals would require an unbounded scan.
+	 *
+	 * @param array           $query_args Original query arguments.
+	 * @param WP_REST_Request $request    REST request.
+	 *
+	 * @return array
+	 */
+	private function reject_large_rest_query( array $query_args, WP_REST_Request $request ): array {
+		$this->denied_rest_requests[ spl_object_id( $request ) ] = 503;
+
+		$query_args['post__in'] = [ 0 ];
+
+		return $query_args;
+	}
+
+	/**
+	 * Remove protected posts before a feed or a listing prints their content.
+	 *
+	 * Search results, the blog index, archives, and post blocks print the excerpt or
+	 * the full content of posts that the visitor has not cleared. The singular main
+	 * query is left to the challenge page.
+	 *
+	 * Third-party code can apply the_posts with one argument or after a filter returned a non-array.
+	 *
+	 * @param array|mixed   $posts Query results.
+	 * @param WP_Query|null $query The current query.
+	 *
+	 * @return array|mixed
+	 */
+	public function protect_listed_posts( $posts, $query = null ) {
+		if ( ! is_array( $posts ) || ! $query instanceof WP_Query || ! $this->is_listing_query( $query ) ) {
+			return $posts;
+		}
+
+		if ( $query->is_comment_feed() && is_array( $query->comments ) ) {
+			$query->comments      = $this->filter_protected_comments( $query->comments );
+			$query->comment_count = count( $query->comments );
+		}
+
+		return array_values(
+			array_filter(
+				$posts,
+				function ( $post ) {
+					return ! $post instanceof WP_Post ||
+						! is_post_type_viewable( $post->post_type ) ||
+						! $this->is_post_id_protected( $post->ID );
+				}
+			)
+		);
+	}
+
+	/**
+	 * Remove comments on protected posts from comment lists, widgets, and REST collections.
+	 *
+	 * @param array|mixed $comments Comment query results.
+	 * @param mixed       $query    The comment query.
+	 *
+	 * @return array|mixed
+	 * @noinspection PhpUnusedParameterInspection
+	 */
+	public function protect_comments( $comments, $query = null ) {
+		if ( ! is_array( $comments ) || ! $this->is_visitor_request() ) {
+			return $comments;
+		}
+
+		return $this->filter_protected_comments( $comments );
+	}
+
+	/**
+	 * Whether the request serves visitors: a front-end page, an AJAX call, or REST.
+	 *
+	 * Cron, WP-CLI, XML-RPC and admin screens read comments for notifications, exports and moderation.
+	 *
+	 * @return bool
+	 */
+	private function is_visitor_request(): bool {
+		if ( Request::is_cli() || Request::is_xml_rpc() || wp_doing_cron() ) {
+			return false;
+		}
+
+		return Request::is_frontend() || wp_doing_ajax() || Request::is_rest();
+	}
+
+	/**
+	 * Whether a comment must be hidden from the current user.
+	 *
+	 * Moderators and users who can edit the post read its comments without clearance.
+	 *
+	 * @param WP_Comment $comment Comment.
+	 *
+	 * @return bool
+	 */
+	private function is_comment_hidden( WP_Comment $comment ): bool {
+		$post_id = (int) $comment->comment_post_ID;
+
+		if ( current_user_can( 'moderate_comments' ) || ( $post_id && current_user_can( 'edit_post', $post_id ) ) ) {
+			return false;
+		}
+
+		return $this->is_post_id_protected( $post_id );
+	}
+
+	/**
+	 * Whether a query lists content outside the singular page that the challenge protects.
+	 *
+	 * @param WP_Query $query Query.
+	 *
+	 * @return bool
+	 */
+	private function is_listing_query( WP_Query $query ): bool {
+		if ( $query->is_feed() ) {
+			return true;
+		}
+
+		return Request::is_frontend() && ! ( $query->is_main_query() && $query->is_singular() );
+	}
+
+	/**
+	 * Drop comments whose post requires content protection.
+	 *
+	 * @param array $comments Comments.
+	 *
+	 * @return array
+	 */
+	private function filter_protected_comments( array $comments ): array {
+		return array_values(
+			array_filter(
+				$comments,
+				function ( $comment ) {
+					return ! $comment instanceof WP_Comment || ! $this->is_comment_hidden( $comment );
+				}
+			)
+		);
+	}
+
+	/**
+	 * Check a post once per request.
+	 *
+	 * @param int $post_id Post ID.
+	 *
+	 * @return bool
+	 */
+	private function is_post_id_protected( int $post_id ): bool {
+		// The result depends on the clearance cookies, so they are part of the key.
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Hashed as a cache key only.
+		$key = $post_id . '|' . md5( wp_json_encode( [ $_COOKIE[ self::COOKIE_NAME ] ?? '', $_COOKIE[ self::SESSION_COOKIE_NAME ] ?? '' ] ) );
+
+		if ( ! array_key_exists( $key, $this->protected_posts ) ) {
+			$this->protected_posts[ $key ] = $this->is_post_protected( get_post( $post_id ) );
+		}
+
+		return $this->protected_posts[ $key ];
+	}
+
+	/**
 	 * Check the selected post against its own URL rule and clearance scope.
 	 *
 	 * @param WP_Post|null    $post    Selected post.
@@ -247,7 +520,51 @@ class ProtectContent {
 	 * @return bool
 	 */
 	private function is_rest_post_protected( ?WP_Post $post, WP_REST_Request $request ): bool {
-		if ( ! $post || ( 'edit' === $request['context'] && current_user_can( 'edit_post', $post->ID ) ) ) {
+		if (
+			! $post ||
+			( 'edit' === $request['context'] && current_user_can( 'edit_post', $post->ID ) ) ||
+			$this->can_edit_post_types( $post->post_type )
+		) {
+			return false;
+		}
+
+		return $this->is_post_protected( $post );
+	}
+
+	/**
+	 * Whether the current user can edit posts of every given type.
+	 *
+	 * @param string|string[]|mixed $post_types Post types.
+	 *
+	 * @return bool
+	 */
+	private function can_edit_post_types( $post_types ): bool {
+		$post_types = array_filter( (array) $post_types, 'is_string' );
+
+		if ( ! $post_types || ! is_user_logged_in() ) {
+			return false;
+		}
+
+		foreach ( $post_types as $post_type ) {
+			$object = get_post_type_object( $post_type );
+
+			if ( ! $object || ! current_user_can( $object->cap->edit_posts ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Check whether a post has a protected URL without a clearance cookie.
+	 *
+	 * @param WP_Post|null $post Post to check.
+	 *
+	 * @return bool
+	 */
+	private function is_post_protected( ?WP_Post $post ): bool {
+		if ( ! $post ) {
 			return false;
 		}
 
@@ -283,10 +600,19 @@ class ProtectContent {
 			return $response;
 		}
 
+		$status = $this->denied_rest_requests[ $request_id ];
 		unset( $this->denied_rest_requests[ $request_id ] );
 
 		if ( is_wp_error( $response ) ) {
 			return $response;
+		}
+
+		if ( 503 === $status ) {
+			return new WP_Error(
+				'hcaptcha_content_query_limit',
+				__( 'Content protection cannot safely filter this request.', 'hcaptcha-for-forms-and-more' ),
+				[ 'status' => 503 ]
+			);
 		}
 
 		return new WP_Error(
@@ -304,15 +630,46 @@ class ProtectContent {
 	 * @return string
 	 */
 	private function match_resource_scope( string $url ): string {
+		$urls  = array_unique( [ $url, $this->get_legacy_url( $url ) ] );
 		$scope = '';
 
 		foreach ( $this->protected_urls as $rule ) {
-			if ( $this->matches_protected_url( $rule, $url ) && strlen( $rule ) > strlen( $scope ) ) {
-				$scope = $rule;
+			if ( strlen( $rule ) <= strlen( $scope ) ) {
+				continue;
+			}
+
+			foreach ( $urls as $candidate ) {
+				if ( $this->matches_protected_url( $rule, $candidate ) ) {
+					$scope = $rule;
+					break;
+				}
 			}
 		}
 
 		return $scope;
+	}
+
+	/**
+	 * Get a normalized URL in the form used before 5.6.0.
+	 *
+	 * That form took the scheme from the current request and had no port. Full-URL
+	 * rules written for it must keep protecting the same pages, so both forms are matched.
+	 *
+	 * @param string $url Normalized URL.
+	 *
+	 * @return string
+	 */
+	private function get_legacy_url( string $url ): string {
+		$origin = $this->normalize_url( '/' );
+		$origin = substr( $origin, 0, -1 );
+
+		if ( 0 !== strpos( $url, $origin ) ) {
+			return $url;
+		}
+
+		$host = (string) wp_parse_url( home_url(), PHP_URL_HOST );
+
+		return ( is_ssl() ? 'https' : 'http' ) . '://' . $host . substr( $url, strlen( $origin ) );
 	}
 
 	/**
@@ -1037,8 +1394,17 @@ class ProtectContent {
 	 * @return string
 	 */
 	private function normalize_url( string $url, bool $decode_path = false ): string {
-		$scheme = is_ssl() ? 'https' : 'http';
-		$host   = wp_parse_url( home_url(), PHP_URL_HOST );
+		$site   = wp_parse_args(
+			wp_parse_url( home_url() ),
+			[
+				'scheme' => 'http',
+				'host'   => '',
+				'port'   => null,
+			]
+		);
+		$scheme = $site['scheme'];
+		$host   = $site['host'];
+		$port   = $site['port'];
 		$url    = 0 === strpos( $url, '//' ) ? $scheme . '://' . $host . $url : $url;
 
 		$parts = wp_parse_url( $url );
@@ -1059,6 +1425,7 @@ class ProtectContent {
 			[
 				'scheme' => $scheme,
 				'host'   => $host,
+				'port'   => $port,
 			]
 		);
 
@@ -1070,6 +1437,7 @@ class ProtectContent {
 		$url = $parts['scheme'] . '://';
 
 		$url .= $parts['host'];
+		$url .= null !== $parts['port'] ? ':' . $parts['port'] : '';
 		$url .= $parts['path'] ?: '';
 		$url .= $parts['query'] ? '?' . $parts['query'] : '';
 		$url .= $parts['fragment'] ? '#' . $parts['fragment'] : '';

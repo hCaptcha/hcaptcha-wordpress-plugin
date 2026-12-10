@@ -25,10 +25,12 @@ class Brevo {
 	/**
 	 * Select the original form with an in-memory disabled CAPTCHA flag.
 	 *
-	 * @param string $query SQL query.
+	 * @param string|mixed $query SQL query.
 	 * @return string
 	 */
-	public function filter_form_query( string $query ): string {
+	public function filter_form_query( $query ): string {
+		$query = (string) $query;
+
 		global $wpdb;
 
 		$table  = $wpdb->prefix . 'sib_model_forms';

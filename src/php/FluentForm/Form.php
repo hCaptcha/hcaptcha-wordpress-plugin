@@ -12,6 +12,7 @@
 
 namespace HCaptcha\FluentForm;
 
+use FluentForm\App\Helpers\Helper;
 use FluentForm\App\Models\Form as FluentForm;
 use FluentForm\App\Modules\Form\FormFieldsParser;
 use FluentForm\Framework\Helpers\ArrayHelper;
@@ -84,6 +85,15 @@ class Form extends LoginBase {
 	private array $pending_login_users = [];
 
 	/**
+	 * ID of the form whose native reCAPTCHA or Turnstile is rendered or checked now.
+	 *
+	 * Set only for a form that hCaptcha does not verify in this request.
+	 *
+	 * @var int
+	 */
+	private int $native_captcha_form_id = 0;
+
+	/**
 	 * Init hooks.
 	 *
 	 * @return void
@@ -97,6 +107,10 @@ class Form extends LoginBase {
 		add_filter( 'fluentform/rendering_form', [ $this, 'fluentform_rendering_form_filter' ] );
 		add_filter( 'fluentform/has_hcaptcha', [ $this, 'fluentform_has_hcaptcha' ] );
 		add_filter( 'fluentform/disable_captcha', [ $this, 'disable_other_captcha' ], 10, 3 );
+		add_filter( 'fluentform/rendering_field_data_recaptcha', [ $this, 'select_native_captcha_form' ], PHP_INT_MAX, 2 );
+		add_filter( 'fluentform/rendering_field_data_turnstile', [ $this, 'select_native_captcha_form' ], PHP_INT_MAX, 2 );
+		add_filter( 'hcap_mask_native_captcha', [ $this, 'mask_native_captcha' ], 10, 2 );
+		add_action( 'fluentform/after_form_render', [ $this, 'reset_native_captcha_form' ] );
 		add_filter( 'hcap_print_hcaptcha_scripts', [ $this, 'print_hcaptcha_scripts' ], 0 );
 		add_action( 'wp_print_footer_scripts', [ $this, 'print_footer_scripts' ], 9 );
 		add_filter( 'script_loader_tag', [ $this, 'add_type_module' ], 10, 3 );
@@ -105,16 +119,97 @@ class Form extends LoginBase {
 	}
 
 	/**
-	 * Skip Fluent Forms' validation; the hCaptcha plugin validates its widget.
+	 * Skip Fluent Forms' validation where the hCaptcha plugin validates the submission.
+	 *
+	 * The hCaptcha plugin replaces Fluent Forms' own hCaptcha field. A native
+	 * reCAPTCHA or Turnstile stays in force on a form that hCaptcha does not verify:
+	 * a login form below the login threshold, or a form excluded from protection.
 	 *
 	 * @param bool|mixed   $disabled Whether validation is already disabled.
 	 * @param object|mixed $form     Submitted form.
 	 * @param string       $type     CAPTCHA provider.
 	 * @return bool
-	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function disable_other_captcha( $disabled, $form, string $type ): bool {
-		return $disabled || in_array( $type, [ 'hcaptcha', 'recaptcha', 'turnstile' ], true );
+		if ( $disabled || 'hcaptcha' === $type ) {
+			return true;
+		}
+
+		if ( ! in_array( $type, [ 'recaptcha', 'turnstile' ], true ) ) {
+			return false;
+		}
+
+		// Fluent Forms reads its CAPTCHA keys right after this filter.
+		$this->native_captcha_form_id = $this->keeps_native_captcha( $form ) ? (int) $form->id : 0;
+
+		return 0 === $this->native_captcha_form_id;
+	}
+
+	/**
+	 * Select the form whose native CAPTCHA field Fluent Forms renders next.
+	 *
+	 * @param array|mixed  $data Field data.
+	 * @param object|mixed $form Rendered form.
+	 * @return array|mixed
+	 */
+	public function select_native_captcha_form( $data, $form ) {
+		$this->native_captcha_form_id = $this->keeps_native_captcha( $form ) ? (int) $form->id : 0;
+
+		return $data;
+	}
+
+	/**
+	 * Keep the native Fluent Forms CAPTCHA keys for the selected form.
+	 *
+	 * @param bool|mixed $mask     Whether to mask the native setting.
+	 * @param array      $surfaces Protected surfaces controlled by the setting.
+	 * @return bool
+	 */
+	public function mask_native_captcha( $mask, array $surfaces ): bool {
+		return (bool) $mask && ! ( $this->native_captcha_form_id && in_array( 'fluent_form', $surfaces, true ) );
+	}
+
+	/**
+	 * Mask the native keys again after a form is rendered.
+	 *
+	 * @return void
+	 */
+	public function reset_native_captcha_form(): void {
+		$this->native_captcha_form_id = 0;
+	}
+
+	/**
+	 * Whether a form is a Fluent Forms conversational form.
+	 *
+	 * @param int $form_id Form ID.
+	 * @return bool
+	 */
+	protected function is_conversational_form( int $form_id ): bool {
+		return class_exists( Helper::class ) && Helper::isConversionForm( $form_id );
+	}
+
+	/**
+	 * Whether a form keeps its native CAPTCHA because hCaptcha does not verify it in this request.
+	 *
+	 * @param object|mixed $form Form.
+	 * @return bool
+	 */
+	private function keeps_native_captcha( $form ): bool {
+		$form_id = is_object( $form ) ? (int) ( $form->id ?? 0 ) : 0;
+
+		// A conversational form never renders the native field, so its token is always missing.
+		if ( ! $form_id || $this->is_conversational_form( $form_id ) ) {
+			return false;
+		}
+
+		$id = $this->get_form_expected_id( $form_id );
+
+		/** This filter is documented in src/php/Helpers/HCaptcha.php. */
+		if ( ! apply_filters( 'hcap_protect_form', true, $id['source'], $id['form_id'] ) ) {
+			return true;
+		}
+
+		return $this->is_login_form( $form ) && ! $this->is_login_limit_exceeded();
 	}
 
 	/**
@@ -208,6 +303,9 @@ class Form extends LoginBase {
 	 * @noinspection PhpUndefinedFieldInspection
 	 */
 	public function verify( array $errors, array $data, FluentForm $form, array $fields ): array {
+		// Fluent Forms has checked its native CAPTCHA by now.
+		$this->reset_native_captcha_form();
+
 		$form_id               = (int) $form->id;
 		$login_user            = null;
 		$requires_verification = true;

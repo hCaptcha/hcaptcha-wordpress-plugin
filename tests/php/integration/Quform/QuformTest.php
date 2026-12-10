@@ -96,6 +96,12 @@ class QuformTest extends HCaptchaWPTestCase {
 			],
 			$filtered['elements'][0]['elements']
 		);
+
+		// A form configuration without elements passes through without a warning.
+		self::assertSame( [ 'id' => 2 ], ( new Quform() )->remove_other_captcha_elements( [ 'id' => 2 ] ) );
+
+		// A configuration returned as null by another filter passes through.
+		self::assertSame( [], ( new Quform() )->remove_other_captcha_elements( null ) );
 	}
 
 	/**

@@ -55,22 +55,21 @@ class BrizyDetector extends AbstractDetector {
 			return [];
 		}
 
-		$posts = get_posts(
+		$found = false;
+
+		$this->each_post(
 			[
-				'post_type'      => 'any',
-				'post_status'    => [ 'publish', 'private' ],
-				'posts_per_page' => -1,
-				'fields'         => 'ids',
-			]
+				'post_type'   => 'any',
+				'post_status' => [ 'publish', 'private' ],
+			],
+			static function ( int $post_id ) use ( &$found ): bool {
+				$found = (bool) preg_match( '/<form\b[^>]*\bbrz-form\b/i', (string) get_post_field( 'post_content', $post_id ) );
+
+				return $found;
+			}
 		);
 
-		foreach ( $posts as $post_id ) {
-			if ( preg_match( '/<form\b[^>]*\bbrz-form\b/i', (string) get_post_field( 'post_content', $post_id ) ) ) {
-				return [ $this->build_result( 'recaptcha', 'brizy_form', DetectionResult::CONFIDENCE_MEDIUM ) ];
-			}
-		}
-
-		return [];
+		return $found ? [ $this->build_result( 'recaptcha', 'brizy_form', DetectionResult::CONFIDENCE_MEDIUM ) ] : [];
 	}
 
 	/**

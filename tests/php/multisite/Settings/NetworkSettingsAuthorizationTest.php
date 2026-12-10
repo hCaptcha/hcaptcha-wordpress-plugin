@@ -107,6 +107,32 @@ class NetworkSettingsAuthorizationTest extends WPAjaxTestCase {
 	}
 
 	/**
+	 * A network import must report the change made by the settings filter.
+	 */
+	public function test_network_import_reports_persisted_change(): void {
+		$this->create_network_administrator();
+		$this->activate_network_settings();
+		update_option( PluginSettingsBase::OPTION_NAME, [ 'theme' => 'site-local-theme' ] );
+
+		$payload = [
+			'meta'     => [
+				'plugin'         => hcaptcha()->settings()->get_plugin_name(),
+				'schema_version' => SettingsTransfer::SCHEMA_VERSION,
+			],
+			'settings' => [ 'theme' => 'dark' ],
+		];
+		$result  = ( new SettingsTransfer() )->apply_import_payload( $payload );
+
+		self::assertNull( $result );
+		self::assertSame( 'dark', get_site_option( PluginSettingsBase::OPTION_NAME )['theme'] ?? null );
+		self::assertSame( [ 'theme' => 'site-local-theme' ], get_option( PluginSettingsBase::OPTION_NAME ) );
+		self::assertSame(
+			'Current and imported hCaptcha settings are the same.',
+			( new SettingsTransfer() )->apply_import_payload( $payload )
+		);
+	}
+
+	/**
 	 * Test that a main-site administrator cannot access active network settings.
 	 */
 	public function test_main_site_administrator_cannot_render_or_export_network_settings(): void {

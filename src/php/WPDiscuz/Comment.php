@@ -22,6 +22,16 @@ class Comment extends Base {
 	protected const RECAPTCHA_OPTIONS = [ 'showForGuests', 'showForUsers' ];
 
 	/**
+	 * Hooks that run wpDiscuz's addComment() through admin-ajax and its own AJAX dispatcher.
+	 */
+	private const ADD_COMMENT_HOOKS = [
+		'wp_ajax_wpdAddComment',
+		'wp_ajax_nopriv_wpdAddComment',
+		'wpdiscuz_wpdAddComment',
+		'wpdiscuz_nopriv_wpdAddComment',
+	];
+
+	/**
 	 * Add hooks.
 	 *
 	 * @return void
@@ -81,11 +91,7 @@ class Comment extends Base {
 	public function verify( $comment_data ) {
 		// Nonce is checked by wpDiscuz.
 
-		// Match the action selected by WordPress admin-ajax, including query actions.
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		$action = isset( $_REQUEST['action'] ) && is_string( $_REQUEST['action'] ) ? wp_unslash( $_REQUEST['action'] ) : '';
-
-		if ( ! ( 'wpdAddComment' === $action && wp_doing_ajax() ) ) {
+		if ( ! $this->is_add_comment_request() ) {
 			return $comment_data;
 		}
 
@@ -154,5 +160,23 @@ class Comment extends Base {
 ';
 
 		HCaptcha::css_display( $css );
+	}
+
+	/**
+	 * Whether wpDiscuz is adding a comment through admin-ajax or its own AJAX dispatcher.
+	 *
+	 * The dispatched hook decides, not the raw action: the wpDiscuz dispatcher trims the
+	 * action, so a padded action such as "wpdAddComment " still adds the comment.
+	 *
+	 * @return bool
+	 */
+	private function is_add_comment_request(): bool {
+		foreach ( self::ADD_COMMENT_HOOKS as $hook ) {
+			if ( doing_action( $hook ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 }

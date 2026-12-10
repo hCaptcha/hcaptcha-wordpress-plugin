@@ -8,6 +8,7 @@
 namespace HCaptcha\Tests\Integration\Helpers;
 
 use Exception;
+use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\FormSubmitTime;
 use HCaptcha\Helpers\FormSubmitTimeStore;
 use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
@@ -497,6 +498,76 @@ class FormSubmitTimeTest extends HCaptchaWPTestCase {
 		self::assertSame( 'fst-replayed-or-expired', $this->subject->verify_token( 0 )->get_error_code() );
 	}
 
+	/** A same-client replacement succeeds with no free registry slot. */
+	public function test_replacement_at_site_capacity(): void {
+		$this->enable_fst();
+		$this->seed_registry( FormSubmitTimeStore::MAX_OUTSTANDING - 1 );
+		$original    = $this->issue_token( '1', '198.51.100.20' )['data']['token'];
+		$replacement = $this->issue_token( '1', '198.51.100.20', $original )['data']['token'];
+
+		self::assertArrayNotHasKey( 'version', $this->payload_from_token( $replacement ) );
+		self::assertCount( FormSubmitTimeStore::MAX_OUTSTANDING, $this->get_registry() );
+		$_POST['hcap_fst_token'] = $original;
+		self::assertSame( 'fst-replayed-or-expired', $this->subject->verify_token( 0 )->get_error_code() );
+		$_POST['hcap_fst_token'] = $replacement;
+		self::assertTrue( $this->subject->verify_token( 0 ) );
+	}
+
+	/** Expired stateless tokens are rejected before reaching the database. */
+	public function test_expired_stateless_token_does_not_write(): void {
+		global $wpdb;
+
+		$store       = new FormSubmitTimeStore();
+		$query_count = $wpdb->num_queries;
+		$error       = $store->consume_stateless( 'expired-signature', time() - 1 );
+
+		self::assertSame( 'fst-expired', $error->get_error_code() );
+		self::assertSame( $query_count, $wpdb->num_queries );
+	}
+
+	/**
+	 * Record stateless consumption only after siteverify accepts the challenge.
+	 *
+	 * @param string $response The hCaptcha response.
+	 * @param bool   $verified Whether siteverify accepts the response.
+	 * @dataProvider dp_stateless_consumption
+	 */
+	public function test_api_consumes_stateless_token_only_after_siteverify( string $response, bool $verified ): void {
+		$this->enable_fst();
+		$payload = [
+			'post_id'   => '1',
+			'issued_at' => time() - 10,
+			'ttl'       => FormSubmitTime::DEFAULT_TOKEN_TTL,
+			'token_id'  => wp_generate_password( 32, false ),
+			'version'   => 2,
+		];
+		$method  = $this->set_method_accessibility( $this->subject, 'token_from_payload' );
+		$token   = $method->invoke( $this->subject, $payload );
+		$this->prepare_verify_request( $response, $verified );
+		remove_filter( 'hcap_verify_fst_token', '__return_true' );
+		$_POST['hcap_fst_token'] = $token;
+
+		$result = API::verify_request( $response );
+		self::assertSame( $verified, null === $result, $result ?? '' );
+
+		$signature = explode( '-', $token, 2 )[1];
+		$store     = new FormSubmitTimeStore();
+		self::assertSame( $verified, $store->is_consumed( $signature, $payload['issued_at'] + $payload['ttl'] ) );
+	}
+
+	/**
+	 * Challenge verification outcomes.
+	 *
+	 * @return array
+	 */
+	public function dp_stateless_consumption(): array {
+		return [
+			'missing response' => [ '', false ],
+			'rejected'         => [ 'invalid response', false ],
+			'accepted'         => [ 'some response', true ],
+		];
+	}
+
 	/**
 	 * Test untrusted forwarding headers cannot rotate the client identity.
 	 */
@@ -530,12 +601,33 @@ class FormSubmitTimeTest extends HCaptchaWPTestCase {
 		);
 		hcaptcha()->init_hooks();
 
-		$_SERVER['HTTP_X_FORWARDED_FOR'] = '198.51.100.1, 198.51.100.2';
-		$response                        = $this->issue_token( '1', '192.0.2.1' );
+		// Neither the trusted header nor REMOTE_ADDR holds a usable address.
+		$_SERVER['HTTP_X_FORWARDED_FOR'] = 'unknown';
+		$response                        = $this->issue_token( '1', 'unknown' );
 
 		self::assertFalse( $response['success'] );
 		self::assertSame( 'fst-invalid-client', $response['data']['code'] );
 		self::assertSame( [], $this->get_registry() );
+	}
+
+	/**
+	 * Test a trusted header chain identifies the client by the address its proxy added.
+	 */
+	public function test_issue_token_uses_proxy_added_address_from_chain(): void {
+		update_option(
+			'hcaptcha_settings',
+			[
+				'set_min_submit_time'     => 'on',
+				'trusted_address_headers' => [ 'HTTP_X_FORWARDED_FOR' ],
+			]
+		);
+		hcaptcha()->init_hooks();
+
+		$_SERVER['HTTP_X_FORWARDED_FOR'] = '198.51.100.1, 198.51.100.2';
+		$response                        = $this->issue_token( '1', '192.0.2.1' );
+
+		self::assertTrue( $response['success'] );
+		self::assertSame( '198.51.100.2', hcap_get_user_ip( false ) );
 	}
 
 	/**

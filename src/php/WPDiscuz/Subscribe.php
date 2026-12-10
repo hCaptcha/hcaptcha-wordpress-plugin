@@ -51,12 +51,12 @@ class Subscribe extends Base {
 	/**
 	 * Verify request.
 	 *
-	 * @param bool $can_subscribe Whether the subscription can proceed.
+	 * @param bool|mixed $can_subscribe Whether the subscription can proceed. An earlier filter may return a non-bool.
 	 *
 	 * @return bool
 	 * @noinspection PhpUnreachableStatementInspection
 	 */
-	public function verify( bool $can_subscribe = true ): bool {
+	public function verify( $can_subscribe = true ): bool {
 		if ( ! $can_subscribe ) {
 			return false;
 		}

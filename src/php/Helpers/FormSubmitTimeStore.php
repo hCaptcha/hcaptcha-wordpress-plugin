@@ -110,6 +110,10 @@ final class FormSubmitTimeStore {
 	public function consume_stateless( string $signature, int $expires_at ) {
 		global $wpdb;
 
+		if ( $expires_at < time() ) {
+			return hcap_get_wp_error( 'fst-expired' );
+		}
+
 		// The unique option_name index makes simultaneous submissions single-use.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$inserted = $wpdb->query(

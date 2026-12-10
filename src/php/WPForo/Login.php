@@ -35,9 +35,7 @@ class Login extends LoginBase {
 	 * @return WP_User|WP_Error
 	 */
 	public function verify( $user, string $password ) {
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing
-		$action = isset( $_POST['wpfaction'] ) ? sanitize_key( wp_unslash( $_POST['wpfaction'] ) ) : '';
-
-		return 'login' === $action ? $this->login_base_verify( $user, $password ) : $user;
+		// wpForo routes wpfaction from POST and GET, so check the dispatched action instead.
+		return doing_action( 'wpforo_action_login' ) ? $this->login_base_verify( $user, $password ) : $user;
 	}
 }

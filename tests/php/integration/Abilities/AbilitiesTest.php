@@ -357,6 +357,41 @@ class AbilitiesTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * The export ability output, validated by core, can carry the MaxMind license key.
+	 */
+	public function test_export_settings_ability_with_maxmind_key(): void {
+		$current_user_id = get_current_user_id();
+
+		update_option(
+			PluginSettingsBase::OPTION_NAME,
+			[
+				'site_key'    => 'site-key-3',
+				'secret_key'  => 'secret-key-3',
+				'maxmind_key' => 'maxmind-license',
+				'theme'       => 'light',
+			]
+		);
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
+
+		try {
+			$payload = wp_get_ability( 'hcaptcha/export-settings' )->execute( [ 'include_keys' => true ] );
+		} finally {
+			wp_set_current_user( $current_user_id );
+		}
+
+		self::assertIsArray( $payload );
+		self::assertSame(
+			[
+				'site_key'    => 'site-key-3',
+				'secret_key'  => 'secret-key-3',
+				'maxmind_key' => 'maxmind-license',
+			],
+			$payload['keys']
+		);
+		self::assertArrayNotHasKey( 'maxmind_key', $payload['settings'] );
+	}
+
+	/**
 	 * Test import_settings() in dry-run mode.
 	 */
 	public function test_import_settings_dry_run(): void {
@@ -474,6 +509,9 @@ class AbilitiesTest extends HCaptchaWPTestCase {
 		$transfer = new SettingsTransfer();
 		$payload  = $transfer->build_export_payload( true );
 
+		$payload['settings']['site_key']   = 'smuggled-site';
+		$payload['settings']['secret_key'] = 'smuggled-secret';
+
 		update_option( PluginSettingsBase::OPTION_NAME, $existing_settings );
 
 		$result = $subject->import_settings(
@@ -493,8 +531,8 @@ class AbilitiesTest extends HCaptchaWPTestCase {
 		$saved = get_option( PluginSettingsBase::OPTION_NAME, [] );
 		self::assertSame( 'dark', $saved['theme'] ?? '' );
 		self::assertSame( 'compact', $saved['size'] ?? '' );
-		self::assertNotSame( 'skip-site', $saved['site_key'] ?? '' );
-		self::assertNotSame( 'skip-secret', $saved['secret_key'] ?? '' );
+		self::assertSame( 'keep-site', $saved['site_key'] ?? '' );
+		self::assertSame( 'keep-secret', $saved['secret_key'] ?? '' );
 	}
 
 	/**

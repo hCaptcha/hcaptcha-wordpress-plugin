@@ -19,6 +19,68 @@ use HCaptcha\MigrationWizard\SurfaceMapping;
 abstract class AbstractDetector implements SourceDetectorInterface {
 
 	/**
+	 * Posts loaded per detection query.
+	 */
+	protected const SCAN_BATCH_SIZE = 100;
+
+	/**
+	 * Most posts one detector inspects, so a scan of a large site finishes in one request.
+	 */
+	protected const SCAN_MAX_POSTS = 5000;
+
+	/**
+	 * Visit the posts selected by a query in bounded batches.
+	 *
+	 * WP_Query loads each batch, and its meta when asked, with one query instead of one
+	 * query per post. Each visited post is dropped from the object cache afterwards, so
+	 * a scan does not keep every post's content in memory.
+	 *
+	 * @param array    $query_args get_posts() arguments.
+	 * @param callable $callback   Receives one post ID. Returning true stops the scan.
+	 * @param bool     $with_meta  Whether the callback reads post meta.
+	 *
+	 * @return void
+	 */
+	protected function each_post( array $query_args, callable $callback, bool $with_meta = false ): void {
+		unset( $query_args['numberposts'], $query_args['nopaging'], $query_args['fields'] );
+
+		$query_args = array_merge(
+			$query_args,
+			[
+				'posts_per_page'         => static::SCAN_BATCH_SIZE,
+				'orderby'                => 'ID',
+				'order'                  => 'ASC',
+				'no_found_rows'          => true,
+				'update_post_term_cache' => false,
+				'update_post_meta_cache' => $with_meta,
+			]
+		);
+
+		for ( $page = 1; ( $page - 1 ) * static::SCAN_BATCH_SIZE < static::SCAN_MAX_POSTS; $page++ ) {
+			$posts = (array) get_posts( array_merge( $query_args, [ 'paged' => $page ] ) );
+
+			foreach ( $posts as $post ) {
+				$post_id = (int) ( is_object( $post ) ? $post->ID : $post );
+				$stop    = true === $callback( $post_id );
+
+				wp_cache_delete( $post_id, 'posts' );
+
+				if ( $with_meta ) {
+					wp_cache_delete( $post_id, 'post_meta' );
+				}
+
+				if ( $stop ) {
+					return;
+				}
+			}
+
+			if ( count( $posts ) < static::SCAN_BATCH_SIZE ) {
+				break;
+			}
+		}
+	}
+
+	/**
 	 * Check if a plugin is active.
 	 *
 	 * @param string $plugin_slug Plugin slug (e.g., 'plugin-dir/plugin-file.php').

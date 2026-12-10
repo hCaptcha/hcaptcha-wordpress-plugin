@@ -74,10 +74,9 @@ class FormTest extends HCaptchaWPTestCase {
 		];
 		$html       = '<div class="awsm-job-form-group">' . "\n" . '<input type="submit">';
 		$args       = [
-			'action'         => Form::ACTION,
-			'name'           => Form::NONCE,
-			'hcaptcha_class' => 'h-captcha hcaptcha-api-delayed',
-			'id'             => [
+			'action' => Form::ACTION,
+			'name'   => Form::NONCE,
+			'id'     => [
 				'source'  => [ 'wp-job-openings/wp-job-openings.php' ],
 				'form_id' => $form_id,
 			],

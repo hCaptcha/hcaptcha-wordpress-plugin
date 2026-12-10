@@ -225,6 +225,9 @@ class LostPasswordTest extends HCaptchaWPTestCase {
 		$validation_error = new WP_Error( 'some error' );
 		$expected         = clone $validation_error;
 
+		// The bbPress lost password form posts to wp-login.php.
+		$GLOBALS['pagenow'] = 'wp-login.php'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+
 		$this->prepare_lost_password_request();
 		$this->prepare_widget_id(
 			[

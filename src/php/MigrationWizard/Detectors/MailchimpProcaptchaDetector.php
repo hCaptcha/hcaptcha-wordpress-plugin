@@ -54,32 +54,33 @@ class MailchimpProcaptchaDetector extends AbstractDetector {
 			return [];
 		}
 
-		$form_ids = get_posts(
+		$found = false;
+
+		$this->each_post(
 			[
-				'post_type'      => 'mc4wp-form',
-				'post_status'    => [ 'publish', 'private' ],
-				'posts_per_page' => -1,
-				'fields'         => 'ids',
-				'no_found_rows'  => true,
-			]
+				'post_type'   => 'mc4wp-form',
+				'post_status' => [ 'publish', 'private' ],
+			],
+			static function ( int $form_id ) use ( &$found ): bool {
+				$content = get_post_field( 'post_content', $form_id );
+				$found   = is_string( $content ) && preg_match( '/<input\b[^>]*\bname=[\'"]procaptcha[\'"][^>]*>/i', $content );
+
+				return $found;
+			}
 		);
 
-		foreach ( $form_ids as $form_id ) {
-			$content = get_post_field( 'post_content', (int) $form_id );
-
-			if ( is_string( $content ) && preg_match( '/<input\b[^>]*\bname=[\'"]procaptcha[\'"][^>]*>/i', $content ) ) {
-				return [
-					$this->build_result(
-						'procaptcha',
-						'mailchimp_form',
-						DetectionResult::CONFIDENCE_HIGH,
-						'Disable the Prosopo integration after verifying hCaptcha on the Mailchimp form.'
-					),
-				];
-			}
+		if ( ! $found ) {
+			return [];
 		}
 
-		return [];
+		return [
+			$this->build_result(
+				'procaptcha',
+				'mailchimp_form',
+				DetectionResult::CONFIDENCE_HIGH,
+				'Disable the Prosopo integration after verifying hCaptcha on the Mailchimp form.'
+			),
+		];
 	}
 
 	/**

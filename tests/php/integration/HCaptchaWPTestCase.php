@@ -27,15 +27,23 @@ use tad\FunctionMocker\FunctionMocker;
 class HCaptchaWPTestCase extends WPTestCase {
 
 	/**
+	 * The page WordPress served before the test.
+	 *
+	 * @var string|null
+	 */
+	private ?string $saved_pagenow = null;
+
+	/**
 	 * Setup test
 	 */
 	public function setUp(): void {
 		FunctionMocker::setUp();
 		parent::setUp();
 
+		$this->saved_pagenow = $GLOBALS['pagenow'] ?? null;
+
 		hcaptcha()->has_result = false;
 		hcaptcha()->form_shown = false;
-		$this->set_protected_property( hcaptcha(), 'form_interaction', false );
 
 		$_SERVER['REQUEST_URI'] = 'http://test.test/';
 
@@ -75,6 +83,9 @@ class HCaptchaWPTestCase extends WPTestCase {
 	public function tearDown(): void {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing
 		unset( $_POST, $_SERVER['HTTP_CLIENT_IP'] );
+
+		// Tests may serve the request from another page, such as wp-login.php.
+		$GLOBALS['pagenow'] = $this->saved_pagenow; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
 
 		// Ensure WordPress core shutdown tasks (e.g., cron) always have a REQUEST_URI in CLI tests.
 		$_SERVER['REQUEST_URI'] = 'http://test.test/';

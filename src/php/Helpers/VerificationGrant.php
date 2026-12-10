@@ -167,6 +167,25 @@ abstract class VerificationGrant {
 	}
 
 	/**
+	 * Delete every grant and the cleanup event on uninstall.
+	 *
+	 * @return void
+	 */
+	public static function delete_all(): void {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$wpdb->query(
+			$wpdb->prepare(
+				"DELETE FROM $wpdb->options WHERE option_name LIKE %s",
+				$wpdb->esc_like( static::PREFIX ) . '%'
+			)
+		);
+
+		wp_clear_scheduled_hook( static::CLEANUP_HOOK );
+	}
+
+	/**
 	 * Derive a private option name without persisting the response token.
 	 *
 	 * @param string $response hCaptcha response token.

@@ -24,5 +24,5 @@ class PayPalGrant extends VerificationGrant {
 	protected const LIFETIME = 1200;
 
 	/** Cron hook for expired grants. */
-	protected const CLEANUP_HOOK = 'hcap_givewp_paypal_cleanup';
+	public const CLEANUP_HOOK = 'hcap_givewp_paypal_cleanup';
 }

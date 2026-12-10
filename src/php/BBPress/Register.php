@@ -90,6 +90,10 @@ class Register extends RegisterBase {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function verify( $errors, string $sanitized_user_login, string $user_email ): WP_Error {
+		if ( ! $this->can_handle_request() ) {
+			return $errors;
+		}
+
 		$ownership = $this->get_request_ownership();
 
 		if ( false === $ownership ) {
@@ -103,6 +107,18 @@ class Register extends RegisterBase {
 		$error_message = API::verify( $this->get_entry( $sanitized_user_login, $user_email ) );
 
 		return HCaptcha::add_error_message( $errors, $error_message );
+	}
+
+	/**
+	 * Whether the request submits the bbPress registration form.
+	 *
+	 * The form posts to wp-login.php. Other registration forms that run registration_errors,
+	 * such as Download Manager, wpForo, Tutor or Theme My Login, have their own verifiers.
+	 *
+	 * @return bool
+	 */
+	protected function can_handle_request(): bool {
+		return 'wp-login.php' === ( $GLOBALS['pagenow'] ?? '' ) && $this->is_wp_login_action( 'register' );
 	}
 
 	/**

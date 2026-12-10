@@ -165,8 +165,6 @@ class HCaptcha {
 			return;
 		}
 
-		hcaptcha()->register_form_interaction( $args['id'] );
-
 		$hcaptcha_classes = self::get_hcaptcha_classes();
 		$widget_params    = self::get_widget_params( $args, $hcaptcha_site_key );
 

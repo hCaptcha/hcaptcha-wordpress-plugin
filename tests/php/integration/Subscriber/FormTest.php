@@ -40,10 +40,9 @@ class FormTest extends HCaptchaWPTestCase {
 
 		$content  = '<!--some form content-->';
 		$args     = [
-			'action'         => 'hcaptcha_subscriber_form',
-			'name'           => 'hcaptcha_subscriber_form_nonce',
-			'hcaptcha_class' => 'h-captcha hcaptcha-api-delayed',
-			'id'             => [
+			'action' => 'hcaptcha_subscriber_form',
+			'name'   => 'hcaptcha_subscriber_form_nonce',
+			'id'     => [
 				'source'  => [ 'subscriber/subscriber.php' ],
 				'form_id' => 'form',
 			],

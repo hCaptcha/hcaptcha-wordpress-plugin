@@ -2095,6 +2095,24 @@ class SettingsBaseTest extends HCaptchaTestCase {
 				'<input  name="hcaptcha_settings[secret_key]"' .
 				' id="secret_key" type="password" placeholder="" value="" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" class="regular-text" />',
 			],
+			'Removable sensitive key'  => [
+				[
+					'label'        => 'some label',
+					'section'      => 'some_section',
+					'type'         => 'password',
+					'placeholder'  => $secret_mask,
+					'helper'       => '',
+					'supplemental' => '',
+					'default'      => 'saved key',
+					'field_id'     => 'maxmind_key',
+					'disabled'     => false,
+					'sensitive'    => true,
+					'removable'    => true,
+				],
+				'<input  name="hcaptcha_settings[maxmind_key]"' .
+				' id="maxmind_key" type="password" placeholder="' . $secret_mask . '" value="" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" class="regular-text" />' .
+				'<label class="kagg-remove-sensitive"><input type="checkbox" name="hcaptcha_settings[maxmind_key__remove]" value="1" /> Remove the saved key</label>',
+			],
 		];
 	}
 
@@ -3015,6 +3033,41 @@ class SettingsBaseTest extends HCaptchaTestCase {
 					],
 				],
 				'value'       => [ 'secret_key' => '' ],
+				'old_value'   => [ 'secret_key' => 'network-secret' ],
+				'expected'    => [
+					'secret_key'    => 'network-secret',
+					'_network_wide' => [],
+				],
+			],
+			'removable sensitive field removed' => [
+				'form_fields' => [
+					'maxmind_key' => [
+						'type'      => 'password',
+						'sensitive' => true,
+						'removable' => true,
+					],
+				],
+				'value'       => [
+					'maxmind_key'         => '',
+					'maxmind_key__remove' => '1',
+				],
+				'old_value'   => [ 'maxmind_key' => 'saved-key' ],
+				'expected'    => [
+					'maxmind_key'   => '',
+					'_network_wide' => [],
+				],
+			],
+			'remove flag without removable' => [
+				'form_fields' => [
+					'secret_key' => [
+						'type'      => 'password',
+						'sensitive' => true,
+					],
+				],
+				'value'       => [
+					'secret_key'         => '',
+					'secret_key__remove' => '1',
+				],
 				'old_value'   => [ 'secret_key' => 'network-secret' ],
 				'expected'    => [
 					'secret_key'    => 'network-secret',

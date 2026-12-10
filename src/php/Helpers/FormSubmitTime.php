@@ -146,8 +146,8 @@ class FormSubmitTime {
 	 * Generates and issues a token with a unique payload.
 	 *
 	 * TTL is clamped to 60-3,600 seconds. When the bounded legacy registry is
-	 * full, a signed stateless token is issued instead. Its first verification
-	 * is recorded atomically without blocking other clients from receiving tokens.
+	 * full, a signed stateless token is issued instead. A successful submission
+	 * consumes it atomically without blocking other clients from receiving tokens.
 	 *
 	 * @return void Outputs a JSON-encoded token and terminates the script execution.
 	 * @noinspection PhpUnreachableStatementInspection
@@ -265,10 +265,11 @@ class FormSubmitTime {
 			return $full;
 		}
 
-		if ( ! $full ) {
+		$replace = $this->replacement_from_request();
+
+		if ( ! $full || '' !== $replace['signature'] ) {
 			$token     = $this->token_from_payload( $payload );
 			$signature = $this->parse_token( $token )[1];
-			$replace   = $this->replacement_from_request();
 			$stored    = $store->reserve(
 				$signature,
 				$payload,
@@ -300,13 +301,13 @@ class FormSubmitTime {
 	 * detects replay attempts, and ensures the form has not been submitted too quickly. Optionally, it may
 	 * delete the nonce after verification. Returns an error if the verification fails or true on success.
 	 *
-	 * @param int  $min_submit_time The minimum time, in seconds, that must elapse since the token was issued.
-	 * @param bool $delete_nonce    Optional. Whether to consume the token after it is found, including when
-	 *                              the timing check fails. Default is true.
+	 * @param int           $min_submit_time The minimum time, in seconds, that must elapse since the token was issued.
+	 * @param bool          $delete_nonce    Optional. Whether to consume the token. Default is true.
+	 * @param callable|null $defer_stateless Optional. Receives the stateless consumption callback for use after remote verification.
 	 *
 	 * @return true|WP_Error Returns true if the token is successfully verified, otherwise returns a WP_Error object.
 	 */
-	public function verify_token( int $min_submit_time, bool $delete_nonce = true ) {
+	public function verify_token( int $min_submit_time, bool $delete_nonce = true, ?callable $defer_stateless = null ) {
 		$token = Request::filter_input( INPUT_POST, 'hcap_fst_token' );
 
 		if ( '' === $token ) {
@@ -328,7 +329,7 @@ class FormSubmitTime {
 		}
 
 		if ( 2 === ( $payload['version'] ?? null ) ) {
-			return $this->verify_stateless_token( $signature, $payload, $min_submit_time, $delete_nonce );
+			return $this->verify_stateless_token( $signature, $payload, $min_submit_time, $delete_nonce, $defer_stateless );
 		}
 
 		$storage = $this->get_token_storage( $signature, $payload );
@@ -355,32 +356,47 @@ class FormSubmitTime {
 	/**
 	 * Verify a token issued after the bounded registry reached a quota.
 	 *
-	 * @param string $signature       Token signature.
-	 * @param array  $payload         Signed token payload.
-	 * @param int    $min_submit_time Minimum submit time in seconds.
-	 * @param bool   $delete_nonce    Whether to consume the token.
+	 * @param string        $signature       Token signature.
+	 * @param array         $payload         Signed token payload.
+	 * @param int           $min_submit_time Minimum submit time in seconds.
+	 * @param bool          $delete_nonce    Whether to consume the token.
+	 * @param callable|null $defer_stateless Receives the deferred consumption callback.
 	 *
 	 * @return true|WP_Error Verification result.
 	 */
-	private function verify_stateless_token( string $signature, array $payload, int $min_submit_time, bool $delete_nonce ) {
+	private function verify_stateless_token( string $signature, array $payload, int $min_submit_time, bool $delete_nonce, ?callable $defer_stateless ) {
+		$timing = $this->check_token_timing( $payload, $min_submit_time );
+
+		if ( is_wp_error( $timing ) ) {
+			return $timing;
+		}
+
 		$store      = new FormSubmitTimeStore();
 		$expires_at = $payload['issued_at'] + $payload['ttl'];
 
-		if ( $delete_nonce ) {
-			$consumed = $store->consume_stateless( $signature, $expires_at );
-		} else {
-			$consumed = $store->is_consumed( $signature, $expires_at );
+		if ( $delete_nonce && null === $defer_stateless ) {
+			return $store->consume_stateless( $signature, $expires_at );
+		}
 
-			if ( true === $consumed ) {
-				return hcap_get_wp_error( 'fst-replayed-or-expired' );
-			}
+		$consumed = $store->is_consumed( $signature, $expires_at );
+
+		if ( true === $consumed ) {
+			return hcap_get_wp_error( 'fst-replayed-or-expired' );
 		}
 
 		if ( is_wp_error( $consumed ) ) {
 			return $consumed;
 		}
 
-		return $this->check_token_timing( $payload, $min_submit_time );
+		if ( $delete_nonce && $defer_stateless ) {
+			$defer_stateless(
+				static function () use ( $store, $signature, $expires_at ) {
+					return $store->consume_stateless( $signature, $expires_at );
+				}
+			);
+		}
+
+		return true;
 	}
 
 	/**

@@ -1168,12 +1168,14 @@ describe( 'remaining branch coverage', () => {
 		const $site = $( "[name='hcaptcha_settings[site_key]']" );
 		const $submit = $( '#submit' );
 		const $check = $( '#check_config' );
-		// Mock animation
-		const animSpy = jest.spyOn( $.fn, 'animate' ).mockImplementation( ( params, duration, callback ) => {
-			if ( typeof callback === 'function' ) {
-				callback();
-			}
-			return $.fn;
+		// Mock animation like jQuery: a complete callback runs once per animated element.
+		const animSpy = jest.spyOn( $.fn, 'animate' ).mockImplementation( function( params, duration, callback ) {
+			this.each( () => {
+				if ( typeof callback === 'function' ) {
+					callback();
+				}
+			} );
+			return this;
 		} );
 		const offsetSpy = jest.spyOn( $.fn, 'offset' ).mockReturnValue( { top: 123, left: 0 } );
 		// Mock check button handler
@@ -1185,7 +1187,8 @@ describe( 'remaining branch coverage', () => {
 		$submit.trigger( event );
 		expect( event.isDefaultPrevented() ).toBe( true );
 		expect( animSpy ).toHaveBeenCalled();
-		expect( checkClickSpy ).toHaveBeenCalled();
+		// One check per Save: a second check would spend the same single-use token.
+		expect( checkClickSpy ).toHaveBeenCalledTimes( 1 );
 		animSpy.mockRestore();
 		offsetSpy.mockRestore();
 	} );

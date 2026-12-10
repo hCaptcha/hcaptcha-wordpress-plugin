@@ -135,6 +135,31 @@ class SendinblueTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * Rendering Brevo on arbitrary paths must not persist automatic registrations.
+	 */
+	public function test_brevo_rendering_does_not_register_request_paths(): void {
+		AutoVerify::delete_all();
+		( new AutoVerify() )->init();
+		$subject = new Sendinblue();
+		$output  = '<form><button type="submit">Send</button></form>';
+
+		try {
+			foreach ( [ '/brevo-path-one/', '/brevo-path-two/' ] as $path ) {
+				$_SERVER['REQUEST_URI'] = $path;
+				$result                 = $subject->add_hcaptcha( $output, 'sibwp_form', [ 'id' => 5 ], [] );
+				$result                 = apply_filters( 'the_content', $result );
+
+				self::assertStringContainsString( 'h-captcha', $result );
+				self::assertStringContainsString( 'data-auto="false"', $result );
+				self::assertFalse( get_option( 'hcaptcha_auto_verify_form_' . hash( 'sha256', untrailingslashit( $path ) ) ) );
+			}
+		} finally {
+			unset( $_SERVER['REQUEST_URI'] );
+			AutoVerify::delete_all();
+		}
+	}
+
+	/**
 	 * Test hCaptcha in a form rendered by the live Brevo shortcode.
 	 *
 	 * @return void

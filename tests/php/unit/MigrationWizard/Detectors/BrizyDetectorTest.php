@@ -23,6 +23,7 @@ class BrizyDetectorTest extends HCaptchaTestCase {
 	 */
 	public function test_detect_configured_form(): void {
 		WP_Mock::userFunction( 'get_posts' )->andReturn( [ 10, 20 ] );
+		WP_Mock::userFunction( 'wp_cache_delete' );
 		WP_Mock::userFunction( 'get_post_field' )->with( 'post_content', 10 )->andReturn( '<p>Plain page with brz-form text</p>' );
 		WP_Mock::userFunction( 'get_post_field' )->with( 'post_content', 20 )->andReturn( '<form class="brz-form"></form>' );
 
@@ -52,6 +53,7 @@ class BrizyDetectorTest extends HCaptchaTestCase {
 	 */
 	public function test_skip_without_form(): void {
 		WP_Mock::userFunction( 'get_posts' )->andReturn( [ 10 ] );
+		WP_Mock::userFunction( 'wp_cache_delete' );
 		WP_Mock::userFunction( 'get_post_field' )->with( 'post_content', 10 )->andReturn( '<p>Plain page</p>' );
 
 		$subject = Mockery::mock( BrizyDetector::class )->makePartial();

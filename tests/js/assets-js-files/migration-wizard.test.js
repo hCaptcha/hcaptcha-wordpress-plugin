@@ -195,6 +195,51 @@ describe( 'migration-wizard.js', () => {
 		expect( results.style.display ).toBe( '' );
 	} );
 
+	test( 'doScan: result values render as text, not markup', async () => {
+		buildDOM( { hasKeys: '1' } );
+		const markup = '<img src=x onerror="window.wizardXss=1">';
+		const scanData = {
+			results: [
+				{
+					surface: 'surf1',
+					surface_label: markup,
+					provider: markup,
+					source_name: markup,
+					confidence: 'high',
+					is_migratable: true,
+					hcaptcha_option_key: 'opt_key',
+					hcaptcha_option_value: 'opt_val',
+					notes: markup,
+				},
+				{
+					surface: 'surf2',
+					surface_label: markup,
+					provider: 'recaptcha',
+					source_name: markup,
+					confidence: 'high',
+					is_migratable: false,
+					hcaptcha_option_key: 'k',
+					hcaptcha_option_value: 'v',
+					notes: markup,
+				},
+			],
+			already_enabled: [],
+			migratable: 1,
+		};
+		global.fetch = jest.fn( () =>
+			Promise.resolve( { json: () => Promise.resolve( { success: true, data: scanData } ) } ),
+		);
+		loadModule();
+		document.getElementById( 'wizard-scan-btn' ).click();
+		await flushPromises();
+
+		const wizard = document.getElementById( 'hcaptcha-migration-wizard' ) || document.body;
+
+		expect( wizard.querySelector( 'img' ) ).toBeNull();
+		expect( document.getElementById( 'wizard-supported-section' ).textContent ).toContain( markup );
+		expect( document.getElementById( 'wizard-unsupported-section' ).textContent ).toContain( markup );
+	} );
+
 	test( 'doScan: success with already-enabled surface and low confidence', async () => {
 		buildDOM( { hasKeys: '1' } );
 		const scanData = {

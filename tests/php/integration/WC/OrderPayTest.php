@@ -31,9 +31,11 @@ class OrderPayTest extends WooCommerceTestCase {
 
 	/** Render the installed WooCommerce template and verify the posted form fields. */
 	public function test_native_payment_form(): void {
-		new OrderPay();
-		$order = new WC_Order();
-		$html  = wc_get_template_html(
+		$subject = new OrderPay();
+		$order   = new WC_Order();
+
+		$subject->register_stripe_script();
+		$html = wc_get_template_html(
 			'checkout/form-pay.php',
 			[
 				'order'              => $order,
@@ -45,6 +47,12 @@ class OrderPayTest extends WooCommerceTestCase {
 		self::assertSame( 1, substr_count( $html, '<h-captcha' ) );
 		self::assertMatchesRegularExpression( '~<form id="order_review".*?name="hcaptcha_wc_order_pay_nonce".*?<button[^>]+id="place_order".*?</form>~s', $html );
 
+		// Express payments through the Store API get the widget fields from this script.
+		self::assertTrue( wp_script_is( 'hcaptcha-wc-order-pay' ) );
+		self::assertStringContainsString( 'hcaptcha_wc_order_pay_nonce', wp_scripts()->registered['hcaptcha-wc-order-pay']->extra['data'] );
+
+		wp_dequeue_script( 'hcaptcha-wc-order-pay' );
+
 		$this->prepare_payment_fields();
 		do_action( 'woocommerce_before_pay_action', $order );
 		self::assertTrue( hcaptcha()->has_result );
@@ -55,6 +63,7 @@ class OrderPayTest extends WooCommerceTestCase {
 		new OrderPay();
 		$order = Mockery::mock( WC_Order::class );
 		$order->shouldReceive( 'get_id' )->andReturn( 42 );
+		$order->shouldReceive( 'get_order_key' )->andReturn( 'wc_order_test' );
 		$order->shouldReceive( 'get_checkout_payment_url' )->once()->andReturn( home_url( '/checkout/order-pay/42/' ) );
 		WC()->initialize_session();
 		wc_clear_notices();
@@ -103,6 +112,154 @@ class OrderPayTest extends WooCommerceTestCase {
 		$request->set_body( wp_json_encode( $_POST ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
 		$_POST = [];
 		self::assertNull( $subject->verify_store_api( null, $request, '', $handler ) );
+	}
+
+	/**
+	 * Payment Plugins for Stripe's REST payment is verified, and its native follow-up redeems the proof once.
+	 */
+	public function test_stripe_order_pay_route(): void {
+		$subject = new OrderPay();
+		$order   = wc_create_order();
+
+		// WooCommerce registers its post types once per process; a real request has done it before REST dispatch.
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		$GLOBALS['wp_actions']['woocommerce_after_register_post_type'] = max( 1, did_action( 'woocommerce_after_register_post_type' ) );
+
+		$route   = '/wc-stripe/v1/order/pay';
+		$request = new WP_REST_Request( 'POST', $route );
+		$request->set_header( 'Content-Type', 'application/json' );
+
+		$calls = 0;
+		add_filter(
+			'pre_http_request',
+			static function ( $result, $args, $url ) use ( &$calls ) {
+				if ( hcaptcha()->get_verify_url() !== $url ) {
+					return $result;
+				}
+
+				++$calls;
+
+				// The token is single-use: siteverify accepts it only the first time.
+				return [ 'body' => wp_json_encode( [ 'success' => 1 === $calls ] ) ];
+			},
+			PHP_INT_MAX,
+			3
+		);
+
+		// Another order key is left to the gateway, which rejects it.
+		$request->set_body(
+			wp_json_encode(
+				[
+					'order_id'  => $order->get_id(),
+					'order_key' => 'wc_order_other',
+				]
+			)
+		);
+		self::assertNull( $subject->verify_store_api( null, $request, $route, [] ) );
+
+		// A payment without the widget fields is stopped before the gateway charges the card.
+		$request->set_body(
+			wp_json_encode(
+				[
+					'order_id'  => $order->get_id(),
+					'order_key' => $order->get_order_key(),
+				]
+			)
+		);
+		$error = $subject->verify_store_api( null, $request, $route, [] );
+		self::assertInstanceOf( WP_Error::class, $error );
+		self::assertSame( 400, $error->get_error_data()['status'] );
+
+		// The gateway posts every field of the payment form.
+		$this->prepare_payment_fields();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$fields = $_POST;
+		$request->set_body(
+			wp_json_encode(
+				array_merge(
+					$fields,
+					[
+						'order_id'  => $order->get_id(),
+						'order_key' => $order->get_order_key(),
+					]
+				)
+			)
+		);
+		$_POST = [];
+
+		self::assertNull( $subject->verify_store_api( null, $request, $route, [] ) );
+		self::assertSame( 1, $calls );
+
+		// The native submission after the REST payment redeems the proof instead of the spent token.
+		$_POST                 = $fields;
+		hcaptcha()->has_result = false;
+		do_action( 'woocommerce_before_pay_action', $order );
+		self::assertSame( 1, $calls );
+
+		// A replayed submission cannot redeem the proof again.
+		$redirect = static function () {
+			throw new RuntimeException( 'Returned to the payment form.' );
+		};
+		add_filter( 'wp_redirect', $redirect );
+		WC()->initialize_session();
+		hcaptcha()->has_result = false;
+
+		try {
+			$this->expectException( RuntimeException::class );
+			do_action( 'woocommerce_before_pay_action', $order );
+		} finally {
+			remove_filter( 'wp_redirect', $redirect );
+			wc_clear_notices();
+			self::assertSame( 2, $calls );
+		}
+	}
+
+	/**
+	 * The widget reset script loads with Stripe's controllers, even without the main hCaptcha script.
+	 */
+	public function test_stripe_reset_script(): void {
+		$subject = new OrderPay();
+		$subject->register_stripe_script();
+
+		self::assertTrue( wp_script_is( 'hcaptcha-wc-order-pay', 'registered' ) );
+		self::assertSame( [ 'wp-api-fetch' ], wp_scripts()->registered['hcaptcha-wc-order-pay']->deps );
+		self::assertSame( [ 'jquery', 'hcaptcha-wc-order-pay' ], $subject->add_stripe_script_dependency( [ 'jquery' ], 'wc-stripe-controllers' ) );
+		self::assertSame(
+			[ 'jquery', 'hcaptcha-wc-order-pay' ],
+			$subject->add_stripe_script_dependency( [ 'jquery', 'hcaptcha-wc-order-pay' ], 'wc-stripe-controllers' )
+		);
+		self::assertSame( [ 'jquery' ], $subject->add_stripe_script_dependency( [ 'jquery' ], 'wc-stripe-other' ) );
+		self::assertSame( [ 'hcaptcha-wc-order-pay' ], $subject->add_stripe_script_dependency( null, 'wc-stripe-controllers' ) );
+
+		wp_register_script(
+			'wc-stripe-controllers',
+			'https://example.com/controllers.js',
+			$subject->add_stripe_script_dependency( [ 'jquery' ], 'wc-stripe-controllers' ),
+			'1.0',
+			true
+		);
+
+		$scripts = wp_scripts();
+
+		// Pages without a widget do not register the main hCaptcha script.
+		$main = $scripts->registered['hcaptcha'] ?? null;
+
+		wp_deregister_script( 'hcaptcha' );
+
+		try {
+			$scripts->all_deps( [ 'wc-stripe-controllers' ] );
+
+			self::assertContains( 'hcaptcha-wc-order-pay', $scripts->to_do );
+			self::assertContains( 'wc-stripe-controllers', $scripts->to_do );
+		} finally {
+			$scripts->to_do = [];
+
+			if ( $main ) {
+				$scripts->registered['hcaptcha'] = $main;
+			}
+
+			wp_deregister_script( 'wc-stripe-controllers' );
+		}
 	}
 
 	/**

@@ -18,9 +18,12 @@ use HCaptcha\Helpers\FormSubmitTime;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use HCaptcha\Wordfence\General;
+use HCaptcha\Wordfence\LoginPreflight;
 use HCaptcha\WP\Login;
+use HCaptcha\WP\LoginOut;
 use HCaptcha\WP\Register;
 use ReflectionClass;
+use RuntimeException;
 use tad\FunctionMocker\FunctionMocker;
 use WordfenceLS\Controller_AJAX;
 use WordfenceLS\Controller_CAPTCHA as WordfenceCaptcha;
@@ -525,6 +528,205 @@ class GeneralTest extends HCaptchaPluginWPTestCase {
 		hcaptcha()->has_result = false;
 		self::assertNotNull( $login->verify_login_challenge() );
 		self::assertSame( 2, $calls );
+	}
+
+	/**
+	 * A Wordfence password check without the signed widget of a protected login is rejected.
+	 *
+	 * @param array  $fields   Credential fields.
+	 * @param string $expected Expected error message.
+	 *
+	 * @dataProvider dp_test_wordfence_preflight_rejects_unsigned_protected_login
+	 */
+	public function test_wordfence_preflight_rejects_unsigned_protected_login( array $fields, string $expected ): void {
+		$this->enable_wordfence_integration( [ 'login' ] );
+		hcaptcha()->settings()->set( 'login_limit', 0 );
+
+		$_POST = array_merge( [ 'action' => 'wordfence_ls_authenticate' ], $fields );
+
+		self::assertSame( [ 'error' => $expected ], $this->run_wordfence_preflight() );
+	}
+
+	/**
+	 * Data provider for test_wordfence_preflight_rejects_unsigned_protected_login().
+	 *
+	 * @return array
+	 */
+	public function dp_test_wordfence_preflight_rejects_unsigned_protected_login(): array {
+		return [
+			'no widget'               => [
+				[
+					'log' => 'admin',
+					'pwd' => 'guess',
+				],
+				'Please complete the hCaptcha.',
+			],
+			'alt pair without widget' => [
+				[
+					'username' => 'admin',
+					'password' => 'guess',
+				],
+				'Please complete the hCaptcha.',
+			],
+			'foreign widget'          => [
+				[
+					'log'                        => 'admin',
+					'pwd'                        => 'guess',
+					'h-captcha-response'         => 'token',
+					HCaptcha::HCAPTCHA_WIDGET_ID => HCaptcha::widget_id_value(
+						[
+							'source'  => [ 'other-plugin/other-plugin.php' ],
+							'form_id' => 'login',
+						]
+					),
+				],
+				'The hCaptcha is invalid.',
+			],
+		];
+	}
+
+	/**
+	 * The password check is rejected when admin-ajax takes the action from the query string.
+	 */
+	public function test_wordfence_preflight_rejects_query_string_action(): void {
+		$this->enable_wordfence_integration( [ 'login' ] );
+		hcaptcha()->settings()->set( 'login_limit', 0 );
+
+		$_GET['action'] = 'wordfence_ls_authenticate';
+		$_POST          = [
+			'log' => 'admin',
+			'pwd' => 'guess',
+		];
+
+		self::assertSame( [ 'error' => 'Please complete the hCaptcha.' ], $this->run_wordfence_preflight() );
+	}
+
+	/**
+	 * A null password, which wp_signon() passes on when a caller omits it, still needs hCaptcha.
+	 */
+	public function test_wordfence_preflight_accepts_missing_password(): void {
+		$this->enable_wordfence_integration( [ 'login' ] );
+		hcaptcha()->settings()->set( 'login_limit', 0 );
+
+		$_POST = [
+			'action' => 'wordfence_ls_authenticate',
+			'log'    => 'admin',
+			'pwd'    => 'guess',
+		];
+
+		self::assertSame( [ 'error' => 'Please complete the hCaptcha.' ], $this->run_wordfence_preflight( 'admin', null ) );
+	}
+
+	/**
+	 * A CAPTCHA flag or proof returned as a loose value by another filter passes through.
+	 */
+	public function test_wordfence_preflight_filters_accept_loose_values(): void {
+		$subject = new LoginPreflight();
+
+		self::assertFalse( $subject->require_captcha( null ) );
+		self::assertTrue( $subject->require_captcha( 1 ) );
+		self::assertNull( $subject->redeem( false, new Login() ) );
+	}
+
+	/**
+	 * Another login form must solve its signed challenge before Wordfence checks the password.
+	 */
+	public function test_wordfence_preflight_keeps_other_signed_login_form(): void {
+		$this->enable_wordfence_integration( [ 'login' ] );
+		hcaptcha()->settings()->set( 'login_limit', 0 );
+		$this->prepare_verify_post( 'hcaptcha_login_nonce', 'hcaptcha_login' );
+
+		$loaded_classes                    = $this->get_protected_property( hcaptcha(), 'loaded_classes' );
+		$loaded_classes[ LoginOut::class ] = new LoginOut();
+
+		$this->set_protected_property( hcaptcha(), 'loaded_classes', $loaded_classes );
+
+		ob_start();
+		HCaptcha::display_signature( LoginOut::class, 'login', true );
+		$signature = (string) ob_get_clean();
+
+		self::assertSame( 1, preg_match( '/name="([^"]+)"\s+value="([^"]+)"/', $signature, $matches ) );
+
+		$_POST['action']                       = 'wordfence_ls_authenticate';
+		$_POST['log']                          = 'admin';
+		$_POST['pwd']                          = 'guess';
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+			[
+				'source'  => HCaptcha::get_class_source( LoginOut::class ),
+				'form_id' => 'login',
+			]
+		);
+		$_POST[ $matches[1] ]                  = html_entity_decode( $matches[2] );
+
+		unset( $_POST['h-captcha-response'] );
+		self::assertSame( [ 'error' => 'Please complete the hCaptcha.' ], $this->run_wordfence_preflight() );
+		hcaptcha()->has_result       = false;
+		$_POST['h-captcha-response'] = 'some response';
+		self::assertNull( $this->run_wordfence_preflight() );
+
+		// Without the other form's signature, the copied core identity is still rejected.
+		unset( $_POST[ $matches[1] ] );
+		hcaptcha()->has_result = false;
+
+		self::assertSame( [ 'error' => 'The hCaptcha is invalid.' ], $this->run_wordfence_preflight() );
+	}
+
+	/**
+	 * Below the login threshold, Wordfence checks the password without hCaptcha.
+	 */
+	public function test_wordfence_preflight_allows_unsigned_login_below_threshold(): void {
+		$this->enable_wordfence_integration( [ 'login' ] );
+		hcaptcha()->settings()->set( 'login_limit', 5 );
+
+		$_POST = [
+			'action' => 'wordfence_ls_authenticate',
+			'log'    => 'admin',
+			'pwd'    => 'guess',
+		];
+
+		self::assertNull( $this->run_wordfence_preflight() );
+	}
+
+	/**
+	 * Run the hCaptcha preflight inside Wordfence's password endpoint.
+	 *
+	 * @param mixed $username Login passed by wp_authenticate.
+	 * @param mixed $password Password passed by wp_authenticate.
+	 *
+	 * @return array|null JSON response, or null when the endpoint continues to Wordfence.
+	 */
+	private function run_wordfence_preflight( $username = 'admin', $password = 'guess' ): ?array {
+		$hook    = 'wp_ajax_nopriv_wordfence_ls_authenticate';
+		$subject = new LoginPreflight();
+
+		remove_all_actions( $hook );
+		add_action(
+			$hook,
+			static function () use ( $subject, $username, $password ) {
+				$subject->verify( $username, $password );
+			}
+		);
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter(
+			'wp_die_ajax_handler',
+			static function () {
+				return static function () {
+					throw new RuntimeException( 'wp_die' );
+				};
+			}
+		);
+
+		ob_start();
+
+		try {
+			do_action( $hook );
+		} catch ( RuntimeException $e ) {
+			self::assertSame( 'wp_die', $e->getMessage() );
+		} finally {
+			$output = (string) ob_get_clean();
+		}
+
+		return '' === $output ? null : json_decode( $output, true );
 	}
 
 	/** Create a timing token old enough to pass the real minimum-time check. */

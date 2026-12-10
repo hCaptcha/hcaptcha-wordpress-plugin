@@ -170,10 +170,11 @@ class NF implements Base {
 	/**
 	 * Capture the form being submitted before its fields and actions are checked.
 	 *
-	 * @param array $data Submission data.
+	 * @param array|mixed $data Submission data.
 	 * @return array
 	 */
-	public function set_submission_form_id( array $data ): array {
+	public function set_submission_form_id( $data ): array {
+		$data          = (array) $data;
 		$this->form_id = absint( $data['id'] ?? 0 );
 
 		return $data;

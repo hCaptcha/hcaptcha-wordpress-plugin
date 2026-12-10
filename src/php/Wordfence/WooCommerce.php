@@ -34,11 +34,12 @@ class WooCommerce {
 	/**
 	 * Record challenges inside the actual WooCommerce template hooks.
 	 *
-	 * @param array $params Widget parameters.
-	 * @param array $args   Render arguments.
+	 * @param array|mixed $params Widget parameters.
+	 * @param array       $args   Render arguments.
 	 */
-	public function record_widget( array $params, array $args ): array {
-		$form = $args['id']['form_id'];
+	public function record_widget( $params, array $args ): array {
+		$params = (array) $params;
+		$form   = $args['id']['form_id'];
 		if ( in_array( $form, [ 'login', 'register' ], true ) && doing_action( 'woocommerce_' . $form . '_form' ) &&
 			[ 'woocommerce/woocommerce.php' ] === $args['id']['source'] ) {
 			$this->forms[ $form ] = true;

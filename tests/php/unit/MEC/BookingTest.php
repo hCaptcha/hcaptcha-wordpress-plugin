@@ -155,16 +155,16 @@ class BookingTest extends HCaptchaTestCase {
 	}
 
 	/**
-	 * Delay the API until the attendee form is used.
+	 * Load the scripts for the AJAX attendee form using the site's delay settings.
 	 *
 	 * @return void
 	 */
-	public function test_prepare_booking_form_delays_api(): void {
+	public function test_prepare_booking_form_loads_scripts(): void {
 		$main             = Mockery::mock( Main::class )->makePartial();
 		$main->form_shown = false;
 
 		WP_Mock::userFunction( 'hcaptcha' )->with()->once()->andReturn( $main );
-		WP_Mock::expectFilterAdded( 'hcap_delay_api_event', '__return_true' );
+		WP_Mock::expectFilterNotAdded( 'hcap_delay_api_event', '__return_true', 10, 1 );
 
 		self::assertFalse( $this->subject()->prepare_booking_form( false ) );
 		self::assertTrue( $main->form_shown );
@@ -176,10 +176,12 @@ class BookingTest extends HCaptchaTestCase {
 	 * @return void
 	 */
 	public function test_invalid_hcaptcha_blocks_attendee_submission(): void {
-		$_POST = [
-			'step'     => '2',
-			'event_id' => '123',
-		];
+		$this->set_request(
+			[
+				'step'     => '2',
+				'event_id' => '123',
+			]
+		);
 
 		WP_Mock::userFunction( 'wp_unslash' )->andReturnUsing(
 			static function ( $value ) {
@@ -209,7 +211,165 @@ class BookingTest extends HCaptchaTestCase {
 		);
 
 		$this->subject()->verify();
-		unset( $_POST );
+		unset( $_POST, $_REQUEST );
+	}
+
+	/**
+	 * Step values that MEC's loose switch treats as the attendee step are verified.
+	 *
+	 * @param string $step Submitted step.
+	 *
+	 * @return void
+	 * @dataProvider dp_test_verify_attendee_step_spellings
+	 */
+	public function test_verify_attendee_step_spellings( string $step ): void {
+		$this->set_request(
+			[
+				'step'     => $step,
+				'event_id' => '123',
+			]
+		);
+
+		self::assertSame( 1, $this->count_verifications() );
+		unset( $_POST, $_REQUEST );
+	}
+
+	/**
+	 * Data provider for test_verify_attendee_step_spellings().
+	 *
+	 * @return array
+	 */
+	public function dp_test_verify_attendee_step_spellings(): array {
+		return [
+			'plain'          => [ '2' ],
+			'leading zero'   => [ '02' ],
+			'decimal'        => [ '2.0' ],
+			'plus sign'      => [ '+2' ],
+			'exponent'       => [ '2e0' ],
+			'outer spaces'   => [ ' 2 ' ],
+			'leading zeroes' => [ '0002' ],
+		];
+	}
+
+	/**
+	 * A step sent only in the query string is verified, because MEC reads $_REQUEST.
+	 *
+	 * @return void
+	 */
+	public function test_verify_attendee_step_from_query_string(): void {
+		$_POST    = [ 'event_id' => '123' ];
+		$_REQUEST = [
+			'step'     => '2',
+			'event_id' => '123',
+		];
+
+		self::assertSame( 1, $this->count_verifications() );
+		unset( $_POST, $_REQUEST );
+	}
+
+	/**
+	 * Booking files are verified on any step, because MEC uploads them first.
+	 *
+	 * @return void
+	 */
+	public function test_verify_booking_files_on_ticket_step(): void {
+		$this->set_request(
+			[
+				'step'     => '1',
+				'event_id' => '123',
+			]
+		);
+		$_FILES = [ 'book' => [ 'name' => [ 'tickets' => [ 1 => [ 'reg' => [ 5 => 'file.txt' ] ] ] ] ] ];
+
+		self::assertSame( 1, $this->count_verifications() );
+		unset( $_POST, $_REQUEST, $_FILES );
+	}
+
+	/**
+	 * The ticket step without files is left to MEC.
+	 *
+	 * @param string $step Submitted step.
+	 *
+	 * @return void
+	 * @dataProvider dp_test_skip_other_steps
+	 */
+	public function test_skip_other_steps( string $step ): void {
+		$this->set_request(
+			[
+				'step'     => $step,
+				'event_id' => '123',
+			]
+		);
+
+		self::assertSame( 0, $this->count_verifications() );
+		unset( $_POST, $_REQUEST );
+	}
+
+	/**
+	 * Data provider for test_skip_other_steps().
+	 *
+	 * @return array
+	 */
+	public function dp_test_skip_other_steps(): array {
+		return [
+			'ticket step'   => [ '1' ],
+			'checkout step' => [ '3' ],
+			'fraction'      => [ '2.5' ],
+			'not numeric'   => [ '2a' ],
+			'empty'         => [ '' ],
+		];
+	}
+
+	/**
+	 * Set the same submitted fields in POST and REQUEST.
+	 *
+	 * @param array $data Submitted fields.
+	 *
+	 * @return void
+	 */
+	private function set_request( array $data ): void {
+		$_POST    = $data;
+		$_REQUEST = $data;
+	}
+
+	/**
+	 * Run verify() with a successful hCaptcha check and count the checks.
+	 *
+	 * @return int
+	 */
+	private function count_verifications(): int {
+		$count = 0;
+
+		WP_Mock::userFunction( 'wp_unslash' )->andReturnUsing(
+			static function ( $value ) {
+				return $value;
+			}
+		);
+		WP_Mock::userFunction( 'sanitize_text_field' )->andReturnUsing(
+			static function ( $value ) {
+				return trim( $value );
+			}
+		);
+		WP_Mock::userFunction( 'absint' )->andReturnUsing(
+			static function ( $value ) {
+				return abs( (int) $value );
+			}
+		);
+		WP_Mock::userFunction( 'wp_send_json' )->never();
+
+		FunctionMocker::replace( '\\HCaptcha\\Helpers\\HCaptcha::get_class_source', [ 'modern-events-calendar/mec.php' ] );
+		FunctionMocker::replace(
+			'\\HCaptcha\\Helpers\\API::verify_post',
+			static function () use ( &$count ) {
+				++$count;
+
+				return null;
+			}
+		);
+
+		$this->subject()->verify();
+
+		return $count;
 	}
 
 	/**

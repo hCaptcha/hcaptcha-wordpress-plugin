@@ -99,7 +99,9 @@ class Form {
 		if ( 'mf-recaptcha' === $widget->get_name() ) {
 			$this->other_captcha_hidden = true;
 
-			return '';
+			// MetForm rejects a form with a reCAPTCHA widget as an unauthorized submission
+			// unless the response field is posted. Its token check is skipped with the masked keys.
+			return '<input type="hidden" name="g-recaptcha-response" value="" />';
 		}
 
 		if ( self::WIDGET_NAME !== $widget->get_name() ) {

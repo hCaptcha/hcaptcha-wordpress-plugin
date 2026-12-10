@@ -96,7 +96,7 @@ class FormTest extends HCaptchaWPTestCase {
 		$subject->support_candy_shortcode_tag( 'output', 'supportcandy', [], [] );
 
 		self::assertTrue( $subject->print_hcaptcha_scripts( false ) );
-		self::assertSame( 'hCaptchaFormInteraction', hcaptcha()->get_delay_api_event() );
+		self::assertSame( '', hcaptcha()->get_delay_api_event() );
 
 		$subject = new Form();
 
