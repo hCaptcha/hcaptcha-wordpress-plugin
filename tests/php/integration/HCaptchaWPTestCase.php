@@ -13,6 +13,7 @@
 namespace HCaptcha\Tests\Integration;
 
 use lucatume\WPBrowser\TestCase\WPTestCase;
+use HCaptcha\AutoVerify\AutoVerify;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Settings\General;
 use Mockery;
@@ -207,6 +208,20 @@ HTML;
 		$honeypot = $honeypot ?? hcaptcha()->settings()->is_on( 'honeypot' );
 
 		return $honeypot ? $hp_field : '';
+	}
+
+	/**
+	 * Register a second form on the shared login endpoint through the trusted server-side hook.
+	 */
+	protected function register_colliding_auto_form(): void {
+		$auto_verify = new AutoVerify();
+		$auto_verify->init();
+
+		$login_path = (string) wp_parse_url( wp_login_url(), PHP_URL_PATH );
+		$form       = '<form method="post" action="' . esc_attr( $login_path ) . '">' .
+			'<input type="text" name="user_login">[hcaptcha auto="true"]</form>';
+
+		do_action( 'hcap_auto_verify_register', do_shortcode( $form ) );
 	}
 
 	/**

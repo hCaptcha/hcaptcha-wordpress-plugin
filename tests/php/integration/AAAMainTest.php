@@ -48,6 +48,7 @@ use HCaptcha\Sendinblue\Sendinblue;
 use HCaptcha\Settings\AntiSpamPage;
 use HCaptcha\Settings\PluginSettingsBase;
 use HCaptcha\Settings\Settings;
+use HCaptcha\Settings\SettingsStorage;
 use HCaptcha\WC\Checkout;
 use HCaptcha\WC\OrderTracking;
 use HCaptcha\WCWishlists\CreateList;
@@ -1331,7 +1332,7 @@ CSS;
 	 */
 	public function test_get_api_url( string $api_host, string $expected ): void {
 		// Seed previously approved hosts independently of the current user's permissions.
-		\HCaptcha\Settings\SettingsStorage::update(
+		SettingsStorage::update(
 			[
 				'api_host' => $api_host,
 			]
@@ -1371,7 +1372,7 @@ CSS;
 	 */
 	public function test_get_api_src(): void {
 		// Seed previously approved hosts independently of the current user's permissions.
-		\HCaptcha\Settings\SettingsStorage::update(
+		SettingsStorage::update(
 			[
 				'recaptcha_compat_off' => [ 'on' ],
 				'custom_themes'        => [ 'on' ],
@@ -1405,12 +1406,7 @@ CSS;
 	 * @dataProvider dp_test_get_verify_url
 	 */
 	public function test_get_verify_url( string $backend, string $expected ): void {
-		update_option(
-			'hcaptcha_settings',
-			[
-				'backend' => $backend,
-			]
-		);
+		SettingsStorage::update( [ 'backend' => $backend ] );
 
 		$subject = new Main();
 
@@ -1445,12 +1441,7 @@ CSS;
 	 * @dataProvider dp_test_get_check_site_config_url
 	 */
 	public function test_get_check_site_config_url( string $backend, string $expected ): void {
-		update_option(
-			'hcaptcha_settings',
-			[
-				'backend' => $backend,
-			]
-		);
+		SettingsStorage::update( [ 'backend' => $backend ] );
 
 		$subject = new Main();
 

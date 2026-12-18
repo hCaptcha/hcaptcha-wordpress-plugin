@@ -35,7 +35,6 @@ class RegisterTest extends HCaptchaWPTestCase {
 	public function tearDown(): void {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		unset( $_SERVER['REQUEST_METHOD'], $_SERVER['REQUEST_URI'], $_GET['action'], $_GET['aios-login'], $_POST['action'] );
-		delete_transient( AutoVerify::TRANSIENT );
 
 		parent::tearDown();
 	}
@@ -503,31 +502,5 @@ class RegisterTest extends HCaptchaWPTestCase {
 		];
 
 		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value( $id );
-	}
-
-	/**
-	 * Register an auto-verified form colliding with the shared login endpoint.
-	 *
-	 * @return void
-	 */
-	private function register_colliding_auto_form(): void {
-		$id         = [
-			'source'  => [ AutoVerify::class ],
-			'form_id' => 42,
-		];
-		$login_path = untrailingslashit( (string) wp_parse_url( wp_login_url(), PHP_URL_PATH ) );
-
-		set_transient(
-			AutoVerify::TRANSIENT,
-			[
-				$login_path => [
-					[
-						'inputs'    => [ 'user_login' ],
-						'args'      => [ 'id' => $id ],
-						'widget_id' => HCaptcha::widget_id_value( $id ),
-					],
-				],
-			]
-		);
 	}
 }

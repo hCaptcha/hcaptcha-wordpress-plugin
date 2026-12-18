@@ -974,30 +974,4 @@ class LoginTest extends HCaptchaWPTestCase {
 			$this->get_encoded_signature( Login::class, [ 'WordPress' ], 'login', true ) :
 			'bad-signature';
 	}
-
-	/**
-	 * Register an automatic form that applies to the login action.
-	 *
-	 * @return void
-	 */
-	private function register_colliding_auto_form(): void {
-		$id         = [
-			'source'  => [ AutoVerify::class ],
-			'form_id' => 42,
-		];
-		$login_path = untrailingslashit( (string) wp_parse_url( wp_login_url(), PHP_URL_PATH ) );
-
-		set_transient(
-			AutoVerify::TRANSIENT,
-			[
-				$login_path => [
-					[
-						'inputs'    => [ 'user_login' ],
-						'args'      => [ 'id' => $id ],
-						'widget_id' => HCaptcha::widget_id_value( $id ),
-					],
-				],
-			]
-		);
-	}
 }
