@@ -34,11 +34,12 @@ wp.hooks.addFilter(
 	},
 );
 
-( function( $ ) {
-	$( document ).on( 'click', '.passster-submit', function() {
-		activeForm = this.closest( 'form' );
-	} );
+// Passster starts the REST request in its button handler, before the click bubbles.
+document.addEventListener( 'click', ( event ) => {
+	activeForm = event.target.closest?.( '.passster-submit' )?.closest( 'form' );
+}, true );
 
+( function( $ ) {
 	// noinspection JSCheckFunctionSignatures
 	$.ajaxPrefilter( function( options ) {
 		const data = options.data ?? '';
@@ -84,13 +85,13 @@ wp.hooks.addFilter(
 
 	window.fetch = async function( resource, options = {} ) {
 		const url = typeof resource === 'string' ? resource : resource?.url ?? '';
-		const isUnlockRequest = url.includes( '/passster/v1/unlock' );
+		const form = url.includes( '/passster/v1/unlock' ) ? activeForm : null;
 		let requestOptions = options;
 
-		if ( isUnlockRequest && activeForm && typeof options.body === 'string' ) {
+		if ( form && typeof options.body === 'string' ) {
 			try {
 				const data = JSON.parse( options.body );
-				const hCaptchaData = helper.getHCaptchaData( activeForm, 'hcaptcha_passster_nonce' );
+				const hCaptchaData = helper.getHCaptchaData( form, 'hcaptcha_passster_nonce' );
 
 				requestOptions = {
 					...options,
@@ -104,9 +105,7 @@ wp.hooks.addFilter(
 		try {
 			return await originalFetch.call( this, resource, requestOptions );
 		} finally {
-			if ( isUnlockRequest ) {
-				refreshTokens( activeForm );
-			}
+			refreshTokens( form );
 		}
 	};
 }() );

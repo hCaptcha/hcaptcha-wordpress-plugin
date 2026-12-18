@@ -353,6 +353,14 @@ $js
 	 */
 	public static function launch( array $args, int $delay = -1, string $delay_api_event = '' ): void {
 		unset( $args['id'], $args['async'] );
+		$args_json = wp_json_encode(
+			$args,
+			JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES
+		);
+
+		if ( ! is_string( $args_json ) ) {
+			return;
+		}
 
 		/* language=JS */
 		$js = "
@@ -360,21 +368,21 @@ $js
 			const s = document.createElement( 'script' );
 			s.type  = 'text/javascript';
 			s.id = 'hcaptcha-api';
+
+			// noinspection JSAnnotator
+			const scriptArgs = $args_json;
+			for ( const [ key, value ] of Object.entries( scriptArgs ) ) {
+				if ( 'data' === key ) {
+					for ( const [ dataKey, dataValue ] of Object.entries( value ) ) {
+						s.setAttribute( 'data-' + dataKey, dataValue );
+					}
+					continue;
+				}
+				s[ key ] = value;
+			}
 ";
 
 		$js = trim( $js, " \n\r" );
-
-		// phpcs:disable WordPress.Security.EscapeOutput.OutputNotEscaped
-		foreach ( $args as $key => $arg ) {
-			if ( 'data' === $key ) {
-				foreach ( $arg as $data_key => $data_arg ) {
-					$js .= "\t\t\ts.setAttribute( 'data-' + '$data_key', '$data_arg' );\n";
-				}
-				continue;
-			}
-
-			$js .= "\n\t\t\ts['$key'] = '$arg';";
-		}
 
 		/* language=JS */
 		$js .= '
@@ -384,8 +392,8 @@ $js
 
 		$js = trim( $js, " \n\r" );
 
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Script arguments are JSON-encoded above.
 		echo self::create( $js, $delay, $delay_api_event );
-		// phpcs:enable WordPress.Security.EscapeOutput.OutputNotEscaped
 	}
 
 	/**

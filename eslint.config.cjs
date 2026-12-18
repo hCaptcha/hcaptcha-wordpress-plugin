@@ -1,5 +1,9 @@
 const globals = require( 'globals' );
 const wordpress = require( '@wordpress/eslint-plugin' );
+const reactAndJsxConfigs = new Set( [
+	...wordpress.configs.react,
+	...wordpress.configs[ 'jsx-a11y' ],
+] );
 
 module.exports = [
 	{
@@ -7,7 +11,7 @@ module.exports = [
 	},
 	{
 		languageOptions: {
-			ecmaVersion: 2017,
+			ecmaVersion: 2022,
 			sourceType: 'module',
 			globals: {
 				...globals.browser,
@@ -15,5 +19,7 @@ module.exports = [
 			},
 		},
 	},
-	...wordpress.configs[ 'recommended-with-formatting' ],
+	...wordpress.configs[ 'recommended-with-formatting' ].filter(
+		( config ) => ! reactAndJsxConfigs.has( config ),
+	),
 ];

@@ -10,10 +10,13 @@ namespace HCaptcha\Tests\Integration;
 use HCaptcha\Abstracts\LoginBase;
 use HCaptcha\AutoVerify\AutoVerify;
 use HCaptcha\Admin\Events\Events;
+use HCaptcha\GiveWP\PayPalGrant;
 use HCaptcha\Helpers\FormSubmitTimeStore;
 use HCaptcha\Helpers\LoginAttempts;
 use HCaptcha\Migrations\Migrations;
 use HCaptcha\Settings\PluginSettingsBase;
+use HCaptcha\WC\OrderPayGrant;
+use HCaptcha\Wordfence\LoginGrant;
 use KAGG\Settings\Abstracts\SettingsBase;
 use tad\FunctionMocker\FunctionMocker;
 
@@ -87,6 +90,13 @@ class UninstallFileTest extends HCaptchaWPTestCase {
 		update_option( $auto_verify_name, [ 'form registration' ], false );
 		set_transient( AutoVerify::TRANSIENT, [ 'form registration' ] );
 		update_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME, $migrated_versions );
+		update_option( Migrations::LEGACY_OPTIONS_CHECKED, '1' );
+		update_option( 'hcap_wf_login_grant', 'some grant', false );
+		update_option( 'hcap_givewp_paypal_grant', 'some grant', false );
+		update_option( 'hcap_wc_order_pay_grant', 'some grant', false );
+		wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', OrderPayGrant::CLEANUP_HOOK );
+		wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', LoginGrant::CLEANUP_HOOK );
+		wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', PayPalGrant::CLEANUP_HOOK );
 		$login_attempts->increment( $login_address, time(), MINUTE_IN_SECONDS );
 
 		$table_name      = 'hcaptcha_events';
@@ -149,6 +159,9 @@ class UninstallFileTest extends HCaptchaWPTestCase {
 		self::assertSame( [ 'form registration' ], get_transient( AutoVerify::TRANSIENT ) );
 		self::assertSame( 1, $login_attempts->read( $login_address, time() ) );
 		self::assertSame( $migrated_versions, get_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME ) );
+		self::assertSame( '1', get_option( Migrations::LEGACY_OPTIONS_CHECKED ) );
+		self::assertSame( 'some grant', get_option( 'hcap_wf_login_grant' ) );
+		self::assertNotFalse( wp_next_scheduled( LoginGrant::CLEANUP_HOOK ) );
 
 		$settings = [ 'cleanup_on_uninstall' => [ 'on' ] ];
 
@@ -171,6 +184,18 @@ class UninstallFileTest extends HCaptchaWPTestCase {
 		self::assertFalse( get_transient( AutoVerify::TRANSIENT ) );
 		self::assertSame( 0, $login_attempts->read( $login_address, time() ) );
 		self::assertFalse( get_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME ) );
+		self::assertFalse( get_option( Migrations::LEGACY_OPTIONS_CHECKED ) );
+		wp_cache_delete( 'alloptions', 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+		wp_cache_delete( 'hcap_wf_login_grant', 'options' );
+		wp_cache_delete( 'hcap_givewp_paypal_grant', 'options' );
+		wp_cache_delete( 'hcap_wc_order_pay_grant', 'options' );
+		self::assertFalse( get_option( 'hcap_wf_login_grant' ) );
+		self::assertFalse( get_option( 'hcap_givewp_paypal_grant' ) );
+		self::assertFalse( get_option( 'hcap_wc_order_pay_grant' ) );
+		self::assertFalse( wp_next_scheduled( LoginGrant::CLEANUP_HOOK ) );
+		self::assertFalse( wp_next_scheduled( PayPalGrant::CLEANUP_HOOK ) );
+		self::assertFalse( wp_next_scheduled( OrderPayGrant::CLEANUP_HOOK ) );
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $full_table_name ) );

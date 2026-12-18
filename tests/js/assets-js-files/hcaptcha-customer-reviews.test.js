@@ -111,6 +111,9 @@ describe( 'hCaptcha Customer Reviews', () => {
 		expect( formFilter( 'form' ) ).toBe(
 			'form, div#tab-reviews, div#tab-cr_qna, div.cr-qna-list-inl-answ, div.cr-qna-new-q-form',
 		);
+		expect( formFilter( 'form', true ) ).toBe(
+			'form, div#review_form, div.cr-qna-list-inl-answ, div.cr-qna-new-q-form',
+		);
 		expect( buttonFilter( 'button[type="submit"]' ) ).toBe(
 			'button[type="submit"], button.cr-review-form-submit',
 		);

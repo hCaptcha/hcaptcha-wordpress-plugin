@@ -59,7 +59,6 @@ abstract class Base {
 		add_action( static::VERIFY_HOOK, [ $this, 'verify' ] );
 		add_action( 'wp_ajax_give_paypal_commerce_create_order', [ $this, 'verify_paypal_order' ], 0 );
 		add_action( 'wp_ajax_nopriv_give_paypal_commerce_create_order', [ $this, 'verify_paypal_order' ], 0 );
-		add_action( 'hcap_givewp_paypal_cleanup', [ PayPalGrant::class, 'cleanup' ] );
 
 		add_action( 'template_redirect', [ $this, 'verify_block' ], 9 );
 
@@ -117,6 +116,15 @@ abstract class Base {
 
 		if ( null !== $error_message ) {
 			give_set_error( 'invalid_hcaptcha', $error_message );
+
+			// GiveWP can log in a donor before it consults the donation error list.
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- GiveWP checks the nonce and give_clean unslashes and sanitizes the native selector.
+			$purchase = isset( $_POST['give-purchase-var'] ) ? give_clean( $_POST['give-purchase-var'] ) : '';
+
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Match the native explicit login branch as well.
+			if ( isset( $_POST['give_login_submit'] ) || in_array( $purchase, [ 'needs-to-login', 'needs-to-register' ], true ) ) {
+				wp_die( esc_html( $error_message ), 'hCaptcha', [ 'response' => 403 ] );
+			}
 		}
 	}
 

@@ -76,7 +76,10 @@ class Protect {
 
 		$post_data     = $request->get_json_params();
 		$post_data     = is_array( $post_data ) ? $post_data : [];
-		$expected_id   = $this->get_id( $this->get_area_id( $post_data, 'area_id' ) );
+		$expected_id   = $this->get_id(
+			$this->get_numeric_id( $post_data, 'area_id' ),
+			$this->get_numeric_id( $post_data, 'post_id' )
+		);
 		$error_message = API::verify_post_data(
 			self::NONCE,
 			self::ACTION,
@@ -124,7 +127,7 @@ class Protect {
 			'action'    => self::ACTION,
 			'name'      => self::NONCE,
 			'auto'      => true,
-			'id'        => $this->get_id( $area_id ),
+			'id'        => $this->get_id( $area_id, (int) get_the_ID() ),
 		];
 
 		$search  = '<button name="submit"';
@@ -153,7 +156,10 @@ class Protect {
 	public function verify( string $input ): void {
 		// phpcs:disable WordPress.Security.NonceVerification.Missing -- The API verifies the nonce below.
 		$entry       = $this->get_entry( wp_unslash( $_POST ) );
-		$expected_id = $this->get_id( $this->get_area_id( $_POST, 'area' ) );
+		$expected_id = $this->get_id(
+			$this->get_numeric_id( $_POST, 'area' ),
+			$this->get_numeric_id( $_POST, 'post_id' )
+		);
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
 		$error_message = API::verify_post( self::NONCE, self::ACTION, $expected_id, $entry );
 
@@ -181,31 +187,32 @@ class Protect {
 	}
 
 	/**
-	 * Get a native Passster area ID from a submitted field.
+	 * Get a native Passster ID from a submitted field.
 	 *
 	 * @param array  $submission Submitted data.
-	 * @param string $key        Native area field.
+	 * @param string $key        Native ID field.
 	 *
 	 * @return int
 	 */
-	private function get_area_id( array $submission, string $key ): int {
+	private function get_numeric_id( array $submission, string $key ): int {
 		$value = $submission[ $key ] ?? 0;
 
 		return is_scalar( $value ) ? absint( $value ) : 0;
 	}
 
 	/**
-	 * Get the widget identity for a Passster area.
+	 * Get the widget identity for a Passster area or an inline form on a post.
 	 *
 	 * @param int $area_id Area ID.
+	 * @param int $post_id Post ID.
 	 *
 	 * @return array
 	 */
-	private function get_id( int $area_id ): array {
+	private function get_id( int $area_id, int $post_id ): array {
 		return [
 			'source'  => HCaptcha::get_class_source( __CLASS__ ),
 			// Existing Passster pages sign positive area IDs as strings.
-			'form_id' => $area_id > 0 ? (string) $area_id : 0,
+			'form_id' => $area_id > 0 ? (string) $area_id : $post_id,
 		];
 	}
 

@@ -390,7 +390,18 @@ JS;
 			const s = document.createElement( 'script' );
 			s.type  = 'text/javascript';
 			s.id = 'hcaptcha-api';
-			s['src'] = 'https://js.hcaptcha.com/1/api.js';
+
+			// noinspection JSAnnotator
+			const scriptArgs = {"src":"https://js.hcaptcha.com/1/api.js"};
+			for ( const [ key, value ] of Object.entries( scriptArgs ) ) {
+				if ( 'data' === key ) {
+					for ( const [ dataKey, dataValue ] of Object.entries( value ) ) {
+						s.setAttribute( 'data-' + dataKey, dataValue );
+					}
+					continue;
+				}
+				s[ key ] = value;
+			}
 			s.async = true;
 			t.parentNode.insertBefore( s, t );
 		}
@@ -474,11 +485,48 @@ JS;
 		);
 		$output = (string) ob_get_clean();
 
-		self::assertStringContainsString( "s.setAttribute( 'data-' + 'sitekey', 'site-key' );", $output );
-		self::assertStringContainsString( "s.setAttribute( 'data-' + 'theme', 'dark' );", $output );
-		self::assertStringContainsString( "s['src'] = 'https://js.hcaptcha.com/1/api.js';", $output );
+		self::assertStringContainsString( '"data":{"sitekey":"site-key","theme":"dark"}', $output );
+		self::assertStringContainsString( "s.setAttribute( 'data-' + dataKey, dataValue );", $output );
+		self::assertStringContainsString( 's[ key ] = value;', $output );
 		self::assertStringNotContainsString( 'ignored-id', $output );
-		self::assertStringNotContainsString( "s['async']", $output );
+		self::assertStringNotContainsString( '"async"', $output );
+	}
+
+	/**
+	 * Script arguments cannot terminate their JavaScript string or script element.
+	 *
+	 * @noinspection HtmlRequiredAltAttribute
+	 * @noinspection HtmlUnknownTarget
+	 * @noinspection HtmlDeprecatedAttribute
+	 */
+	public function test_launch_escapes_script_arguments(): void {
+		FunctionMocker::replace( 'defined', static fn( $name ) => 'SCRIPT_DEBUG' === $name );
+		FunctionMocker::replace( 'constant', static fn( $name ) => 'SCRIPT_DEBUG' === $name );
+
+		ob_start();
+		DelayedScript::launch(
+			[
+				'src'  => "https://example.test/1/api.js?x=';</script><script>alert(1)</script>",
+				'data' => [ "x'" => '</script><img src=x onerror=alert(2)>' ],
+			]
+		);
+		$output = (string) ob_get_clean();
+
+		self::assertSame( 1, substr_count( $output, '</script>' ) );
+		self::assertStringContainsString( '\\u003C/script\\u003E', $output );
+		self::assertStringContainsString( '\\u0027', $output );
+	}
+
+	/**
+	 * Minifying the script must retain the encoded closing tag.
+	 */
+	public function test_launch_escapes_script_arguments_when_minified(): void {
+		ob_start();
+		DelayedScript::launch( [ 'src' => 'https://example.test/1/api.js?</script><script>alert(1)</script>' ] );
+		$output = (string) ob_get_clean();
+
+		self::assertSame( 1, substr_count( $output, '</script>' ) );
+		self::assertStringContainsString( '\\u003C/script\\u003E', $output );
 	}
 	/**
 	 * Test launch() with a custom delay API event.
@@ -520,7 +568,18 @@ JS;
 			const s = document.createElement( 'script' );
 			s.type  = 'text/javascript';
 			s.id = 'hcaptcha-api';
-			s['src'] = 'https://js.hcaptcha.com/1/api.js';
+
+			// noinspection JSAnnotator
+			const scriptArgs = {"src":"https://js.hcaptcha.com/1/api.js"};
+			for ( const [ key, value ] of Object.entries( scriptArgs ) ) {
+				if ( 'data' === key ) {
+					for ( const [ dataKey, dataValue ] of Object.entries( value ) ) {
+						s.setAttribute( 'data-' + dataKey, dataValue );
+					}
+					continue;
+				}
+				s[ key ] = value;
+			}
 			s.async = true;
 			t.parentNode.insertBefore( s, t );
 		}

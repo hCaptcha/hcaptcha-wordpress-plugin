@@ -94,6 +94,27 @@ describe( 'hCaptcha MailPoet', () => {
 		expect( params.get( 'hcap_hp_test' ) ).toBe( 'hp-value' );
 	} );
 
+	test( 'uses the submitted copy when a popup and an inline subscription share a form id', () => {
+		const form = ( response ) => `<form>
+			<input name="data[form_id]" value="12">
+			<input name="hcaptcha_mailpoet_nonce" value="nonce">
+			<input name="h-captcha-response" value="${ response }">
+		</form>`;
+		document.body.innerHTML = form( 'inline-token' ) + form( 'popup-token' );
+		const [ inline, popup ] = document.forms;
+		popup.dispatchEvent( new Event( 'submit', { bubbles: true } ) );
+		inline.dispatchEvent( new Event( 'submit', { bubbles: true } ) );
+		const params = new URLSearchParams( new FormData( popup ) );
+		params.set( 'action', 'mailpoet' );
+		params.delete( 'h-captcha-response' );
+		const options = { data: params.toString() };
+
+		ajaxPrefilterCallback( options );
+
+		expect( paramsFrom( options ).get( 'h-captcha-response' ) ).toBe( 'popup-token' );
+		expect( paramsFrom( options ).has( 'data[hcaptcha_instance]' ) ).toBe( false );
+	} );
+
 	test( 'falls back to context form and empty field values', () => {
 		document.body.innerHTML = '<form id="context-form"><button id="submit-button">Submit</button></form>';
 		const options = {

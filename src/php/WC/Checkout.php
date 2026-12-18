@@ -339,6 +339,10 @@ class Checkout {
 	/**
 	 * Register the Stripe bridge before its native controller is registered.
 	 *
+	 * The bridge must not depend on the main hCaptcha script. That script is registered only
+	 * when a page shows a widget, and WordPress drops every script with an unregistered
+	 * dependency, including Stripe's own controllers on pages without hCaptcha.
+	 *
 	 * @return void
 	 */
 	public function register_stripe_express_script(): void {
@@ -347,7 +351,7 @@ class Checkout {
 		wp_register_script(
 			self::STRIPE_EXPRESS_HANDLE,
 			HCAPTCHA_URL . "/assets/js/hcaptcha-wc-stripe-express$min.js",
-			[ 'hcaptcha', 'wp-api-fetch', 'wc-stripe-actions' ],
+			[ 'wp-hooks', 'wp-api-fetch', 'wc-stripe-actions' ],
 			HCAPTCHA_VERSION,
 			true
 		);

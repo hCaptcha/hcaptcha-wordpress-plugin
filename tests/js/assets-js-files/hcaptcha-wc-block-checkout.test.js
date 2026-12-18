@@ -63,6 +63,25 @@ describe( 'hCaptcha WooCommerce block checkout', () => {
 		expect( helperMock.installFetchEvents ).toHaveBeenCalledTimes( 1 );
 	} );
 
+	test.each( [
+		'/wp-json/wc/store/v1/checkout',
+		'/?rest_route=/wc/store/v1/checkout',
+		'/?rest_route=%2Fwc%2Fstore%2Fv1%2Fcheckout',
+	] )( 'leaves reads bodyless and adds the response only to the checkout POST on %s', ( url ) => {
+		document.body.innerHTML = '<div data-block-name="woocommerce/checkout"><textarea name="h-captcha-response">token</textarea></div>';
+		for ( const config of [ {}, { method: 'GET' }, { method: 'head' } ] ) {
+			const event = eventWithArgs( 'hCaptchaFetch:before', [ url, config ] );
+			window.hCaptchaWCBlockCheckout.fetchBefore( event );
+			expect( config ).not.toHaveProperty( 'body' );
+			window.hCaptchaWCBlockCheckout.fetchComplete( event );
+		}
+		expect( window.hCaptchaBindEvents ).not.toHaveBeenCalled();
+
+		const post = { method: 'POST', body: '{"payment_method":"paypal"}' };
+		window.hCaptchaWCBlockCheckout.fetchBefore( eventWithArgs( 'hCaptchaFetch:before', [ url, post ] ) );
+		expect( JSON.parse( post.body ) ).toMatchObject( { payment_method: 'paypal', 'h-captcha-response': 'token' } );
+	} );
+
 	test( 'adds hCaptcha fields to WooCommerce checkout block fetch body', () => {
 		document.body.innerHTML = `
 			<div data-block-name="woocommerce/checkout">
@@ -73,7 +92,7 @@ describe( 'hCaptcha WooCommerce block checkout', () => {
 				<input name="hcap_fst_token" value="fst-token">
 			</div>
 		`;
-		const config = { body: JSON.stringify( { existing: 'value' } ) };
+		const config = { method: 'POST', body: JSON.stringify( { existing: 'value' } ) };
 		const event = eventWithArgs( 'hCaptchaFetch:before', [ '/wc/store/v1/checkout', config ] );
 
 		window.hCaptchaWCBlockCheckout.fetchBefore( event );
@@ -91,7 +110,7 @@ describe( 'hCaptcha WooCommerce block checkout', () => {
 
 	test( 'uses empty fallback values when checkout hCaptcha inputs are missing', () => {
 		document.body.innerHTML = '<div data-block-name="woocommerce/checkout"></div>';
-		const config = { body: '{' };
+		const config = { method: 'POST', body: '{' };
 
 		window.hCaptchaWCBlockCheckout.fetchBefore( eventWithArgs( 'hCaptchaFetch:before', [ '/wc/store/v1/checkout', config ] ) );
 
@@ -114,7 +133,7 @@ describe( 'hCaptcha WooCommerce block checkout', () => {
 		window.hCaptchaWCBlockCheckout.fetchComplete( eventWithArgs( 'hCaptchaFetch:complete', [ '/other-route' ] ) );
 		expect( window.hCaptchaBindEvents ).not.toHaveBeenCalled();
 
-		window.hCaptchaWCBlockCheckout.fetchComplete( eventWithArgs( 'hCaptchaFetch:complete', [ '/wc/store/v1/checkout' ] ) );
+		window.hCaptchaWCBlockCheckout.fetchComplete( eventWithArgs( 'hCaptchaFetch:complete', [ '/wc/store/v1/checkout', { method: 'POST' } ] ) );
 		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
 	} );
 

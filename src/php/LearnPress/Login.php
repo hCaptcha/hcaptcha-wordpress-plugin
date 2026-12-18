@@ -8,7 +8,6 @@
 namespace HCaptcha\LearnPress;
 
 use HCaptcha\Abstracts\LoginBase;
-use HCaptcha\Helpers\HCaptcha;
 use WP_Error;
 use WP_User;
 
@@ -65,6 +64,6 @@ class Login extends LoginBase {
 	 * @return bool
 	 */
 	private function is_learn_press_form(): bool {
-		return HCaptcha::did_filter( 'learnpress_login_credentials' );
+		return did_filter( 'learnpress_login_credentials' );
 	}
 }

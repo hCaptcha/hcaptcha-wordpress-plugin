@@ -10,6 +10,8 @@ namespace HCaptcha\BuddyPress;
 use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
+use WP_Error;
+use WP_REST_Request;
 
 /**
  * Class Register.
@@ -41,6 +43,7 @@ class Register {
 	private function init_hooks(): void {
 		add_action( 'bp_before_registration_submit_buttons', [ $this, 'add_captcha' ] );
 		add_action( 'bp_signup_validate', [ $this, 'verify' ] );
+		add_filter( 'bp_rest_signup_create_item_permissions_check', [ $this, 'verify_rest' ], 10, 2 );
 		add_action( 'wp_head', [ $this, 'print_inline_styles' ], 20 );
 	}
 
@@ -119,6 +122,39 @@ class Register {
 		}
 
 		return true;
+	}
+
+	/**
+	 * Verify a BuddyPress REST signup before it is created.
+	 *
+	 * @param bool|WP_Error   $permission Previous permission result.
+	 * @param WP_REST_Request $request    Signup request.
+	 *
+	 * @return bool|WP_Error
+	 */
+	public function verify_rest( $permission, WP_REST_Request $request ) {
+		if ( true !== $permission ) {
+			return $permission;
+		}
+
+		$post_data = $request->get_params();
+		$data      = EntryData::from_array(
+			$post_data,
+			[
+				'email'    => 'user_email',
+				'username' => 'user_login',
+			]
+		);
+		$entry     = EntryData::with_emails(
+			[
+				'data'               => $data,
+				'h-captcha-response' => is_string( $post_data['h-captcha-response'] ?? null ) ? $post_data['h-captcha-response'] : '',
+			],
+			[ $data['email'] ?? '' ]
+		);
+		$error     = API::verify_post_data( self::NAME, self::ACTION, $post_data, $this->get_expected_id(), $entry );
+
+		return null === $error ? true : new WP_Error( 'hcaptcha_bp_rest_signup', $error, [ 'status' => 400 ] );
 	}
 
 	/**

@@ -12,6 +12,7 @@ namespace HCaptcha\Forminator;
 
 use Forminator_CForm_Front;
 use Forminator_Front_Action;
+use Forminator_Render_Form;
 use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
@@ -84,6 +85,7 @@ class Form {
 		add_action( 'admin_enqueue_scripts', [ $this, 'admin_enqueue_scripts' ] );
 
 		add_filter( 'forminator_field_markup', [ $this, 'replace_hcaptcha_field' ], 10, 3 );
+		add_filter( 'forminator_prepared_data', [ $this, 'remove_other_captcha_fields' ], 10, 2 );
 
 		add_action( 'wp_head', [ $this, 'print_inline_styles' ] );
 	}
@@ -101,8 +103,8 @@ class Form {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function before_form_render( $id, string $form_type, int $post_id, array $form_fields, array $form_settings ): void {
-		$this->has_hcaptcha_field = $this->has_hcaptcha_field( $form_fields );
-		$this->form_id            = $id;
+		$this->form_id            = 'custom-form' === $form_type ? (int) $id : 0;
+		$this->has_hcaptcha_field = $this->form_id && $this->has_hcaptcha_field( $form_fields );
 	}
 
 	/**
@@ -114,7 +116,7 @@ class Form {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function add_hcaptcha( $html ) {
-		if ( $this->has_hcaptcha_field ) {
+		if ( ! $this->form_id || $this->has_hcaptcha_field ) {
 			return $html;
 		}
 
@@ -142,7 +144,11 @@ class Form {
 			}
 		}
 
-		$error_message = API::verify( $this->get_entry( $module_object->fields, $id ) );
+		$entry    = $this->get_entry( $module_object->fields, $id );
+		$response = $entry['h-captcha-response'];
+		$proof    = is_string( $response ) ? PaymentGrant::redeem( $response, $this->payment_binding( $id ) ) : null;
+
+		$error_message = $proof ? API::verify_preverified( $entry, $proof ) : API::verify( $entry );
 
 		if ( null !== $error_message ) {
 			return [
@@ -183,6 +189,9 @@ class Form {
 		if ( ! hcaptcha()->form_shown ) {
 			return;
 		}
+
+		wp_dequeue_script( 'forminator-google-recaptcha' );
+		wp_dequeue_script( 'forminator-turnstile' );
 
 		$min = hcap_min_suffix();
 
@@ -239,17 +248,146 @@ class Form {
 	 *
 	 * @param string|mixed           $html           Field html.
 	 * @param array                  $field          Field.
-	 * @param Forminator_CForm_Front $front_instance Forminator_CForm_Front instance.
+	 * @param Forminator_Render_Form $front_instance Module renderer.
 	 *
 	 * @return string|mixed
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function replace_hcaptcha_field( $html, array $field, Forminator_CForm_Front $front_instance ) {
+	public function replace_hcaptcha_field( $html, array $field, Forminator_Render_Form $front_instance ) {
+		if ( ! $front_instance instanceof Forminator_CForm_Front ) {
+			return $html;
+		}
+
+		if ( $this->is_other_captcha_field( $field ) ) {
+			return '';
+		}
+
 		if ( ! $this->is_hcaptcha_field( $field ) ) {
 			return $html;
 		}
 
 		return $this->get_hcaptcha();
+	}
+
+	/**
+	 * Remove competing CAPTCHA fields before Forminator builds its validation data.
+	 *
+	 * Forminator applies this filter right after it records the form's CAPTCHA field, both
+	 * on submission and on its PayPal and Stripe payment requests.
+	 *
+	 * @param array|mixed  $data   Prepared submission data.
+	 * @param object|mixed $module Forminator form model.
+	 * @return array|mixed
+	 */
+	public function remove_other_captcha_fields( $data, $module ) {
+		$paypal = $this->is_ajax_action( 'forminator_pp_create_order' );
+		$stripe = $this->is_ajax_action( 'forminator_update_payment_amount' );
+
+		if ( ( $stripe && empty( $data['stripe_validate_submission'] ) ) || $this->is_ajax_action( 'forminator_check_stripe_checkout_session_status' ) ) {
+			return $data;
+		}
+
+		if ( $paypal || $stripe ) {
+			$error = $this->verify_payment( (array) $data, (int) Forminator_Front_Action::$module_id );
+
+			if ( null !== $error ) {
+				wp_send_json_error( $paypal ? esc_html( $error ) : [ 'message' => esc_html( $error ) ] );
+			}
+
+			Forminator_Front_Action::$info['captcha_settings'] = [];
+		}
+
+		$this->clear_other_captcha_settings();
+
+		if ( ! is_object( $module ) || ! isset( $module->fields ) || ! is_array( $module->fields ) ) {
+			return $data;
+		}
+
+		foreach ( $module->fields as $key => $field ) {
+			if ( ! is_object( $field ) || ! isset( $field->raw ) || ! is_array( $field->raw ) ) {
+				continue;
+			}
+
+			if ( $this->is_other_captcha_field( $field->raw ) ) {
+				unset( $module->fields[ $key ] );
+			}
+		}
+
+		return $data;
+	}
+
+	/**
+	 * Match the actual WordPress AJAX dispatcher for either authentication state.
+	 *
+	 * @param string $action Forminator action.
+	 */
+	private function is_ajax_action( string $action ): bool {
+		return doing_action( 'wp_ajax_' . $action ) || doing_action( 'wp_ajax_nopriv_' . $action );
+	}
+
+	/**
+	 * Verify serialized payment fields after Forminator checks its nonce and before gateway access.
+	 *
+	 * @param array $data    Forminator's prepared fields.
+	 * @param int   $form_id Form loaded by the payment handler.
+	 */
+	private function verify_payment( array $data, int $form_id ): ?string {
+		$response = $data['h-captcha-response'] ?? '';
+
+		if ( $form_id <= 0 || ! is_string( $response ) ) {
+			return hcap_get_error_messages()['fail'];
+		}
+
+		$error = API::verify_post_data( self::NONCE, self::ACTION, $data, $this->get_expected_id( $form_id ) );
+
+		if ( null !== $error || '' === $response ) {
+			return $error;
+		}
+
+		// Forminator submits the same single-use token again after approval.
+		return PaymentGrant::issue( $response, $this->payment_binding( $form_id, $data ), API::get_siteverify_response() )
+			? null
+			: hcap_get_error_messages()['fail'];
+	}
+
+	/**
+	 * Bind the one-time remote verdict to the same signed widget and session.
+	 *
+	 * @param int        $form_id Native form ID.
+	 * @param array|null $data    Serialized preflight fields, or null on final submission.
+	 */
+	private function payment_binding( int $form_id, ?array $data = null ): array {
+		$binding = [
+			'form'    => $form_id,
+			'user'    => get_current_user_id(),
+			'session' => wp_get_session_token(),
+		];
+
+		foreach ( [ HCaptcha::HCAPTCHA_WIDGET_ID, 'hcap_fst_token', self::NONCE ] as $key ) {
+			$binding[ $key ] = null === $data ? Request::filter_input( INPUT_POST, $key ) : ( $data[ $key ] ?? '' );
+		}
+
+		return $binding;
+	}
+
+	/**
+	 * Stop Forminator from checking a competing CAPTCHA that hCaptcha replaced.
+	 *
+	 * Forminator records the settings of the form's CAPTCHA field and later checks its
+	 * token. The field is not rendered, so the token is always missing.
+	 *
+	 * @return void
+	 */
+	private function clear_other_captcha_settings(): void {
+		if ( ! class_exists( 'Forminator_Front_Action', false ) ) {
+			return;
+		}
+
+		$captcha_settings = Forminator_Front_Action::$info['captcha_settings'] ?? [];
+
+		if ( is_array( $captcha_settings ) && $this->is_other_captcha_field( $captcha_settings ) ) {
+			Forminator_Front_Action::$info['captcha_settings'] = [];
+		}
 	}
 
 	/**
@@ -333,7 +471,17 @@ class Form {
 	 * @return bool
 	 */
 	private function is_hcaptcha_field( array $field ): bool {
-		return ( 'captcha' === $field['type'] && 'hcaptcha' === $field['captcha_provider'] );
+		return 'captcha' === ( $field['type'] ?? '' ) && 'hcaptcha' === ( $field['captcha_provider'] ?? '' );
+	}
+
+	/**
+	 * Whether a field belongs to a competing CAPTCHA provider.
+	 *
+	 * @param array $field Forminator field.
+	 * @return bool
+	 */
+	private function is_other_captcha_field( array $field ): bool {
+		return 'captcha' === ( $field['type'] ?? '' ) && in_array( $field['captcha_provider'] ?? 'recaptcha', [ 'recaptcha', 'turnstile' ], true );
 	}
 
 	/**

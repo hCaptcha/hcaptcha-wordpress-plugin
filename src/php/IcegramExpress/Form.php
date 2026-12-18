@@ -341,8 +341,15 @@ class Form {
 			return $output;
 		}
 
-		$search = '<input type="submit"';
+		$submit = '~<(?:input|button)\b[^>]*\s+type\s*=\s*(?:"submit"|\'submit\'|submit(?=\s|/?>))[^>]*>~i';
 
-		return str_replace( $search, "\n$hcaptcha\n" . $search, $output );
+		return preg_replace_callback(
+			$submit,
+			static function ( array $matches ) use ( $hcaptcha ): string {
+				return "\n$hcaptcha\n" . $matches[0];
+			},
+			$output,
+			1
+		) ?? $output;
 	}
 }

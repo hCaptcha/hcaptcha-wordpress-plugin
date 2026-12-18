@@ -416,13 +416,29 @@ class AutoVerify {
 			$widget_id_value = $this->get_widget_id_value( $form );
 			$args            = $this->registry[ $widget_id_value ] ?? [];
 
-			$forms_data[] = [
+			$source  = $this->get_registration_source();
+			$trusted = 'hcap_auto_verify_register' === current_filter();
+
+			if ( ! $trusted && ( '' === $source || ! $this->owns_action( $source, $action ) ) ) {
+				continue;
+			}
+
+			$registration = [
 				'action'    => $action,
 				'inputs'    => $this->get_visible_input_names( $form ),
 				'widget_id' => $widget_id_value,
-				'source'    => $this->get_registration_source(),
+				'source'    => $source,
 				'args'      => $args,
 			];
+
+			if ( $trusted ) {
+				// Only the explicit server-side registration hook can delegate a shared target.
+				$registration['trusted'] = true;
+			} elseif ( 0 === strpos( $source, 'post:' ) ) {
+				$registration['content_hash'] = $this->content_hash( $source );
+			}
+
+			$forms_data[] = $registration;
 		}
 
 		$this->update_form_registrations( $forms_data );
@@ -496,7 +512,7 @@ class AutoVerify {
 		}
 
 		return preg_replace_callback(
-			'/&#(?:[xX][0-9a-fA-F]+|[0-9]+);?|&([a-zA-Z][a-zA-Z0-9]*)(;|(?![a-zA-Z0-9=]))/',
+			'/&#(?:[xX][\da-fA-F]+|\d+);?|&([a-zA-Z][a-zA-Z\d]*)(;|(?![a-zA-Z\d=]))/',
 			function ( array $matches ) use ( $legacy ): string {
 				if ( 0 === strpos( $matches[0], '&#' ) ) {
 					return $this->decode_numeric_reference( $matches[0] );
@@ -690,15 +706,22 @@ class AutoVerify {
 	 * @return int
 	 */
 	private function get_query_post_id( array $query_vars ): int {
-		$query_vars = array_intersect_key( $query_vars, array_flip( array_merge( self::QUERY_SELECTORS, [ 'post_type' ] ) ) );
+		// Form fields can share a selector name but contain nested data, e.g. MetaSlider's attachment field.
+		$selectors = array_filter( array_intersect_key( $query_vars, array_flip( self::QUERY_SELECTORS ) ), 'is_scalar' );
 
-		if ( ! array_filter( array_intersect_key( $query_vars, array_flip( self::QUERY_SELECTORS ) ) ) ) {
+		if ( ! array_filter( $selectors ) ) {
 			return 0;
+		}
+
+		$post_type = $query_vars['post_type'] ?? null;
+
+		if ( is_string( $post_type ) || is_array( $post_type ) ) {
+			$selectors['post_type'] = is_array( $post_type ) ? array_filter( $post_type, 'is_string' ) : $post_type;
 		}
 
 		// Use the installed core's selector normalization, aliases and precedence.
 		$query = new WP_Query(
-			$query_vars + [
+			$selectors + [
 				'posts_per_page' => 1,
 				'no_found_rows'  => true,
 			]
@@ -739,7 +762,7 @@ class AutoVerify {
 		$query_vars = [];
 
 		foreach ( array_merge( self::QUERY_SELECTORS, [ 'post_type' ] ) as $key ) {
-			// Preserve WordPress's input and POST-before-GET precedence. WP_Query validates these selectors.
+			// Preserve POST-before-GET precedence when collecting query variables.
 			// Nonce is verified later, in API::verify().
 			// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash
 			$query_vars[ $key ] = $_POST[ $key ] ?? $_GET[ $key ] ?? '';
@@ -789,11 +812,57 @@ class AutoVerify {
 	 * @return string
 	 */
 	private function get_registration_source(): string {
-		$post_id = get_queried_object_id();
+		$post_id = (int) get_the_ID();
+		$post_id = $post_id ?: get_queried_object_id();
 		$post_id = $post_id ?: url_to_postid( Request::current_url() );
-		$post_id = $post_id ?: (int) get_the_ID();
 
 		return $post_id ? 'post:' . $post_id : $this->get_request_uri();
+	}
+
+	/**
+	 * Accept only the publishing post's permalink or its own plain permalink aliases.
+	 *
+	 * @param string $source Registration source, independent of shortcode attributes.
+	 * @param string $action Canonical target key.
+	 */
+	private function owns_action( string $source, string $action ): bool {
+		if ( preg_match( '#(?:^|/)(?:wp-[^/]+\.php|xmlrpc\.php|wp-admin|wp-json)(?:/|$)#i', $action ) ) {
+			return false;
+		}
+
+		if ( '' === $source ) {
+			// Pre-upgrade registrations have no owner. Never apply them to the shared front controller.
+			return '/' !== $action && '/index.php' !== $action;
+		}
+
+		if ( 0 !== strpos( $source, 'post:' ) ) {
+			// A non-post renderer cannot transfer protection to a different request path.
+			return $this->get_target_key( $source ) === $action && '/' !== $action && '/index.php' !== $action;
+		}
+
+		$post_id   = (int) substr( $source, 5 );
+		$permalink = get_permalink( $post_id );
+
+		if ( ! $permalink ) {
+			return false;
+		}
+
+		if ( 0 === strpos( $action, 'post:' ) ) {
+			return 0 === strpos( $action, 'post:' . $post_id . ':' );
+		}
+
+		return $action !== $this->get_path( home_url( '/' ) ) && $action === $this->get_target_key( $permalink );
+	}
+
+	/**
+	 * Retire the rendered registration when its source is edited, trashed or deleted.
+	 *
+	 * @param string $source Post registration source.
+	 */
+	private function content_hash( string $source ): string {
+		$post = get_post( (int) substr( $source, 5 ) );
+
+		return $post ? hash( 'sha256', $post->post_status . '|' . $post->post_content ) : '';
 	}
 
 	/**
@@ -809,8 +878,19 @@ class AutoVerify {
 			$url = '/' . ltrim( $url, '/' );
 		}
 
-		$path = rawurldecode( (string) wp_parse_url( $url, PHP_URL_PATH ) );
+		$path = (string) wp_parse_url( $url, PHP_URL_PATH );
+
+		if ( '' !== $path && '/' === $path[0] ) {
+			$path = $this->normalize_action_path( $path );
+		}
+
+		$path = rawurldecode( $path );
 		$path = preg_replace( '#/+#', '/', $path );
+
+		// A decoded separator can expose another dot segment.
+		if ( '' !== $path && '/' === $path[0] ) {
+			$path = $this->normalize_action_path( $path );
+		}
 
 		return '/' === $path ? $path : untrailingslashit( $path );
 	}
@@ -1070,7 +1150,7 @@ class AutoVerify {
 			return false;
 		}
 
-		preg_match_all( '/\[([^\]]*)\]/', $name, $matches );
+		preg_match_all( '/\[([^]]*)]/', $name, $matches );
 		$keys = array_merge( [ array_key_first( $parsed ) ], $matches[1] );
 
 		return $this->has_input_path( $post, $keys );
@@ -1166,7 +1246,7 @@ class AutoVerify {
 			return null;
 		}
 
-		$action_forms = $this->get_applicable_action_forms( $action_forms );
+		$action_forms = $this->get_applicable_action_forms( $action_forms, $path );
 
 		if ( ! $action_forms ) {
 			return null;
@@ -1200,27 +1280,59 @@ class AutoVerify {
 	}
 
 	/**
-	 * Exclude Brevo forms when Brevo will not process the submission.
+	 * Only enforce registrations whose integration handles this request.
 	 *
-	 * @param array $action_forms Forms registered for the action.
+	 * @param array  $action_forms Forms registered for the action.
+	 * @param string $path         Canonical target key.
 	 *
 	 * @return array
 	 */
-	private function get_applicable_action_forms( array $action_forms ): array {
-		if ( 'subscribe_form_submit' === Request::filter_input( INPUT_POST, 'sib_form_action' ) ) {
-			return $action_forms;
-		}
+	private function get_applicable_action_forms( array $action_forms, string $path ): array {
+		$brevo = 'subscribe_form_submit' === Request::filter_input( INPUT_POST, 'sib_form_action' );
 
 		return array_values(
 			array_filter(
 				$action_forms,
-				static function ( $form ): bool {
-					$source = (array) ( $form['args']['id']['source'] ?? [] );
+				function ( $form ) use ( $brevo, $path ): bool {
+					$id     = $form['args']['id'] ?? [];
+					$source = (array) ( $id['source'] ?? [] );
 
-					return ! in_array( 'mailin/sendinblue.php', $source, true );
+					// The saved identity also scopes legacy path-only registrations on wp-login.php.
+					if ( [ 'bbpress/bbpress.php' ] === $source && 'lost_password' === ( $id['form_id'] ?? '' ) ) {
+						return $this->is_bbpress_recovery_request();
+					}
+
+					if ( in_array( 'mailin/sendinblue.php', $source, true ) ) {
+						return $brevo;
+					}
+
+					if ( ! empty( $form['trusted'] ) ) {
+						return true;
+					}
+
+					$owner = $form['source'] ?? '';
+					if ( isset( $form['content_hash'] ) && $form['content_hash'] !== $this->content_hash( $owner ) ) {
+						return false;
+					}
+
+					// Legacy entries lack a source and cannot claim WordPress authentication paths.
+					return $this->owns_action( $owner, $path );
 				}
 			)
 		);
+	}
+
+	/**
+	 * Match WordPress recovery routing, including its POST-before-GET precedence.
+	 */
+	private function is_bbpress_recovery_request(): bool {
+		// The matching form's nonce is verified in verify_submission().
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$action = Request::filter_input( isset( $_POST['action'] ) ? INPUT_POST : INPUT_GET, 'action' );
+
+		return in_array( $action, [ 'lostpassword', 'retrievepassword' ], true ) &&
+			hcaptcha()->settings()->is( 'bbp_status', 'lost_pass' ) &&
+			hcaptcha()->is_plugin_active( 'bbpress/bbpress.php' );
 	}
 
 	/**

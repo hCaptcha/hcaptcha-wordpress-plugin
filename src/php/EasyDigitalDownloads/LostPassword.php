@@ -97,6 +97,20 @@ class LostPassword {
 		$error_message = API::verify_post( self::NONCE, self::ACTION, $this->get_expected_id(), $entry );
 
 		if ( null === $error_message ) {
+			// EDD calls retrieve_password() after verifying its own recovery form.
+			add_filter(
+				'hcap_lost_password_request_owner',
+				function ( $owner, array $id ) {
+					if ( ! $owner && doing_action( 'edd_user_lost_password' ) && $this->get_expected_id() === $id ) {
+						return static::class;
+					}
+
+					return $owner;
+				},
+				10,
+				2
+			);
+
 			return;
 		}
 

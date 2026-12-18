@@ -123,6 +123,7 @@ class WordfenceDetectorTest extends HCaptchaTestCase {
 	 * @return void
 	 */
 	public function test_detect_enabled_with_keys(): void {
+		WP_Mock::passthruFunction( 'esc_html__' );
 		$this->setup_wpdb(
 			[
 				(object) [
@@ -147,6 +148,7 @@ class WordfenceDetectorTest extends HCaptchaTestCase {
 		self::assertSame( 'wordfence_login', $results[0]->get_surface() );
 		self::assertSame( 'recaptcha', $results[0]->get_provider() );
 		self::assertSame( DetectionResult::CONFIDENCE_HIGH, $results[0]->get_confidence() );
+		self::assertStringContainsString( 'Login Form option for WP Core and Wordfence', $results[0]->get_notes() );
 	}
 
 	/**
@@ -155,6 +157,7 @@ class WordfenceDetectorTest extends HCaptchaTestCase {
 	 * @return void
 	 */
 	public function test_detect_keys_not_enabled(): void {
+		WP_Mock::passthruFunction( 'esc_html__' );
 		$this->setup_wpdb(
 			[
 				(object) [
@@ -173,6 +176,7 @@ class WordfenceDetectorTest extends HCaptchaTestCase {
 
 		self::assertCount( 1, $results );
 		self::assertSame( DetectionResult::CONFIDENCE_MEDIUM, $results[0]->get_confidence() );
+		self::assertStringContainsString( 'Login Form option for WP Core and Wordfence', $results[0]->get_notes() );
 	}
 
 	/**

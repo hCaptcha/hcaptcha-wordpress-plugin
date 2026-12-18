@@ -34,8 +34,7 @@ class RegisterTest extends HCaptchaWPTestCase {
 	 */
 	public function tearDown(): void {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		unset( $_SERVER['REQUEST_METHOD'], $_SERVER['REQUEST_URI'], $_GET['action'], $_POST['action'] );
-		delete_transient( AutoVerify::TRANSIENT );
+		unset( $_SERVER['REQUEST_METHOD'], $_SERVER['REQUEST_URI'], $_GET['action'], $_GET['aios-login'], $_POST['action'] );
 
 		parent::tearDown();
 	}
@@ -101,6 +100,110 @@ class RegisterTest extends HCaptchaWPTestCase {
 		$subject->add_captcha();
 
 		self::assertSame( $expected, ob_get_clean() );
+	}
+
+	/**
+	 * WordPress registration remains protected when only the login URL is filtered.
+	 */
+	public function test_native_registration_with_custom_login_url(): void {
+		$_SERVER['REQUEST_URI'] = '/wp-login.php?action=register';
+		$_GET['action']         = 'register';
+		$login_url              = static fn() => home_url( '/sign-in/' );
+		add_filter( 'login_url', $login_url );
+
+		try {
+			do_action( 'login_init' );
+			ob_start();
+			( new Register() )->add_captcha();
+			$output = (string) ob_get_clean();
+
+			self::assertStringContainsString( 'hcaptcha_registration_nonce', $output );
+		} finally {
+			remove_filter( 'login_url', $login_url );
+		}
+	}
+
+	/**
+	 * Test add_captcha() on a login URL renamed by AIOS.
+	 */
+	public function test_add_captcha_with_aios_renamed_login_url(): void {
+		$_SERVER['REQUEST_URI'] = '/aios-login/?action=register';
+		$_GET['action']         = 'register';
+
+		$filter = static function ( $url ) {
+			return false !== strpos( $url, 'wp-login.php' ) ? home_url( '/aios-login/' ) : $url;
+		};
+
+		add_filter( 'site_url', $filter );
+
+		FunctionMocker::replace(
+			'function_exists',
+			static function ( $function_name ) {
+				return 'perfmatters_login_url' !== $function_name;
+			}
+		);
+		FunctionMocker::replace(
+			'class_exists',
+			static function ( $function_name ) {
+				return Plugin::class !== $function_name;
+			}
+		);
+
+		try {
+			$subject = new Register();
+
+			ob_start();
+			$subject->add_captcha();
+
+			self::assertStringContainsString( 'hcaptcha_registration_nonce', ob_get_clean() );
+		} finally {
+			remove_filter( 'site_url', $filter );
+		}
+	}
+
+	/**
+	 * Test an AIOS login URL based on a query argument with plain permalinks.
+	 */
+	public function test_add_captcha_with_aios_query_login_url(): void {
+		$_SERVER['REQUEST_URI'] = '/?aios-login&action=register';
+		$_GET['aios-login']     = '';
+		$_GET['action']         = 'register';
+
+		$filter = static function ( $url ) {
+			return false !== strpos( $url, 'wp-login.php' ) ? home_url( '/?aios-login' ) : $url;
+		};
+
+		add_filter( 'site_url', $filter );
+
+		FunctionMocker::replace(
+			'function_exists',
+			static function ( $function_name ) {
+				return 'perfmatters_login_url' !== $function_name;
+			}
+		);
+		FunctionMocker::replace(
+			'class_exists',
+			static function ( $function_name ) {
+				return Plugin::class !== $function_name;
+			}
+		);
+
+		try {
+			$subject = new Register();
+
+			ob_start();
+			$subject->add_captcha();
+			self::assertStringContainsString( 'hcaptcha_registration_nonce', ob_get_clean() );
+
+			$_SERVER['REQUEST_URI'] = '/?action=register';
+			unset( $_GET['aios-login'] );
+
+			ob_start();
+			$subject->add_captcha();
+			self::assertSame( '', ob_get_clean() );
+		} finally {
+			remove_filter( 'site_url', $filter );
+		}
 	}
 
 	/**
@@ -227,6 +330,7 @@ class RegisterTest extends HCaptchaWPTestCase {
 	 * @dataProvider dp_test_auto_verify_defers_registered_owner
 	 */
 	public function test_auto_verify_defers_registered_owner( array $id ): void {
+		$GLOBALS['pagenow']        = 'wp-login.php'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$_SERVER['REQUEST_URI']    = '/wp-login.php?action=register';
 		$_POST['action']           = 'register';
@@ -398,31 +502,5 @@ class RegisterTest extends HCaptchaWPTestCase {
 		];
 
 		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value( $id );
-	}
-
-	/**
-	 * Register an auto-verified form colliding with the shared login endpoint.
-	 *
-	 * @return void
-	 */
-	private function register_colliding_auto_form(): void {
-		$id         = [
-			'source'  => [ 'bbpress/bbpress.php' ],
-			'form_id' => 'lost_password',
-		];
-		$login_path = untrailingslashit( (string) wp_parse_url( wp_login_url(), PHP_URL_PATH ) );
-
-		set_transient(
-			AutoVerify::TRANSIENT,
-			[
-				$login_path => [
-					[
-						'inputs'    => [ 'user_login' ],
-						'args'      => [ 'id' => $id ],
-						'widget_id' => HCaptcha::widget_id_value( $id ),
-					],
-				],
-			]
-		);
 	}
 }

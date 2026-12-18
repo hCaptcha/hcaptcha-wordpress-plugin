@@ -37,6 +37,7 @@ class DisposableEmail {
 	/**
 	 * Remote blocklist URL.
 	 */
+	// phpcs:ignore PluginCheck.CodeAnalysis.Offloading.OffloadedContent -- This URL supplies domain data for server-side email checks.
 	private const BLOCKLIST_URL = 'https://raw.githubusercontent.com/disposable-email-domains/disposable-email-domains/refs/heads/main/disposable_email_blocklist.conf';
 
 	/**

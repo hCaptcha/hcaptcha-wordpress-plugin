@@ -82,7 +82,7 @@ class Signup {
 
 		if (
 			'submit' !== $field_name ||
-			! in_array( $form_name, [ 'user_signup', 'blog_signup' ], true ) ||
+			! in_array( $form_name, [ 'user_signup', 'blog_signup', 'another_blog_signup' ], true ) ||
 			! did_action( 'tml_render_form' )
 		) {
 			return $output;
@@ -123,14 +123,20 @@ class Signup {
 			$this->user_data = $result;
 		}
 
-		if ( ! is_string( $stage ) || strpos( current_filter(), str_replace( '-', '_', $stage ) ) === false ) {
+		$stage_filters = [
+			'validate-user-signup' => 'wpmu_validate_user_signup',
+			'validate-blog-signup' => 'wpmu_validate_blog_signup',
+			'gimmeanotherblog'     => 'wpmu_validate_blog_signup',
+		];
+
+		if ( ! is_string( $stage ) || ( $stage_filters[ $stage ] ?? '' ) !== current_filter() ) {
 			return $result;
 		}
 
 		$result['errors'] = is_wp_error( $result['errors'] ) ? $result['errors'] : new WP_Error();
 
 		$data = EntryData::from_post( [] );
-		$user = $this->user_data;
+		$user = 'gimmeanotherblog' === $stage ? (array) wp_get_current_user()->data : $this->user_data;
 
 		if ( isset( $user['user_name'] ) && is_string( $user['user_name'] ) ) {
 			$data['username'] = $user['user_name'];

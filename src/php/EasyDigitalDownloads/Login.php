@@ -15,6 +15,7 @@ use WP_Block;
  * Class Form.
  */
 class Login {
+	use CheckoutLogin;
 
 	/**
 	 * Nonce action.
@@ -54,9 +55,44 @@ class Login {
 	 */
 	private function init_hooks(): void {
 		add_filter( 'render_block', [ $this, 'add_captcha' ], 10, 3 );
+		add_action( 'edd_checkout_login_fields_after', [ $this, 'add_checkout_captcha' ] );
 		add_action( 'edd_user_login', [ $this, 'verify' ], 9 );
+		if ( ! hcaptcha()->settings()->is( 'easy_digital_downloads_status', 'checkout' ) ) {
+			$this->register_checkout_login_hooks();
+		}
 		add_filter( 'edd_errors', [ $this, 'errors' ] );
 		add_action( 'hcap_delay_api', [ $this, 'delay_api' ], 0 );
+	}
+
+	/**
+	 * Add hCaptcha to the checkout login form, including the checkout block.
+	 *
+	 * @return void
+	 */
+	public function add_checkout_captcha(): void {
+		$this->login_form_shown = true;
+
+		$min = hcap_min_suffix();
+		wp_enqueue_script(
+			'hcaptcha-easy-digital-downloads',
+			HCAPTCHA_URL . "/assets/js/hcaptcha-easy-digital-downloads$min.js",
+			[ 'jquery' ],
+			HCAPTCHA_VERSION,
+			true
+		);
+
+		if ( hcaptcha()->settings()->is( 'easy_digital_downloads_status', 'checkout' ) ) {
+			// The checkout integration already displays a challenge in this form.
+			return;
+		}
+
+		HCaptcha::form_display(
+			[
+				'action' => self::ACTION,
+				'name'   => self::NONCE,
+				'id'     => $this->get_expected_id(),
+			]
+		);
 	}
 
 	/**
@@ -95,12 +131,17 @@ class Login {
 	 * @return void
 	 */
 	public function verify(): void {
-		$this->error_message = API::verify_post( self::NONCE, self::ACTION, $this->get_expected_id() );
+		$this->error_message = $this->verify_proof();
 
 		if ( null !== $this->error_message ) {
 			// Prevent login.
 			remove_action( 'edd_user_login', 'edd_process_login_form' );
 		}
+	}
+
+	/** Verify the login widget when checkout protection is disabled. */
+	private function verify_proof(): ?string {
+		return API::verify_post( self::NONCE, self::ACTION, $this->get_expected_id() );
 	}
 
 	/**

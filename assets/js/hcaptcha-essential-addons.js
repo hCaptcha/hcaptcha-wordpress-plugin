@@ -1,7 +1,7 @@
 /* global jQuery */
 
 const hCaptchaEssentialAddons = window.hCaptchaEssentialAddons || ( function( window, $ ) {
-	const submitNames = [ 'eael-login-submit', 'eael-register-submit' ];
+	const submitNames = [ 'eael-login-submit', 'eael-register-submit', 'eael-lostpassword-submit' ];
 
 	const app = {
 		init() {
@@ -109,7 +109,8 @@ const hCaptchaEssentialAddons = window.hCaptchaEssentialAddons || ( function( wi
 				params.get( 'action' ) === 'eael-login-register-form' ||
 				submitNames.some( ( submitName ) => params.has( submitName ) ) ||
 				params.has( 'eael-login-nonce' ) ||
-				params.has( 'eael-register-nonce' )
+				params.has( 'eael-register-nonce' ) ||
+				params.has( 'eael-lostpassword-nonce' )
 			);
 		},
 
@@ -127,7 +128,7 @@ const hCaptchaEssentialAddons = window.hCaptchaEssentialAddons || ( function( wi
 				return forms;
 			}
 
-			return [ ...document.querySelectorAll( '#eael-login-form, #eael-register-form' ) ];
+			return [ ...document.querySelectorAll( '#eael-login-form, #eael-register-form, #eael-lostpassword-form' ) ];
 		},
 
 		resetForm( form ) {
@@ -158,6 +159,10 @@ const hCaptchaEssentialAddons = window.hCaptchaEssentialAddons || ( function( wi
 
 			if ( params.has( 'eael-register-nonce' ) ) {
 				return 'eael-register-submit';
+			}
+
+			if ( params.has( 'eael-lostpassword-nonce' ) ) {
+				return 'eael-lostpassword-submit';
 			}
 
 			if ( params.has( 'eael-login-nonce' ) ) {

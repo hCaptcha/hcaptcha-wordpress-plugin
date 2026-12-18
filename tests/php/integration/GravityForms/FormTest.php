@@ -14,15 +14,19 @@ namespace HCaptcha\Tests\Integration\GravityForms;
 
 use GF_Field;
 use GFAPI;
+use GFFormDisplay;
 use GFForms;
 use GFFormsModel;
 use GP_Field_Nested_Form;
 use HCaptcha\GravityForms\Base;
+use HCaptcha\GravityForms\Field;
 use HCaptcha\GravityForms\Form;
+use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use ReflectionClass;
 use ReflectionException;
+use WP_Block_Type_Registry;
 
 /**
  * Test GravityForms Form class.
@@ -112,6 +116,73 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		self::assertStringContainsString( "name='input_1'", $html );
 		self::assertStringContainsString( 'class="h-captcha"', $html );
 		self::assertStringContainsString( 'gravity_forms_nonce', $html );
+		self::assertStringNotContainsString( 'name="_wp_http_referer"', $html );
+	}
+
+	/**
+	 * Embedded hCaptcha verification controls whether Gravity Forms saves a regular entry.
+	 *
+	 * @param string    $token   Widget response.
+	 * @param bool|null $success Expected siteverify outcome, or null for a local rejection.
+	 *
+	 * @dataProvider dp_embedded_field_submission
+	 */
+	public function test_embedded_field_submission( string $token, ?bool $success ): void {
+		wp_set_current_user( 0 );
+		update_option( 'hcaptcha_settings', [ 'gravity_status' => [ 'embed' ] ] );
+		hcaptcha()->init_hooks();
+		new Form();
+		new Field();
+
+		if ( ! WP_Block_Type_Registry::get_instance()->is_registered( 'gravityforms/form' ) ) {
+			GFForms::init();
+		}
+
+		$form    = $this->create_verification_form();
+		$form_id = (int) $form['id'];
+		$html    = do_blocks( '<!-- wp:gravityforms/form {"formId":"' . $form_id . '","ajax":false} /-->' );
+		self::assertSame( 1, preg_match( '/name="hcaptcha-widget-id"\s+value="([^"]+)"/', $html, $widget ) );
+		self::assertSame( 1, preg_match( '/name="gravity_forms_nonce" value="([^"]+)"/', $html, $nonce ) );
+
+		$this->prepare_verify_request( $token, $success );
+		$_POST[ Base::NONCE ]                  = $nonce[1];
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = $widget[1];
+
+		$messages = [];
+		add_action(
+			'gform_pre_log_message',
+			static function ( $plugin, $message ) use ( &$messages ) {
+				if ( 'gravityforms' === $plugin && 0 === strpos( $message, 'hCaptcha:' ) ) {
+					$messages[] = $message;
+				}
+			},
+			10,
+			2
+		);
+
+		$result = GFAPI::submit_form( $form_id, [ 'input_4' => 'visitor@example.org' ], [], 0, 1, GFFormDisplay::SUBMISSION_INITIATED_BY_WEBFORM );
+
+		self::assertIsArray( $result );
+		self::assertSame( true === $success, $result['is_valid'] );
+		self::assertSame( $success, API::get_siteverify_response()['success'] ?? null );
+		self::assertSame( true === $success ? 1 : 0, (int) GFAPI::count_entries( $form_id, [ 'status' => 'active' ] ) );
+		self::assertContains(
+			sprintf( 'hCaptcha: form %d, validation=%s, siteverify.success=%s', $form_id, $success ? 'passed' : 'failed', wp_json_encode( $success ) ),
+			$messages
+		);
+	}
+
+	/**
+	 * Widget responses and their server-side outcomes.
+	 *
+	 * @return array
+	 */
+	public function dp_embedded_field_submission(): array {
+		return [
+			'empty response'    => [ '', null ],
+			'rejected response' => [ 'test-response', false ],
+			'verified response' => [ 'test-response', true ],
+		];
 	}
 
 	/**
@@ -167,6 +238,29 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * Gravity Forms removes native CAPTCHA fields only from hCaptcha-protected forms.
+	 */
+	public function test_remove_native_captcha_fields(): void {
+		$subject = new Form();
+		$native  = $this->get_gf_field( [ 'type' => 'captcha' ] );
+		$text    = $this->get_gf_field( [ 'type' => 'text' ] );
+		$ours    = $this->get_gf_field( [ 'type' => 'hcaptcha' ] );
+		$form    = [ 'fields' => [ $native, $text ] ];
+
+		self::assertSame( $form, $subject->remove_native_captcha_fields( $form ) );
+
+		$this->set_protected_property( $subject, 'mode_auto', true );
+
+		self::assertSame( [ $text ], $subject->remove_native_captcha_fields( $form )['fields'] );
+
+		$this->set_protected_property( $subject, 'mode_auto', false );
+		$this->set_protected_property( $subject, 'mode_embed', true );
+
+		self::assertSame( $form, $subject->remove_native_captcha_fields( $form ) );
+		self::assertSame( [ $text, $ours ], $subject->remove_native_captcha_fields( [ 'fields' => [ $native, $text, $ours ] ] )['fields'] );
+	}
+
+	/**
 	 * Data provider for test_constructor_and_init_hooks().
 	 *
 	 * @return array
@@ -198,9 +292,10 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		} else {
 			$expected = $this->get_hcap_form(
 				[
-					'action' => Base::ACTION,
-					'name'   => Base::NONCE,
-					'id'     => [
+					'action'        => Base::ACTION,
+					'name'          => Base::NONCE,
+					'nonce_referer' => false,
+					'id'            => [
 						'source'  => [ 'gravityforms/gravityforms.php' ],
 						'form_id' => $form_id,
 					],
@@ -227,6 +322,26 @@ class FormTest extends HCaptchaPluginWPTestCase {
 			'admin'     => [ true ],
 			'not admin' => [ false ],
 		];
+	}
+
+	/** Auto-Add substitutes hCaptcha for a saved native reCAPTCHA field. */
+	public function test_auto_add_replaces_native_captcha_with_embed_enabled(): void {
+		hcaptcha()->settings()->set( 'gravity_status', [ 'form', 'embed' ] );
+		$subject = new Form();
+		$form    = $this->create_gravity_form(
+			[
+				$this->get_gf_field(
+					[
+						'id'   => 1,
+						'type' => 'captcha',
+					]
+				),
+			]
+		);
+
+		$rendered = $subject->remove_native_captcha_fields( $form );
+		self::assertEmpty( $rendered['fields'] );
+		self::assertStringContainsString( 'h-captcha', $subject->add_hcaptcha( '', $rendered ) );
 	}
 
 	/**
@@ -388,7 +503,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 
 		$subject = new Form();
 		self::assertTrue( $this->get_protected_property( $subject, 'mode_auto' ) );
-		self::assertTrue( $this->set_method_accessibility( $subject, 'should_verify' )->invoke( $subject ) );
+		self::assertTrue( $this->set_method_accessibility( $subject, 'should_verify' )->invoke( $subject, $form_id ) );
 		$entry = $this->set_method_accessibility( $subject, 'get_entry' )->invoke( $subject, $form['fields'], $form_id );
 		self::assertSame( $first, $entry['data']['email'] );
 		self::assertTrue( HCaptcha::is_protection_enabled( $entry['expected_id'] ) );
@@ -543,7 +658,13 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	 */
 	public function test_verify_when_should_not_be_verified(): void {
 		$form              = $this->create_gravity_form(
-			[],
+			[
+				[
+					'id'         => 1,
+					'type'       => 'page',
+					'pageNumber' => 2,
+				],
+			],
 			[
 				'pagination' => [
 					'pages' => [
@@ -580,6 +701,14 @@ class FormTest extends HCaptchaPluginWPTestCase {
 
 		self::assertSame( $validation_result, $subject->verify( $validation_result, $context ) );
 
+		// Gravity Forms can resolve the same posted transition to a final submission.
+		add_filter( "gform_target_page_$form_id", '__return_zero' );
+		try {
+			self::assertFalse( $subject->verify( $validation_result, $context )['is_valid'] );
+		} finally {
+			remove_filter( "gform_target_page_$form_id", '__return_zero' );
+		}
+
 		// Submitting the last page verifies hCaptcha through the live form metadata.
 		$_POST[ $source_page_name ] = 2;
 		$_POST[ $target_page_name ] = 0;
@@ -592,6 +721,54 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		unset( $_POST[ $target_page_name ] );
 
 		self::assertSame( $validation_result, $subject->verify( $validation_result, $context ) );
+	}
+
+	/** A negative submitted ID must not select different page fields from the validated form. */
+	public function test_verify_negative_submitted_form_id_cannot_skip_hcaptcha(): void {
+		$form        = $this->create_gravity_form(
+			[],
+			[
+				'pagination' => [
+					'pages' => [
+						[ 'name' => 'First page' ],
+						[ 'name' => 'Second page' ],
+					],
+				],
+			]
+		);
+		$form_id     = (int) $form['id'];
+		$negative_id = -$form_id;
+		$result      = [
+			'is_valid'               => true,
+			'form'                   => $form,
+			'failed_validation_page' => 0,
+		];
+
+		update_option( 'hcaptcha_settings', [ 'gravity_status' => [ 'form' ] ] );
+		hcaptcha()->init_hooks();
+		$this->prepare_verify_post( Base::NONCE, Base::ACTION, false );
+		$this->prepare_widget_id( $form_id );
+
+		$_POST['gform_submit']                            = (string) $negative_id;
+		$_POST[ "gform_source_page_number_$negative_id" ] = '1';
+		$_POST[ "gform_target_page_number_$negative_id" ] = '2';
+		$_POST[ "gform_source_page_number_$form_id" ]     = '2';
+		$_POST[ "gform_target_page_number_$form_id" ]     = '0';
+
+		try {
+			$subject = new Form();
+			$actual  = $subject->verify( $result, 'form-submit' );
+
+			self::assertFalse( $actual['is_valid'] );
+			self::assertSame( '1', $actual['form']['validationSummary'] );
+		} finally {
+			unset(
+				$_POST[ "gform_source_page_number_$negative_id" ],
+				$_POST[ "gform_target_page_number_$negative_id" ],
+				$_POST[ "gform_source_page_number_$form_id" ],
+				$_POST[ "gform_target_page_number_$form_id" ]
+			);
+		}
 	}
 
 	/**
@@ -612,7 +789,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 
 		$subject = new Form();
 		$method  = $this->set_method_accessibility( $subject, 'should_verify' );
-		self::assertFalse( $method->invoke( $subject ) );
+		self::assertFalse( $method->invoke( $subject, (int) $form['id'] ) );
 	}
 
 	/**
@@ -625,7 +802,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
-	 * A nested form is verified by its parent and must not be checked twice.
+	 * A linked nested form must supply its own proof before payment validation.
 	 *
 	 * @runInSeparateProcess
 	 * @preserveGlobalState disabled
@@ -633,7 +810,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	 * @noinspection PhpMissingFieldTypeInspection
 	 * @noinspection PhpUnused
 	 */
-	public function test_should_verify_skips_nested_form(): void {
+	public function test_should_verify_nested_form(): void {
 		if ( ! class_exists( 'GP_Field_Nested_Form', false ) ) {
 			$native_field = new class() {
 				// phpcs:disable WordPress.NamingConventions.ValidVariableName.PropertyNotSnakeCase -- Native nested form property.
@@ -667,9 +844,16 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		$_POST['gpnf_parent_form_id'] = $parent_id;
 
 		try {
+			hcaptcha()->settings()->set( 'gravity_status', [ 'form' ] );
 			$subject = new Form();
-			$method  = $this->set_method_accessibility( $subject, 'should_verify' );
-			self::assertFalse( $method->invoke( $subject ) );
+			$result  = [
+				'is_valid' => true,
+				'form'     => $child,
+			];
+			self::assertFalse( $subject->verify( $result, 'form-submit' )['is_valid'] );
+			$this->prepare_verify_post( Base::NONCE, Base::ACTION );
+			$this->prepare_widget_id( (int) $child['id'] );
+			self::assertTrue( $subject->verify( $result, 'form-submit' )['is_valid'] );
 		} finally {
 			remove_filter( 'gform_form_post_get_meta', $filter, PHP_INT_MAX );
 		}
@@ -825,9 +1009,10 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	private function get_gravity_hcaptcha( int $form_id ): string {
 		return $this->get_hcap_form(
 			[
-				'action' => Base::ACTION,
-				'name'   => Base::NONCE,
-				'id'     => [
+				'action'        => Base::ACTION,
+				'name'          => Base::NONCE,
+				'nonce_referer' => false,
+				'id'            => [
 					'source'  => [ 'gravityforms/gravityforms.php' ],
 					'form_id' => $form_id,
 				],

@@ -20,19 +20,14 @@ use HCaptcha\WooCommercePayPalPayments\Button;
  */
 class ButtonRenderingTest extends WooCommerceTestCase {
 	/**
-	 * Classic buttons render one mandatory challenge and disable native reCAPTCHA.
+	 * Classic buttons render one mandatory challenge and preserve checkout reCAPTCHA.
 	 */
 	public function test_classic_button_challenge(): void {
 		$subject = new Button();
 
-		self::assertSame( [ 'enabled' => 'no' ], $subject->disable_recaptcha( null ) );
-		self::assertSame(
-			[
-				'site_key' => 'native',
-				'enabled'  => 'no',
-			],
-			$subject->disable_recaptcha( [ 'site_key' => 'native' ] )
-		);
+		$settings = [ 'enabled' => 'yes' ];
+		self::assertSame( $settings, $subject->disable_recaptcha( $settings ) );
+		self::assertNull( $subject->disable_recaptcha( null ) );
 		ob_start();
 		$subject->add_captcha();
 		$output = (string) ob_get_clean();

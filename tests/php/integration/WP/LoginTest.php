@@ -256,7 +256,7 @@ class LoginTest extends HCaptchaWPTestCase {
 				]
 			);
 		} else {
-			$this->register_bbpress_lost_password_auto_form();
+			$this->register_colliding_auto_form();
 		}
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing
@@ -303,7 +303,7 @@ class LoginTest extends HCaptchaWPTestCase {
 		$_SERVER['REQUEST_URI']    = '/wp-login.php';
 
 		$this->prepare_native_login_owner_post( false );
-		$this->register_bbpress_lost_password_auto_form();
+		$this->register_colliding_auto_form();
 
 		$die_arr  = [];
 		$expected = [
@@ -973,31 +973,5 @@ class LoginTest extends HCaptchaWPTestCase {
 		$_POST[ $name ] = $valid_signature ?
 			$this->get_encoded_signature( Login::class, [ 'WordPress' ], 'login', true ) :
 			'bad-signature';
-	}
-
-	/**
-	 * Register a colliding bbPress lost-password form on the login endpoint.
-	 *
-	 * @return void
-	 */
-	private function register_bbpress_lost_password_auto_form(): void {
-		$id         = [
-			'source'  => [ 'bbpress/bbpress.php' ],
-			'form_id' => 'lost_password',
-		];
-		$login_path = untrailingslashit( (string) wp_parse_url( wp_login_url(), PHP_URL_PATH ) );
-
-		set_transient(
-			AutoVerify::TRANSIENT,
-			[
-				$login_path => [
-					[
-						'inputs'    => [ 'user_login' ],
-						'args'      => [ 'id' => $id ],
-						'widget_id' => HCaptcha::widget_id_value( $id ),
-					],
-				],
-			]
-		);
 	}
 }

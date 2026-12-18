@@ -117,4 +117,30 @@ class AntiSpamPageTest extends HCaptchaTestCase {
 			$field['helper']
 		);
 	}
+
+	/**
+	 * The saved MaxMind license key is not printed, and a blank field keeps it.
+	 *
+	 * @return void
+	 * @throws ReflectionException Reflection exception.
+	 */
+	public function test_maxmind_key_is_sensitive(): void {
+		FunctionMocker::replace( 'is_multisite', false );
+
+		WP_Mock::userFunction( 'get_option' )
+			->once()
+			->with( PluginSettingsBase::OPTION_NAME, [] )
+			->andReturn( [] );
+
+		$subject = Mockery::mock( AntiSpamPage::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+		$subject->shouldReceive( 'option_name' )->andReturn( PluginSettingsBase::OPTION_NAME );
+		$subject->init_form_fields();
+
+		$field = $this->get_protected_property( $subject, 'form_fields' )['maxmind_key'];
+
+		self::assertSame( 'password', $field['type'] );
+		self::assertTrue( $field['sensitive'] );
+		self::assertSame( str_repeat( '*', 40 ), $field['placeholder'] );
+	}
 }

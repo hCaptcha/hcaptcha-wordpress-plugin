@@ -21,12 +21,6 @@ if ( 0 !== $exit_code ) {
 	exit( $exit_code );
 }
 
-exec( 'git config --local hcaptcha.phpPath ' . escapeshellarg( str_replace( '\\', '/', PHP_BINARY ) ), $output, $exit_code );
-
-if ( 0 !== $exit_code ) {
-	exit( $exit_code );
-}
-
 if ( '\\' !== DIRECTORY_SEPARATOR && ! chmod( $root . '/.githooks/pre-commit', 0755 ) ) {
 	fwrite( STDERR, "Could not make the pre-commit hook executable.\n" );
 	exit( 1 );

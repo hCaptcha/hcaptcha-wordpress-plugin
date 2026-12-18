@@ -8,6 +8,7 @@
 namespace HCaptcha\Tests\Integration\Helpers;
 
 use Exception;
+use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\FormSubmitTime;
 use HCaptcha\Helpers\FormSubmitTimeStore;
 use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
@@ -475,9 +476,9 @@ class FormSubmitTimeTest extends HCaptchaWPTestCase {
 	}
 
 	/**
-	 * Test one client cannot evade its outstanding cap by varying post IDs.
+	 * A full client quota switches to stateless issuance.
 	 */
-	public function test_issue_token_enforces_per_client_cap_across_post_ids(): void {
+	public function test_issue_token_survives_per_client_cap_across_post_ids(): void {
 		$this->enable_fst();
 
 		for ( $i = 0; $i < FormSubmitTimeStore::MAX_PER_CLIENT; ++$i ) {
@@ -486,11 +487,85 @@ class FormSubmitTimeTest extends HCaptchaWPTestCase {
 			self::assertTrue( $response['success'], wp_json_encode( $response ) );
 		}
 
-		$denied = $this->issue_token( '999', '198.51.100.20' );
+		$overflow = $this->issue_token( '999', '198.51.100.20' );
 
-		self::assertFalse( $denied['success'] );
-		self::assertSame( 'fst-rate-limited', $denied['data']['code'] );
+		self::assertTrue( $overflow['success'] );
+		self::assertSame( 2, $this->payload_from_token( $overflow['data']['token'] )['version'] );
 		self::assertCount( FormSubmitTimeStore::MAX_PER_CLIENT, $this->get_registry() );
+
+		$_POST['hcap_fst_token'] = $overflow['data']['token'];
+		self::assertTrue( $this->subject->verify_token( 0 ) );
+		self::assertSame( 'fst-replayed-or-expired', $this->subject->verify_token( 0 )->get_error_code() );
+	}
+
+	/** A same-client replacement succeeds with no free registry slot. */
+	public function test_replacement_at_site_capacity(): void {
+		$this->enable_fst();
+		$this->seed_registry( FormSubmitTimeStore::MAX_OUTSTANDING - 1 );
+		$original    = $this->issue_token( '1', '198.51.100.20' )['data']['token'];
+		$replacement = $this->issue_token( '1', '198.51.100.20', $original )['data']['token'];
+
+		self::assertArrayNotHasKey( 'version', $this->payload_from_token( $replacement ) );
+		self::assertCount( FormSubmitTimeStore::MAX_OUTSTANDING, $this->get_registry() );
+		$_POST['hcap_fst_token'] = $original;
+		self::assertSame( 'fst-replayed-or-expired', $this->subject->verify_token( 0 )->get_error_code() );
+		$_POST['hcap_fst_token'] = $replacement;
+		self::assertTrue( $this->subject->verify_token( 0 ) );
+	}
+
+	/** Expired stateless tokens are rejected before reaching the database. */
+	public function test_expired_stateless_token_does_not_write(): void {
+		global $wpdb;
+
+		$store       = new FormSubmitTimeStore();
+		$query_count = $wpdb->num_queries;
+		$error       = $store->consume_stateless( 'expired-signature', time() - 1 );
+
+		self::assertSame( 'fst-expired', $error->get_error_code() );
+		self::assertSame( $query_count, $wpdb->num_queries );
+	}
+
+	/**
+	 * Record stateless consumption only after siteverify accepts the challenge.
+	 *
+	 * @param string $response The hCaptcha response.
+	 * @param bool   $verified Whether siteverify accepts the response.
+	 * @dataProvider dp_stateless_consumption
+	 */
+	public function test_api_consumes_stateless_token_only_after_siteverify( string $response, bool $verified ): void {
+		$this->enable_fst();
+		$payload = [
+			'post_id'   => '1',
+			'issued_at' => time() - 10,
+			'ttl'       => FormSubmitTime::DEFAULT_TOKEN_TTL,
+			'token_id'  => wp_generate_password( 32, false ),
+			'version'   => 2,
+		];
+		$method  = $this->set_method_accessibility( $this->subject, 'token_from_payload' );
+		$token   = $method->invoke( $this->subject, $payload );
+		$this->prepare_verify_request( $response, $verified );
+		remove_filter( 'hcap_verify_fst_token', '__return_true' );
+		$_POST['hcap_fst_token'] = $token;
+
+		$result = API::verify_request( $response );
+		self::assertSame( $verified, null === $result, $result ?? '' );
+
+		$signature = explode( '-', $token, 2 )[1];
+		$store     = new FormSubmitTimeStore();
+		self::assertSame( $verified, $store->is_consumed( $signature, $payload['issued_at'] + $payload['ttl'] ) );
+	}
+
+	/**
+	 * Challenge verification outcomes.
+	 *
+	 * @return array
+	 */
+	public function dp_stateless_consumption(): array {
+		return [
+			'missing response' => [ '', false ],
+			'rejected'         => [ 'invalid response', false ],
+			'accepted'         => [ 'some response', true ],
+		];
 	}
 
 	/**
@@ -507,10 +582,10 @@ class FormSubmitTimeTest extends HCaptchaWPTestCase {
 		}
 
 		$_SERVER['HTTP_X_FORWARDED_FOR'] = '203.0.113.250';
-		$denied                          = $this->issue_token( '1', '198.51.100.25' );
+		$overflow                        = $this->issue_token( '1', '198.51.100.25' );
 
-		self::assertFalse( $denied['success'] );
-		self::assertSame( 'fst-rate-limited', $denied['data']['code'] );
+		self::assertTrue( $overflow['success'] );
+		self::assertSame( 2, $this->payload_from_token( $overflow['data']['token'] )['version'] );
 	}
 
 	/**
@@ -526,12 +601,33 @@ class FormSubmitTimeTest extends HCaptchaWPTestCase {
 		);
 		hcaptcha()->init_hooks();
 
-		$_SERVER['HTTP_X_FORWARDED_FOR'] = '198.51.100.1, 198.51.100.2';
-		$response                        = $this->issue_token( '1', '192.0.2.1' );
+		// Neither the trusted header nor REMOTE_ADDR holds a usable address.
+		$_SERVER['HTTP_X_FORWARDED_FOR'] = 'unknown';
+		$response                        = $this->issue_token( '1', 'unknown' );
 
 		self::assertFalse( $response['success'] );
 		self::assertSame( 'fst-invalid-client', $response['data']['code'] );
 		self::assertSame( [], $this->get_registry() );
+	}
+
+	/**
+	 * Test a trusted header chain identifies the client by the address its proxy added.
+	 */
+	public function test_issue_token_uses_proxy_added_address_from_chain(): void {
+		update_option(
+			'hcaptcha_settings',
+			[
+				'set_min_submit_time'     => 'on',
+				'trusted_address_headers' => [ 'HTTP_X_FORWARDED_FOR' ],
+			]
+		);
+		hcaptcha()->init_hooks();
+
+		$_SERVER['HTTP_X_FORWARDED_FOR'] = '198.51.100.1, 198.51.100.2';
+		$response                        = $this->issue_token( '1', '192.0.2.1' );
+
+		self::assertTrue( $response['success'] );
+		self::assertSame( '198.51.100.2', hcap_get_user_ip( false ) );
 	}
 
 	/**
@@ -617,13 +713,13 @@ class FormSubmitTimeTest extends HCaptchaWPTestCase {
 	}
 
 	/**
-	 * Test the global cap remains authoritative with either object-cache mode.
+	 * A full site quota does not prevent other clients from receiving tokens.
 	 *
 	 * @dataProvider dp_object_cache_modes
 	 *
 	 * @param bool $external_object_cache Whether to enable external-cache mode.
 	 */
-	public function test_issue_token_enforces_global_cap( bool $external_object_cache ): void {
+	public function test_issue_token_survives_global_cap( bool $external_object_cache ): void {
 		$previous_cache_mode = wp_using_ext_object_cache( $external_object_cache );
 
 		try {
@@ -631,12 +727,20 @@ class FormSubmitTimeTest extends HCaptchaWPTestCase {
 			$this->seed_registry( FormSubmitTimeStore::MAX_OUTSTANDING - 1 );
 
 			$accepted = $this->issue_token( '1', '198.51.100.30' );
-			$denied   = $this->issue_token( '2', '198.51.100.31' );
+			$overflow = $this->issue_token( '2', '198.51.100.31' );
+			$another  = $this->issue_token( '3', '198.51.100.32' );
 
 			self::assertTrue( $accepted['success'], wp_json_encode( $accepted ) );
-			self::assertFalse( $denied['success'] );
-			self::assertSame( 'fst-rate-limited', $denied['data']['code'] );
+			self::assertTrue( $overflow['success'], wp_json_encode( $overflow ) );
+			self::assertTrue( $another['success'], wp_json_encode( $another ) );
+			self::assertSame( 2, $this->payload_from_token( $overflow['data']['token'] )['version'] );
 			self::assertCount( FormSubmitTimeStore::MAX_OUTSTANDING, $this->get_registry() );
+
+			$_POST['hcap_fst_token'] = $overflow['data']['token'];
+			self::assertTrue( $this->subject->verify_token( 0, false ) );
+			self::assertTrue( $this->subject->verify_token( 0 ) );
+			self::assertSame( 'fst-replayed-or-expired', $this->subject->verify_token( 0 )->get_error_code() );
+			self::assertSame( 'fst-replayed-or-expired', $this->subject->verify_token( 0, false )->get_error_code() );
 		} finally {
 			wp_using_ext_object_cache( $previous_cache_mode );
 		}
@@ -655,6 +759,88 @@ class FormSubmitTimeTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * A failed stateless consumption remains fail closed and can be retried.
+	 *
+	 * @noinspection SqlResolve
+	 */
+	public function test_stateless_consumption_storage_failure(): void {
+		global $wpdb;
+
+		$this->enable_fst();
+		$this->seed_registry( FormSubmitTimeStore::MAX_OUTSTANDING );
+
+		$response                = $this->issue_token( '1', '198.51.100.33' );
+		$_POST['hcap_fst_token'] = $response['data']['token'];
+		$query_filter            = static function ( string $query ): string {
+			if ( false !== strpos( $query, 'hcaptcha_fst_used_' ) && false !== stripos( $query, 'INSERT IGNORE' ) ) {
+				return 'INSERT INTO hcaptcha_missing_fst_table (id) VALUES (1)';
+			}
+
+			return $query;
+		};
+		$suppress_errors         = $wpdb->suppress_errors();
+		add_filter( 'query', $query_filter, PHP_INT_MAX );
+
+		try {
+			$failed = $this->subject->verify_token( 0 );
+		} finally {
+			remove_filter( 'query', $query_filter, PHP_INT_MAX );
+			$wpdb->suppress_errors( $suppress_errors );
+		}
+
+		self::assertInstanceOf( WP_Error::class, $failed );
+		self::assertSame( 'fst-storage-unavailable', $failed->get_error_code() );
+		self::assertTrue( $this->subject->verify_token( 0 ) );
+		self::assertSame( 'fst-replayed-or-expired', $this->subject->verify_token( 0 )->get_error_code() );
+	}
+
+	/**
+	 * Ordinary issuance clears expired stateless records after quotas recover.
+	 *
+	 * @throws ReflectionException Reflection exception.
+	 */
+	public function test_issuance_cleans_expired_stateless_records(): void {
+		$this->enable_fst();
+
+		$store       = new FormSubmitTimeStore();
+		$expires_at  = time() - 1;
+		$name_method = $this->set_method_accessibility( $store, 'used_option_name' );
+		$option_name = $name_method->invoke( $store, 'expired-signature', $expires_at );
+
+		self::assertTrue( add_option( $option_name, '1', '', false ) );
+		self::assertTrue( $store->is_consumed( 'expired-signature', $expires_at ) );
+
+		$response = $this->issue_token( '1', '198.51.100.34' );
+
+		self::assertTrue( $response['success'] );
+		self::assertArrayNotHasKey( 'version', $this->payload_from_token( $response['data']['token'] ) );
+		self::assertFalse( $store->is_consumed( 'expired-signature', $expires_at ) );
+	}
+
+	/**
+	 * Uninstall cleanup removes consumed stateless token records.
+	 */
+	public function test_delete_all_removes_stateless_consumption(): void {
+		$this->enable_fst();
+		$this->seed_registry( FormSubmitTimeStore::MAX_OUTSTANDING );
+
+		$store                   = new FormSubmitTimeStore();
+		$response                = $this->issue_token( '1', '198.51.100.35' );
+		$_POST['hcap_fst_token'] = $response['data']['token'];
+
+		self::assertTrue( $this->subject->verify_token( 0 ) );
+
+		$parts        = explode( '-', $response['data']['token'], 2 );
+		$signature    = $parts[1];
+		$payload      = $this->payload_from_token( $response['data']['token'] );
+		$token_expiry = $payload['issued_at'] + $payload['ttl'];
+
+		self::assertTrue( $store->is_consumed( $signature, $token_expiry ) );
+		FormSubmitTimeStore::delete_all();
+		self::assertFalse( $store->is_consumed( $signature, $token_expiry ) );
+	}
+
+	/**
 	 * Test expiry and successful consumption reclaim capacity.
 	 */
 	public function test_expiry_and_consumption_reclaim_capacity(): void {
@@ -670,11 +856,15 @@ class FormSubmitTimeTest extends HCaptchaWPTestCase {
 			self::assertTrue( $this->issue_token( '1', '198.51.100.40' )['success'] );
 		}
 
-		self::assertFalse( $this->issue_token( '1', '198.51.100.40' )['success'] );
+		$overflow = $this->issue_token( '1', '198.51.100.40' );
+		self::assertTrue( $overflow['success'] );
+		self::assertSame( 2, $this->payload_from_token( $overflow['data']['token'] )['version'] );
 
 		$_POST['hcap_fst_token'] = $fresh['data']['token'];
 		self::assertTrue( $this->subject->verify_token( 0 ) );
-		self::assertTrue( $this->issue_token( '1', '198.51.100.40' )['success'] );
+		$reclaimed = $this->issue_token( '1', '198.51.100.40' );
+		self::assertTrue( $reclaimed['success'] );
+		self::assertArrayNotHasKey( 'version', $this->payload_from_token( $reclaimed['data']['token'] ) );
 		self::assertCount( FormSubmitTimeStore::MAX_PER_CLIENT, $this->get_registry() );
 	}
 

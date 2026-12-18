@@ -133,12 +133,15 @@ class PlaygroundTest extends HCaptchaWPTestCase {
 	/**
 	 * Test constructor on a Playground host.
 	 *
+	 * @param string $url Playground home URL.
+	 *
+	 * @dataProvider dp_test_constructor_playground_host
 	 * @return void
 	 * @throws ReflectionException ReflectionException.
 	 */
-	public function test_constructor_playground_host(): void {
-		$filter = static function () {
-			return 'https://playground.wordpress.net/';
+	public function test_constructor_playground_host( string $url ): void {
+		$filter = static function () use ( $url ) {
+			return $url;
 		};
 
 		add_filter( 'home_url', $filter );
@@ -151,6 +154,58 @@ class PlaygroundTest extends HCaptchaWPTestCase {
 
 		self::assertSame( Playground::LOAD_PRIORITY, has_action( 'plugins_loaded', [ $subject, 'setup_playground' ] ) );
 		self::assertFalse( $this->get_protected_property( $subject, 'renew' ) );
+
+		$subject->setup_playground();
+		self::assertSame( 'test:publisher', get_option( 'hcaptcha_settings' )['mode'] );
+		self::assertSame( 10000, has_action( 'admin_bar_menu', [ $subject, 'admin_bar_menu' ] ) );
+	}
+
+	/**
+	 * Data provider for supported Playground hosts.
+	 *
+	 * @return array
+	 * @noinspection HttpUrlsUsage
+	 */
+	public function dp_test_constructor_playground_host(): array {
+		return [
+			'Playground'   => [ 'https://playground.wordpress.net/' ],
+			'Live Preview' => [ 'http://wpsandbox.wordpress.net/scope:preview/' ],
+		];
+	}
+
+	/**
+	 * A hostname containing the Playground domain does not enable demo setup.
+	 *
+	 * @param string $url Non-Playground home URL.
+	 *
+	 * @dataProvider dp_test_constructor_rejects_lookalike_playground_host
+	 */
+	public function test_constructor_rejects_lookalike_playground_host( string $url ): void {
+		$filter = static function () use ( $url ) {
+			return $url;
+		};
+
+		add_filter( 'home_url', $filter );
+
+		try {
+			$subject = new Playground();
+		} finally {
+			remove_filter( 'home_url', $filter );
+		}
+
+		self::assertFalse( has_action( 'plugins_loaded', [ $subject, 'setup_playground' ] ) );
+	}
+
+	/**
+	 * Data provider for lookalike Playground hosts.
+	 *
+	 * @return array
+	 */
+	public function dp_test_constructor_rejects_lookalike_playground_host(): array {
+		return [
+			'Playground lookalike'   => [ 'https://playground.wordpress.net.example.com/' ],
+			'Live Preview lookalike' => [ 'https://wpsandbox.wordpress.net.example.com/' ],
+		];
 	}
 
 	/**
@@ -385,7 +440,14 @@ class PlaygroundTest extends HCaptchaWPTestCase {
 			remove_filter( 'home_url', $filter );
 		}
 
-		self::assertSame( 'divi-test', $get_divi_slug->invoke( $subject ) );
+		$original_stylesheet = get_stylesheet();
+		$this->make_theme( '4.27.4', 'Divi4' );
+		switch_theme( 'Divi4' );
+		try {
+			self::assertSame( 'divi-test', $get_divi_slug->invoke( $subject ) );
+		} finally {
+			switch_theme( $original_stylesheet );
+		}
 
 		wp_insert_post(
 			[
@@ -398,10 +460,7 @@ class PlaygroundTest extends HCaptchaWPTestCase {
 
 		self::assertSame( 'divi5-test', $get_divi_slug->invoke( $subject ) );
 
-		$original_stylesheet = get_stylesheet();
-
 		$this->make_theme( '5.0.0', 'Divi5' );
-		$this->make_theme( '4.27.4', 'Divi4' );
 		$this->make_theme( '1.0.0', 'not-divi', 'Not Divi' );
 
 		try {

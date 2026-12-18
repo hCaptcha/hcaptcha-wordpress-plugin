@@ -91,7 +91,7 @@ class BaseTest extends JetpackTestCase {
 	 */
 	public function test_init_hooks( bool $is_editing_jetpack_form_post ): void {
 		if ( $is_editing_jetpack_form_post ) {
-			$post_id = wp_insert_post( [ 'post_content' => '<!-- wp:jetpack/contact-form' ] );
+			$post_id = wp_insert_post( [ 'post_content' => '<!-- wp:jetpack/contact-form /-->' ] );
 
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
 			$GLOBALS['pagenow'] = 'post.php';
@@ -762,7 +762,7 @@ CSS;
 
 		self::assertFalse( $subject->is_editing_jetpack_form_post_for_test() );
 
-		$post_id = wp_insert_post( [ 'post_content' => '<!-- wp:jetpack/contact-form' ] );
+		$post_id = wp_insert_post( [ 'post_content' => '<!-- wp:jetpack/contact-form /-->' ] );
 
 		$_GET['post'] = $post_id;
 

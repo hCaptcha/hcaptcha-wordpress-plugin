@@ -21,6 +21,7 @@ use HCaptcha\Divi\Contact;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
+use Mockery;
 use ReflectionClass;
 use RuntimeException;
 
@@ -108,6 +109,7 @@ class Contact5EmailPolicyTest extends HCaptchaWPTestCase {
 		$_POST['et_pb_contactform_submit_999']              = 'et_contact_proccess';
 		$_POST['et_pb_contact_et_number_999']               = 'bot';
 		$_POST[ 'et_pb_contact_et_number_' . $order_index ] = 'bot';
+		$_POST['token']                                     = 'forged';
 
 		// Divi 5 reaches the native submission hook using its nonce, even without the submit marker.
 		self::assertSame( [], $this->get_native_fields( $module ) );
@@ -127,6 +129,8 @@ class Contact5EmailPolicyTest extends HCaptchaWPTestCase {
 		self::assertSame( $order_index, $this->get_protected_property( $subject, 'render_count' ) );
 		self::assertSame( 'on', $this->get_protected_property( $subject, 'captcha' ) );
 		self::assertSame( 'on', $module->attrs['module']['advanced']['spamProtection']['desktop']['value']['enabled'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Assert that the forged token was removed before native validation.
+		self::assertArrayNotHasKey( 'token', $_POST );
 
 		$error   = null;
 		$capture = static function ( array $values, bool $native_error ) use ( &$error ): void {
@@ -159,6 +163,7 @@ class Contact5EmailPolicyTest extends HCaptchaWPTestCase {
 		unset( $_POST[ 'et_pb_contactform_submit_' . $order_index ] );
 		$_POST['et_pb_contactform_submit_999'] = 'et_contact_proccess';
 		$_POST['et_pb_contact_et_number_999']  = 'bot';
+		$_POST['token']                        = 'preserve';
 
 		$subject                               = new Contact();
 		$id                                    = $this->set_method_accessibility( $subject, 'get_expected_id' )->invoke( $subject );
@@ -176,7 +181,65 @@ class Contact5EmailPolicyTest extends HCaptchaWPTestCase {
 
 		self::assertSame( 'off', $this->get_protected_property( $subject, 'captcha' ) );
 		self::assertSame( 'off', $module->attrs['module']['advanced']['spamProtection']['desktop']['value']['enabled'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotValidated, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Assert the test token remains unchanged after successful verification.
+		self::assertSame( 'preserve', $_POST['token'] );
 		self::assertSame( [], $this->get_native_fields( $module ) );
+	}
+
+	/**
+	 * Apply the hCaptcha result to a Divi 5 form using its native UUID.
+	 *
+	 * @param bool $verified Expected hCaptcha verification result.
+	 *
+	 * @return void
+	 * @dataProvider dp_divi5_uuid_verification
+	 */
+	public function test_divi5_uuid_applies_verification_result( bool $verified ): void {
+		$this->prepare_verify_post( 'hcaptcha_divi_cf_nonce', 'hcaptcha_divi_cf', $verified );
+		$module        = $this->parse_native_form( [] );
+		$parsed_block  = get_object_vars( $module );
+		$attributes    = $module->attrs;
+		$submission_id = wp_generate_uuid4();
+
+		unset( $_POST[ '_wpnonce-et-pb-contact-form-submitted-' . $parsed_block['orderIndex'] ] );
+		$nonce_field           = '_wpnonce-et-pb-contact-form-submitted-' . $submission_id;
+		$_POST[ $nonce_field ] = wp_create_nonce( 'et-pb-contact-form-submit-' . $submission_id );
+		$_POST['token']        = 'native-token';
+
+		$subject = Mockery::mock( Contact::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+		$subject->shouldReceive( 'get_divi5_submission_id' )->once()->with( $attributes, $parsed_block )->andReturn( $submission_id );
+
+		$get_expected_id = ( new ReflectionClass( Contact::class ) )->getMethod( 'get_expected_id' );
+		$get_expected_id->setAccessible( true );
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value( $get_expected_id->invoke( $subject ) );
+
+		$filtered = $subject->verify_5(
+			$attributes,
+			[
+				'name'          => 'divi/contact-form',
+				'id'            => $parsed_block['id'],
+				'storeInstance' => $parsed_block['storeInstance'],
+			]
+		);
+
+		$expected = $verified ? 'off' : 'on';
+		self::assertSame( $expected, $filtered['module']['advanced']['spamProtection']['desktop']['value']['enabled'] );
+		self::assertSame( $expected, $module->attrs['module']['advanced']['spamProtection']['desktop']['value']['enabled'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Inspect the native token's presence in the test fixture.
+		self::assertSame( $verified, isset( $_POST['token'] ) );
+	}
+
+	/**
+	 * Expected verification outcomes.
+	 *
+	 * @return array
+	 */
+	public function dp_divi5_uuid_verification(): array {
+		return [
+			'accepted' => [ true ],
+			'rejected' => [ false ],
+		];
 	}
 
 	/**

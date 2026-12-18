@@ -15,6 +15,7 @@ use HCaptcha\Helpers\HCaptcha;
  * Class Checkout.
  */
 class Checkout {
+	use CheckoutLogin;
 
 	/**
 	 * Script handle.
@@ -44,8 +45,9 @@ class Checkout {
 	 * @return void
 	 */
 	protected function init_hooks(): void {
-		add_action( 'edd_purchase_form_before_submit', [ $this, 'add_captcha' ] );
+		add_action( 'edd_checkout_form_bottom', [ $this, 'add_captcha' ] );
 		add_filter( 'edd_errors', [ $this, 'verify' ] );
+		$this->register_checkout_login_hooks();
 	}
 
 	/**
@@ -107,17 +109,7 @@ class Checkout {
 		}
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
-		// Match the native slashed checkout field and its logged-in fallback.
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		$email = $_POST['edd_email'] ?? wp_get_current_user()->user_email;
-		$email = is_scalar( $email ) ? sanitize_email( (string) $email ) : '';
-
-		$error_message = API::verify_post(
-			self::NONCE,
-			self::ACTION,
-			$this->get_expected_id(),
-			EntryData::with_emails( [], [ $email ] )
-		);
+		$error_message = $this->verify_proof();
 
 		if ( null === $error_message ) {
 			return $errors;
@@ -134,6 +126,21 @@ class Checkout {
 		}
 
 		return $errors;
+	}
+
+	/** Use the same checkout identity and email policy before and after authentication. */
+	private function verify_proof(): ?string {
+		// Match the native slashed checkout field and its logged-in fallback.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$email = $_POST['edd_email'] ?? wp_get_current_user()->user_email;
+		$email = is_scalar( $email ) ? sanitize_email( (string) $email ) : '';
+
+		return API::verify_post(
+			self::NONCE,
+			self::ACTION,
+			$this->get_expected_id(),
+			EntryData::with_emails( [], [ $email ] )
+		);
 	}
 
 	/**

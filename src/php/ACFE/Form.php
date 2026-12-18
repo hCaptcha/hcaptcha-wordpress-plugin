@@ -260,25 +260,56 @@ class Form {
 		if ( wp_doing_ajax() ) {
 			$result = API::verify( $this->get_entry( $post_data ) ) ?: true;
 
-			set_transient( $transient_name, [ $this->form_id, $result ], 30 );
+			if ( true === $result ) {
+				set_transient( $transient_name, [ $this->form_id, true ], 30 );
+			}
 
-			return $result;
-		}
-
-		$transient = get_transient( $transient_name );
-
-		delete_transient( $transient_name );
-
-		$form_id = $transient[0] ?? false;
-		$result  = $transient[1] ?? false;
-
-		if ( $form_id === $this->form_id ) {
 			return $result;
 		}
 
 		// Some ACFE forms submit directly without the AJAX validation step.
 		// In that case, verify the current POST once instead of requiring a transient.
-		return API::verify( $this->get_entry( $post_data ) ) ?: true;
+		if ( false === get_transient( $transient_name ) ) {
+			return API::verify( $this->get_entry( $post_data ) ) ?: true;
+		}
+
+		return $this->consume_validation_transient( $transient_name );
+	}
+
+	/**
+	 * Consume a successful AJAX proof under a database advisory lock.
+	 *
+	 * @param string $transient_name Submission transient name.
+	 *
+	 * @return bool|string
+	 */
+	private function consume_validation_transient( string $transient_name ) {
+		global $wpdb;
+
+		$lock_name = 'hcaptcha_acfe_' . md5( $wpdb->options . '|' . $transient_name );
+		$error     = __( 'Token replayed or expired.', 'hcaptcha-for-forms-and-more' );
+
+		// The lock covers both database and external-object-cache transients.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$acquired = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $lock_name, 1 ) );
+
+		if ( '1' !== (string) $acquired ) {
+			return $error;
+		}
+
+		try {
+			$transient = get_transient( $transient_name );
+
+			if ( ! is_array( $transient ) || ( $transient[0] ?? null ) !== $this->form_id || true !== ( $transient[1] ?? null ) ) {
+				return $error;
+			}
+
+			// Keep a short-lived consumed marker so later POSTs cannot fall back to direct verification.
+			return set_transient( $transient_name, [ $this->form_id, 'used' ], 30 ) ? true : $error;
+		} finally {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name ) );
+		}
 	}
 
 	/**

@@ -87,8 +87,7 @@ class SubscribeTest extends HCaptchaWPTestCase {
 		self::assertSame( 11, has_action( 'wp_enqueue_scripts', [ $subject, 'enqueue_scripts' ] ) );
 
 		self::assertSame( 10, has_action( 'wpdiscuz_after_subscription_form', [ $subject, 'add_hcaptcha' ] ) );
-		self::assertSame( 9, has_action( 'wp_ajax_wpdAddSubscription', [ $subject, 'verify' ] ) );
-		self::assertSame( 9, has_action( 'wp_ajax_nopriv_wpdAddSubscription', [ $subject, 'verify' ] ) );
+		self::assertSame( 9, has_filter( 'wpdiscuz_before_subscription_added', [ $subject, 'verify' ] ) );
 		self::assertSame( 20, has_action( 'wp_head', [ $subject, 'print_inline_styles' ] ) );
 	}
 
@@ -198,6 +197,18 @@ class SubscribeTest extends HCaptchaWPTestCase {
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing
 		self::assertFalse( isset( $_POST['h-captcha-response'], $_POST['g-recaptcha-response'] ) );
+	}
+
+	/**
+	 * A non-bool value from an earlier filter keeps its meaning instead of a TypeError.
+	 *
+	 * @return void
+	 */
+	public function test_verify_accepts_non_bool_filter_value(): void {
+		$subject = new Subscribe();
+
+		self::assertFalse( $subject->verify( null ) );
+		self::assertFalse( $subject->verify( 0 ) );
 	}
 
 	/**

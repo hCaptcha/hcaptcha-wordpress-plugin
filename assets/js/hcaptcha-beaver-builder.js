@@ -45,7 +45,7 @@ wp.hooks.addFilter(
 	'hcaptcha.formSelector',
 	'hcaptcha',
 	( formSelector ) => {
-		return formSelector + ', div.fl-login-form';
+		return formSelector + ', div.fl-login-form, div.fl-subscribe-form';
 	},
 );
 
@@ -85,10 +85,18 @@ wp.hooks.addFilter(
 			$node,
 		);
 
+		helper.addHCaptchaData(
+			options,
+			'fl_builder_subscribe_form_submit',
+			'hcaptcha_beaver_builder_subscribe_nonce',
+			$node,
+		);
+
 		if (
 			[
 				'fl_builder_email',
 				'fl_builder_login_form_submit',
+				'fl_builder_subscribe_form_submit',
 			].includes( action ) &&
 			'function' === typeof jqXHR?.always
 		) {

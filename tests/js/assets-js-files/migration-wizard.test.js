@@ -1,3 +1,5 @@
+// noinspection JSUnresolvedReference
+
 /**
  * Tests for assets/js/migration-wizard.js
  */
@@ -37,6 +39,7 @@ const buildDOM = ( { hasSavedState = false, savedStateValue = '', hasKeys = '0',
 const i18n = {
 	providerRecaptcha: 'reCAPTCHA',
 	providerTurnstile: 'Turnstile',
+	providerMtCaptcha: 'MTCaptcha',
 	confidenceHigh: 'High',
 	confidenceMedium: 'Medium',
 	confidenceLow: 'Low',
@@ -45,6 +48,7 @@ const i18n = {
 	alreadyEnabled: 'Already enabled',
 	enabledFailed: 'Failed',
 	scanError: 'Scan error',
+	scanIncomplete: 'Some checks were incomplete.',
 	applyError: 'Apply error',
 	noSurfacesSelected: 'No surfaces selected',
 	okBtnText: 'OK',
@@ -104,6 +108,27 @@ describe( 'migration-wizard.js', () => {
 		loadModule();
 		const results = document.querySelector( '[data-step="results"]' );
 		expect( results.style.display ).toBe( '' );
+	} );
+
+	test( 'shows MTCaptcha as the MEC booking provider', () => {
+		const scanData = {
+			results: [ {
+				surface: 'mec_booking',
+				surface_label: 'Modern Events Calendar Booking',
+				provider: 'mtcaptcha',
+				source_name: 'Modern Events Calendar Pro',
+				confidence: 'high',
+				is_migratable: true,
+				hcaptcha_option_key: 'mec_status',
+				hcaptcha_option_value: 'booking',
+			} ],
+			already_enabled: [],
+			migratable: 1,
+		};
+		buildDOM( { hasSavedState: true, savedStateValue: JSON.stringify( { scan_data: scanData } ), hasKeys: '1' } );
+		loadModule();
+
+		expect( document.querySelector( '#wizard-supported-section tbody' ).textContent ).toContain( 'MTCaptcha' );
 	} );
 
 	test( 'shows welcome step when savedState has no scan_data', () => {
@@ -169,6 +194,51 @@ describe( 'migration-wizard.js', () => {
 		await flushPromises();
 		const results = document.querySelector( '[data-step="results"]' );
 		expect( results.style.display ).toBe( '' );
+	} );
+
+	test( 'doScan: result values render as text, not markup', async () => {
+		buildDOM( { hasKeys: '1' } );
+		const markup = '<img src=x onerror="window.wizardXss=1">';
+		const scanData = {
+			results: [
+				{
+					surface: 'surf1',
+					surface_label: markup,
+					provider: markup,
+					source_name: markup,
+					confidence: 'high',
+					is_migratable: true,
+					hcaptcha_option_key: 'opt_key',
+					hcaptcha_option_value: 'opt_val',
+					notes: markup,
+				},
+				{
+					surface: 'surf2',
+					surface_label: markup,
+					provider: 'recaptcha',
+					source_name: markup,
+					confidence: 'high',
+					is_migratable: false,
+					hcaptcha_option_key: 'k',
+					hcaptcha_option_value: 'v',
+					notes: markup,
+				},
+			],
+			already_enabled: [],
+			migratable: 1,
+		};
+		global.fetch = jest.fn( () =>
+			Promise.resolve( { json: () => Promise.resolve( { success: true, data: scanData } ) } ),
+		);
+		loadModule();
+		document.getElementById( 'wizard-scan-btn' ).click();
+		await flushPromises();
+
+		const wizard = document.getElementById( 'hcaptcha-migration-wizard' ) || document.body;
+
+		expect( wizard.querySelector( 'img' ) ).toBeNull();
+		expect( document.getElementById( 'wizard-supported-section' ).textContent ).toContain( markup );
+		expect( document.getElementById( 'wizard-unsupported-section' ).textContent ).toContain( markup );
 	} );
 
 	test( 'doScan: success with already-enabled surface and low confidence', async () => {
@@ -495,6 +565,20 @@ describe( 'migration-wizard.js', () => {
 		const summary = document.getElementById( 'wizard-summary-message' );
 		expect( summary.innerHTML ).toContain( 'Found 1 surface' );
 		expect( summary.innerHTML ).toContain( '1 migratable' );
+	} );
+
+	test( 'warns about an incomplete scan even when no surfaces were found', async () => {
+		buildDOM();
+		const scanData = { results: [], already_enabled: [], migratable: 0, incomplete: [ 'Divi' ] };
+		global.fetch = jest.fn( () =>
+			Promise.resolve( { json: () => Promise.resolve( { success: true, data: scanData } ) } ),
+		);
+		loadModule();
+		document.getElementById( 'wizard-scan-btn' ).click();
+		await flushPromises();
+
+		expect( document.querySelector( '#wizard-no-results .hcaptcha-scan-incomplete' ).textContent )
+			.toBe( 'Some checks were incomplete. Divi' );
 	} );
 
 	test( 'escapeAttr: special chars escaped in surface checkbox attrs', async () => {

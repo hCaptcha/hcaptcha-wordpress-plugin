@@ -13,10 +13,13 @@
 namespace HCaptcha\Tests\Integration\BuddyPress;
 
 use BP_Groups_Group;
+use BP_REST_Groups_Endpoint;
 use HCaptcha\BuddyPress\CreateGroup;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use ReflectionException;
+use WP_Error;
+use WP_REST_Request;
 
 /**
  * Test CreateGroup.
@@ -108,6 +111,7 @@ class CreateGroupTest extends HCaptchaPluginWPTestCase {
 	 * Test hCaptcha in the live BuddyPress group creation template.
 	 *
 	 * @return void
+	 * @noinspection PhpUndefinedFunctionInspection
 	 */
 	public function test_live_group_creation_template(): void {
 		$bp                    = buddypress();
@@ -142,6 +146,83 @@ class CreateGroupTest extends HCaptchaPluginWPTestCase {
 		$this->prepare_widget_id();
 
 		self::assertTrue( $subject->verify( new BP_Groups_Group() ) );
+	}
+
+	/**
+	 * The REST group permission check rejects a request without hCaptcha proof.
+	 */
+	public function test_rest_group_requires_hcaptcha(): void {
+		$user_id = $this->factory()->user->create();
+		wp_set_current_user( $user_id );
+		new CreateGroup();
+		$request = new WP_REST_Request( 'POST', '/buddypress/v1/groups' );
+		$request->set_body_params(
+			[
+				'name'       => 'Test group',
+				'creator_id' => $user_id,
+			]
+		);
+		$logged_in_user_id = static function () use ( $user_id ): int {
+			return $user_id;
+		};
+		add_filter( 'bp_loggedin_user_id', $logged_in_user_id );
+		try {
+			$result = ( new BP_REST_Groups_Endpoint() )->create_item_permissions_check( $request );
+		} finally {
+			remove_filter( 'bp_loggedin_user_id', $logged_in_user_id );
+		}
+
+		self::assertInstanceOf( WP_Error::class, $result );
+		self::assertSame( 400, $result->get_error_data()['status'] );
+	}
+
+	/**
+	 * The REST group permission check accepts a valid proof from an authorized member.
+	 */
+	public function test_rest_group_accepts_valid_hcaptcha(): void {
+		$user_id = $this->factory()->user->create();
+		wp_set_current_user( $user_id );
+		$this->prepare_verify_post( 'hcaptcha_bp_create_group_nonce', 'hcaptcha_bp_create_group' );
+		$this->prepare_widget_id();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Capture the test proof before moving it into the REST request.
+		$proof = $_POST;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Prove REST request parameters supply the proof.
+		$_POST = [];
+
+		$request = new WP_REST_Request( 'POST', '/buddypress/v1/groups' );
+		$request->set_body_params(
+			array_merge(
+				[
+					'name'       => 'Test group',
+					'creator_id' => $user_id,
+				],
+				$proof
+			)
+		);
+
+		new CreateGroup();
+		$logged_in_user_id = static function () use ( $user_id ): int {
+			return $user_id;
+		};
+		add_filter( 'bp_loggedin_user_id', $logged_in_user_id );
+		try {
+			$result = ( new BP_REST_Groups_Endpoint() )->create_item_permissions_check( $request );
+		} finally {
+			remove_filter( 'bp_loggedin_user_id', $logged_in_user_id );
+		}
+
+		self::assertTrue( $result );
+	}
+
+	/**
+	 * An earlier BuddyPress authorization error remains authoritative.
+	 */
+	public function test_rest_group_preserves_permission_denial(): void {
+		$request = new WP_REST_Request( 'POST', '/buddypress/v1/groups' );
+		$denial  = new WP_Error( 'bp_rest_authorization_required', 'Forbidden', [ 'status' => 403 ] );
+		$subject = new CreateGroup();
+
+		self::assertSame( $denial, $subject->verify_rest( $denial, $request ) );
 	}
 
 	/**
@@ -268,6 +349,7 @@ class CreateGroupTest extends HCaptchaPluginWPTestCase {
 	 * @param bool $group_details Whether the group details step is active.
 	 *
 	 * @return void
+	 * @noinspection PhpUndefinedFunctionInspection
 	 */
 	private function set_group_creation_step( bool $group_details = true ): void {
 		$bp                    = buddypress();

@@ -9,20 +9,12 @@ const hCaptchaMetForm = window.hCaptchaMetForm || ( function( window, $ ) {
 	const app = {
 		init() {
 			helper.installFetchEvents();
-			$( document ).on( 'metform/after_form_load.hcaptchaMetForm', '.mf-form-wrapper', app.bindEvents );
+			// The custom element binds itself each time React mounts a widget.
 			$( document ).on( 'metform/before_submit.hcaptchaMetForm', '.mf-form-wrapper', app.beforeSubmit );
 			window.addEventListener( 'hCaptchaFetch:complete', app.fetchComplete );
-			app.bindEvents();
 		},
 
 		bindEvents() {
-			$( '.hcaptcha-metform-placeholder[data-hcaptcha-html]' ).each( function() {
-				const placeholder = $( this );
-				const html = window.decodeURIComponent( placeholder.attr( 'data-hcaptcha-html' ) );
-
-				placeholder.html( html ).removeAttr( 'data-hcaptcha-html' );
-			} );
-
 			if ( typeof window.hCaptchaBindEvents === 'function' ) {
 				window.hCaptchaBindEvents();
 			}

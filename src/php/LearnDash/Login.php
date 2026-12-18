@@ -8,7 +8,6 @@
 namespace HCaptcha\LearnDash;
 
 use HCaptcha\Abstracts\LoginBase;
-use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\WP\LoginOut;
 
 /**
@@ -60,6 +59,6 @@ class Login extends LoginBase {
 	 * @return bool
 	 */
 	private function is_learn_dash_login_form(): bool {
-		return HCaptcha::did_filter( 'learndash-login-form-args' );
+		return did_filter( 'learndash-login-form-args' );
 	}
 }

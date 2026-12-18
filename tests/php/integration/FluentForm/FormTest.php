@@ -14,8 +14,11 @@ namespace HCaptcha\Tests\Integration\FluentForm;
 
 use FluentForm\App\Models\Form as FluentForm;
 use FluentForm\App\Models\FormMeta;
+use FluentForm\App\Modules\Acl\Acl;
+use FluentForm\App\Services\GlobalSettings\GlobalSettingsService;
 use HCaptcha\FluentForm\Form;
 use HCaptcha\Helpers\HCaptcha;
+use HCaptcha\NativeCaptcha\OptionFilter;
 use HCaptcha\Settings\General;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use Mockery;
@@ -106,6 +109,11 @@ class FormTest extends HCaptchaPluginWPTestCase {
 			10,
 			has_filter( 'fluentform/has_hcaptcha', [ $subject, 'fluentform_has_hcaptcha' ] )
 		);
+		self::assertSame( 10, has_filter( 'fluentform/disable_captcha', [ $subject, 'disable_other_captcha' ] ) );
+		self::assertSame( PHP_INT_MAX, has_filter( 'fluentform/rendering_field_data_recaptcha', [ $subject, 'select_native_captcha_form' ] ) );
+		self::assertSame( PHP_INT_MAX, has_filter( 'fluentform/rendering_field_data_turnstile', [ $subject, 'select_native_captcha_form' ] ) );
+		self::assertSame( 10, has_filter( 'hcap_mask_native_captcha', [ $subject, 'mask_native_captcha' ] ) );
+		self::assertSame( 10, has_action( 'fluentform/after_form_render', [ $subject, 'reset_native_captcha_form' ] ) );
 		self::assertSame(
 			0,
 			has_filter( 'hcap_print_hcaptcha_scripts', [ $subject, 'print_hcaptcha_scripts' ] )
@@ -122,6 +130,145 @@ class FormTest extends HCaptchaPluginWPTestCase {
 			20,
 			has_action( 'wp_head', [ $subject, 'print_inline_styles' ] )
 		);
+	}
+
+	/**
+	 * Fluent Forms validates only our CAPTCHA on protected forms.
+	 */
+	public function test_disable_other_captcha(): void {
+		$subject = new Form();
+		$form    = (object) [ 'id' => 1 ];
+
+		self::assertTrue( apply_filters( 'fluentform/disable_captcha', false, $form, 'recaptcha' ) ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Fluent Forms hook.
+		self::assertTrue( apply_filters( 'fluentform/disable_captcha', false, $form, 'turnstile' ) ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Fluent Forms hook.
+		self::assertTrue( $subject->disable_other_captcha( false, $form, 'hcaptcha' ) );
+		self::assertTrue( $subject->mask_native_captcha( true, [ 'fluent_form' ] ) );
+	}
+
+	/**
+	 * Forms that hCaptcha does not verify in this request keep the native reCAPTCHA or Turnstile.
+	 *
+	 * @param string $reason Why hCaptcha does not verify the form.
+	 *
+	 * @return void
+	 * @dataProvider dp_test_unverified_form_keeps_native_captcha
+	 */
+	public function test_unverified_form_keeps_native_captcha( string $reason ): void {
+		$form    = (object) [ 'id' => 7 ];
+		$subject = Mockery::mock( Form::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+		$subject->shouldReceive( 'is_conversational_form' )->andReturn( false );
+
+		if ( 'excluded form' === $reason ) {
+			$subject->shouldReceive( 'is_login_form' )->andReturn( false );
+			add_filter(
+				'hcap_protect_form',
+				static function ( $protect, $source, $form_id ) {
+					return 7 === $form_id ? false : $protect;
+				},
+				10,
+				3
+			);
+		} else {
+			$subject->shouldReceive( 'is_login_form' )->andReturn( true );
+			$subject->shouldReceive( 'is_login_limit_exceeded' )->andReturn( false );
+		}
+
+		// Validation: Fluent Forms checks its own provider and reads unmasked keys.
+		self::assertFalse( $subject->disable_other_captcha( false, $form, 'recaptcha' ) );
+		self::assertFalse( $subject->mask_native_captcha( true, [ 'fluent_form' ] ) );
+		self::assertTrue( $subject->mask_native_captcha( true, [ 'otter_form' ] ) );
+		self::assertTrue( $subject->disable_other_captcha( false, $form, 'hcaptcha' ) );
+
+		// The keys are masked again once Fluent Forms has checked them; verify() resets the same way.
+		$subject->reset_native_captcha_form();
+		self::assertTrue( $subject->mask_native_captcha( true, [ 'fluent_form' ] ) );
+
+		// Rendering: the native field gets the keys for this form only.
+		self::assertSame( [ 'element' => 'turnstile' ], $subject->select_native_captcha_form( [ 'element' => 'turnstile' ], $form ) );
+		self::assertFalse( $subject->mask_native_captcha( true, [ 'fluent_form' ] ) );
+
+		$subject->reset_native_captcha_form();
+		self::assertTrue( $subject->mask_native_captcha( true, [ 'fluent_form' ] ) );
+	}
+
+	/**
+	 * A conversational form never renders the native field, so Fluent Forms does not check it.
+	 *
+	 * @return void
+	 */
+	public function test_conversational_form_does_not_keep_native_captcha(): void {
+		$form    = (object) [ 'id' => 9 ];
+		$subject = Mockery::mock( Form::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+		$subject->shouldReceive( 'is_conversational_form' )->with( 9 )->andReturn( true );
+		$subject->shouldReceive( 'is_login_form' )->andReturn( true );
+		$subject->shouldReceive( 'is_login_limit_exceeded' )->andReturn( false );
+
+		self::assertTrue( $subject->disable_other_captcha( false, $form, 'recaptcha' ) );
+		self::assertTrue( $subject->mask_native_captcha( true, [ 'fluent_form' ] ) );
+	}
+
+	/**
+	 * Data provider for test_unverified_form_keeps_native_captcha().
+	 *
+	 * @return array
+	 */
+	public function dp_test_unverified_form_keeps_native_captcha(): array {
+		return [
+			'login below threshold' => [ 'login below threshold' ],
+			'excluded form'         => [ 'excluded form' ],
+		];
+	}
+
+	/**
+	 * A login form above the threshold uses hCaptcha instead of the native provider.
+	 *
+	 * @return void
+	 */
+	public function test_login_form_above_threshold_replaces_native_captcha(): void {
+		$form    = (object) [ 'id' => 8 ];
+		$subject = Mockery::mock( Form::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+		$subject->shouldReceive( 'is_login_form' )->andReturn( true );
+		$subject->shouldReceive( 'is_login_limit_exceeded' )->andReturn( true );
+
+		self::assertTrue( $subject->disable_other_captcha( false, $form, 'turnstile' ) );
+		self::assertTrue( $subject->mask_native_captcha( true, [ 'fluent_form' ] ) );
+	}
+
+	/**
+	 * OptionFilter keeps Fluent Forms' native keys only while the selected form needs them.
+	 *
+	 * @return void
+	 */
+	public function test_native_keys_are_unmasked_for_selected_form(): void {
+		update_option(
+			'_fluentform_reCaptcha_details',
+			[
+				'siteKey'   => 'native-site',
+				'secretKey' => 'native-secret',
+			]
+		);
+		hcaptcha()->settings()->set( 'fluent_status', [ 'form' ] );
+		new OptionFilter();
+
+		$form    = (object) [ 'id' => 9 ];
+		$subject = Mockery::mock( Form::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+		$subject->shouldReceive( 'is_login_form' )->andReturn( true );
+		$subject->shouldReceive( 'is_login_limit_exceeded' )->andReturn( false );
+		add_filter( 'hcap_mask_native_captcha', [ $subject, 'mask_native_captcha' ], 10, 2 );
+
+		self::assertSame( [], get_option( '_fluentform_reCaptcha_details' ) );
+
+		$subject->select_native_captcha_form( [], $form );
+
+		self::assertSame( 'native-secret', get_option( '_fluentform_reCaptcha_details' )['secretKey'] );
+
+		$subject->reset_native_captcha_form();
+
+		self::assertSame( [], get_option( '_fluentform_reCaptcha_details' ) );
 	}
 
 	/**
@@ -151,16 +298,41 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		// Some option.
 		self::assertSame( $pre_option, $subject->pre_option( $pre_option, 'some_option', $default_value ) );
 
-		$expected = [
-			'siteKey'   => $site_key,
-			'secretKey' => $secret_key,
-		];
+		$expected = [ 'siteKey' => $site_key ];
 
 		// Details option.
 		self::assertSame( $expected, $subject->pre_option( $pre_option, '_fluentform_hCaptcha_details', $default_value ) );
 
 		// Status option.
 		self::assertSame( '1', $subject->pre_option( $pre_option, '_fluentform_hCaptcha_keys_status', $default_value ) );
+	}
+
+	/**
+	 * Both shapes of Fluent Forms' global settings response expose only the public key.
+	 */
+	public function test_delegated_settings_manager_receives_only_site_key(): void {
+		$settings = hcaptcha()->settings();
+		$settings->set( 'fluent_status', [ 'form' ] );
+		$settings->set( 'mode', General::MODE_LIVE );
+		$settings->set( 'site_key', 'public-site-key' );
+		$settings->set( 'secret_key', 'private-site-key' );
+		new Form();
+
+		$user = wp_set_current_user( $this->factory()->user->create( [ 'role' => 'subscriber' ] ) );
+		$user->add_cap( 'fluentform_settings_manager' );
+		self::assertTrue( Acl::hasPermission( 'fluentform_settings_manager' ) );
+		self::assertFalse( current_user_can( 'manage_options' ) );
+
+		$key     = '_fluentform_hCaptcha_details';
+		$service = new GlobalSettingsService();
+		foreach ( [ $key, [ $key ] ] as $query ) {
+			$response = $service->get( [ 'key' => $query ] );
+			self::assertSame( [ 'siteKey' => 'public-site-key' ], $response[ $key ] );
+		}
+
+		wp_set_current_user( $this->factory()->user->create( [ 'role' => 'administrator' ] ) );
+		self::assertTrue( current_user_can( 'manage_options' ) );
+		self::assertSame( 'private-site-key', $settings->get_secret_key() );
 	}
 
 	/**

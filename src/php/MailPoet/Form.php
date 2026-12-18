@@ -56,6 +56,10 @@ class Form {
 	 */
 	private function init_hooks(): void {
 		add_filter( 'the_content', [ $this, 'the_content_filter' ], 20 );
+		add_filter( 'mailpoet_form_widget_post_process', [ $this, 'the_content_filter' ] );
+		add_filter( 'woocommerce_product_loop_end', [ $this, 'the_content_filter' ], 20 );
+		add_action( 'wp_footer', [ $this, 'start_footer_buffer' ], 9 );
+		add_action( 'wp_footer', [ $this, 'render_footer_forms' ], 11 );
 		add_action( 'mailpoet_api_setup', [ $this, 'verify' ] );
 		add_action( 'admin_post_mailpoet_subscription_form', [ $this, 'verify_admin_post' ], 0 );
 		add_action( 'admin_post_nopriv_mailpoet_subscription_form', [ $this, 'verify_admin_post' ], 0 );
@@ -63,7 +67,7 @@ class Form {
 	}
 
 	/**
-	 * The content filter.
+	 * Add hCaptcha to each MailPoet subscription form in the rendered markup.
 	 *
 	 * @param string|mixed $content Content.
 	 *
@@ -72,37 +76,70 @@ class Form {
 	public function the_content_filter( $content ): string {
 		$content = (string) $content;
 
-		if ( ! preg_match_all(
-			'~<form[\s\S]+?"data\[form_id]" value="(\d+?)"[\s\S]+?(<input type="submit")[\s\S]+?</form>~',
-			$content,
-			$matches
-		) ) {
+		if ( false === strpos( $content, 'data[form_id]' ) ) {
 			return $content;
 		}
 
-		foreach ( $matches[0] as $key => $form ) {
-			if ( false !== strpos( $form, 'h-captcha' ) ) {
-				continue;
-			}
+		// Only capture forms outside HTML comments and scripts.
+		$pattern = '~<!--.*?-->|<script\b[^>]*>.*?</script\s*>|(<form\b[^>]*>.*?</form\s*>)~is';
 
-			$form_id = (int) $matches[1][ $key ];
+		return preg_replace_callback( $pattern, [ $this, 'add_to_form' ], $content ) ?? $content;
+	}
 
-			$args     = [
-				'action' => self::ACTION,
-				'name'   => self::NONCE,
-				'id'     => [
-					'source'  => HCaptcha::get_class_source( __CLASS__ ),
-					'form_id' => $form_id,
-				],
-			];
-			$hcaptcha = HCaptcha::form( $args );
-
-			$submit  = $matches[2][ $key ];
-			$replace = str_replace( $submit, $hcaptcha . $submit, $form );
-			$content = str_replace( $form, $replace, $content );
+	/**
+	 * Insert one widget before the native subscription button.
+	 *
+	 * @param array $matches Full match and optional form capture.
+	 * @return string
+	 */
+	private function add_to_form( array $matches ): string {
+		if ( ! isset( $matches[1] ) ) {
+			return $matches[0];
 		}
 
-		return $content;
+		$form = $matches[1];
+
+		if (
+			false !== strpos( $form, 'h-captcha' ) ||
+			false !== strpos( $form, HCaptcha::HCAPTCHA_WIDGET_ID ) ||
+			! preg_match( '~<input\b(?=[^>]*\sname=["\']data\[form_id]["\'])[^>]*\svalue=["\'](\d+)["\']~i', $form, $id )
+		) {
+			return $form;
+		}
+
+		// Embedded forms may retain MailPoet's submit class but have a customized action.
+		$native_form  = preg_match( '~^<form\b[^>]*\b(?:mailpoet_subscription_form|mailpoet_form)\b~i', $form );
+		$submit_class = $native_form ? '' : '(?=[^>]*\sclass=["\'][^"\']*\bmailpoet_submit\b)';
+		$submit_tag   = '~<(?:input|button)\b(?=[^>]*\stype=["\']submit["\'])' . $submit_class . '[^>]*>~i';
+
+		if ( ! preg_match( $submit_tag, $form, $submit, PREG_OFFSET_CAPTURE ) ) {
+			return $form;
+		}
+
+		$widget = HCaptcha::form(
+			[
+				'action' => self::ACTION,
+				'name'   => self::NONCE,
+				'id'     => $this->get_expected_id( (int) $id[1] ),
+			]
+		);
+
+		return substr_replace( $form, $widget, $submit[0][1], 0 );
+	}
+
+	/**
+	 * MailPoet prints automatic placements at wp_footer priority 10.
+	 */
+	public function start_footer_buffer(): void {
+		ob_start();
+	}
+
+	/**
+	 * Render footer forms before WordPress prints the scripts they need.
+	 */
+	public function render_footer_forms(): void {
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Preserve the rendered footer HTML.
+		echo $this->the_content_filter( ob_get_clean() );
 	}
 
 	/**
@@ -113,27 +150,7 @@ class Form {
 	 * @return void
 	 */
 	public function verify( MailPoetAPI $api ): void {
-		// Match the action selected by WordPress admin-ajax.php, including a query-string action.
-		// Keep the raw selector: admin-ajax.php dispatches from this exact value.
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		$action = $_REQUEST['action'] ?? null;
-		// MailPoet resolves this normalized name to its Subscribers endpoint class.
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		$endpoint = $_POST['endpoint'] ?? null;
-
-		// MailPoet prefers mailpoet_method whenever it is set, even if its value is invalid.
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing
-		$method_name = isset( $_POST['mailpoet_method'] ) ? 'mailpoet_method' : 'method';
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		$method = $_POST[ $method_name ] ?? null;
-
-		if (
-			'mailpoet' !== $action ||
-			! is_string( $endpoint ) ||
-			! is_string( $method ) ||
-			'subscribe' !== trim( $method ) ||
-			'Subscribers' !== ucfirst( MailPoetHelpers::underscoreToCamelCase( trim( $endpoint ) ) )
-		) {
+		if ( ! self::verifies_ajax_request() ) {
 			// Process frontend subscription ajax request only.
 			return;
 		}
@@ -148,6 +165,43 @@ class Form {
 		$error_response = $api->createErrorResponse( $code, $error_message, Response::STATUS_UNAUTHORIZED );
 
 		$error_response->send();
+	}
+
+	/**
+	 * Whether verify() checks hCaptcha for the current MailPoet AJAX request.
+	 *
+	 * @return bool
+	 */
+	public static function verifies_ajax_request(): bool {
+		// Match the action selected by WordPress admin-ajax.php, including a query-string action.
+		// Keep the raw selector: admin-ajax.php dispatches from this exact value.
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$action = $_REQUEST['action'] ?? null;
+		// MailPoet resolves this normalized name to its Subscribers endpoint class.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$endpoint = $_POST['endpoint'] ?? null;
+
+		// MailPoet prefers mailpoet_method whenever it is set, even if its value is invalid.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$method_name = isset( $_POST['mailpoet_method'] ) ? 'mailpoet_method' : 'method';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$method = $_POST[ $method_name ] ?? null;
+
+		return 'mailpoet' === $action &&
+			is_string( $endpoint ) &&
+			is_string( $method ) &&
+			'subscribe' === trim( $method ) &&
+			'Subscribers' === ucfirst( MailPoetHelpers::underscoreToCamelCase( trim( $endpoint ) ) );
+	}
+
+	/**
+	 * Whether verify_admin_post() checks hCaptcha for the current admin-post request.
+	 *
+	 * @return bool
+	 */
+	public static function verifies_admin_post_request(): bool {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		return Request::is_post() && self::is_native_admin_post_subscription( $_REQUEST['data'] ?? null );
 	}
 
 	/**
@@ -174,7 +228,7 @@ class Form {
 			return;
 		}
 
-		if ( ! $this->is_native_admin_post_subscription( $data ) ) {
+		if ( ! self::is_native_admin_post_subscription( $data ) ) {
 			return;
 		}
 
@@ -209,7 +263,7 @@ class Form {
 	 * @param mixed $data Submitted form data.
 	 * @return bool
 	 */
-	private function is_native_admin_post_subscription( $data ): bool {
+	private static function is_native_admin_post_subscription( $data ): bool {
 		if ( ! is_array( $data ) || ! $data || ( isset( $data['form_id'] ) && ! is_scalar( $data['form_id'] ) ) ) {
 			return false;
 		}

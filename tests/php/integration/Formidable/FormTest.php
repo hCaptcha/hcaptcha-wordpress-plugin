@@ -21,6 +21,7 @@ use FrmSettings;
 use HCaptcha\AntiSpam\DisposableEmail;
 use HCaptcha\FormidableForms\Form;
 use HCaptcha\Helpers\HCaptcha;
+use HCaptcha\Settings\General;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use Mockery;
 use ReflectionClass;
@@ -98,6 +99,30 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * A saved Google CAPTCHA field renders only our hCaptcha when integration is on.
+	 */
+	public function test_live_recaptcha_form_render(): void {
+		global $frm_settings, $wpdb;
+
+		$settings                 = FrmAppHelper::get_settings();
+		$settings->active_captcha = 'recaptcha';
+		$settings->store();
+		hcaptcha()->settings()->set( 'formidable_forms_status', [ 'form' ] );
+		new Form();
+		$frm_settings  = null;
+		$form_id       = $this->create_formidable_form();
+		$field         = FrmFieldsHelper::setup_new_vars( 'captcha', $form_id );
+		$field['name'] = 'Captcha';
+
+		self::assertIsInt( FrmField::create( $field ), $wpdb->last_error );
+
+		$html = do_shortcode( '[formidable id="' . $form_id . '"]' );
+
+		self::assertStringContainsString( 'hcaptcha_formidable_forms_nonce', $html );
+		self::assertStringNotContainsString( 'class="g-recaptcha"', $html );
+	}
+
+	/**
 	 * Tear down the test.
 	 *
 	 * @return void
@@ -134,7 +159,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		$expected                   = new FrmSettings();
 		$expected->active_captcha   = 'hcaptcha';
 		$expected->hcaptcha_pubkey  = $public_key;
-		$expected->hcaptcha_privkey = $private_key;
+		$expected->hcaptcha_privkey = '';
 
 		$subject = new Form();
 
@@ -151,7 +176,8 @@ class FormTest extends HCaptchaPluginWPTestCase {
 
 		self::assertSame( $value, $subject->get_option( $value, $option ) );
 
-		$value->active_captcha = 'hcaptcha';
+		$value->active_captcha   = 'hcaptcha';
+		$value->hcaptcha_privkey = 'original-private-key';
 
 		add_filter(
 			'hcap_site_key',
@@ -167,6 +193,75 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		);
 
 		self::assertEquals( $expected, $subject->get_option( $value, $option ) );
+		self::assertSame( 'original-private-key', $value->hcaptcha_privkey );
+	}
+
+	/**
+	 * Delegated Formidable settings access must not expose the site secret in HTML or JSON.
+	 */
+	public function test_delegated_settings_manager_cannot_read_site_secret(): void {
+		global $frm_settings;
+
+		$settings = hcaptcha()->settings();
+		$settings->set( 'formidable_forms_status', [ 'form' ] );
+		$settings->set( 'mode', General::MODE_LIVE );
+		$settings->set( 'site_key', 'public-site-key' );
+		$settings->set( 'secret_key', 'private-site-key' );
+		$native                 = new FrmSettings();
+		$native->active_captcha = 'hcaptcha';
+		$native->store();
+		new Form();
+
+		$user = wp_set_current_user( $this->factory()->user->create( [ 'role' => 'subscriber' ] ) );
+		$user->add_cap( 'frm_view_forms' );
+		$user->add_cap( 'frm_change_settings' );
+		self::assertTrue( $user->has_cap( 'frm_change_settings' ) );
+		self::assertFalse( current_user_can( 'manage_options' ) );
+		set_current_screen( 'formidable_page_formidable-settings' );
+
+		try {
+			$frm_settings = null;
+			$captcha      = 'hcaptcha';
+			ob_start();
+			require FrmAppHelper::plugin_path() . '/classes/views/frm-settings/captcha/captcha_keys.php';
+			$html = (string) ob_get_clean();
+
+			self::assertStringContainsString( 'frm_hcaptcha_privkey', $html );
+			self::assertStringContainsString( 'public-site-key', $html );
+			self::assertStringNotContainsString( 'private-site-key', $html );
+			add_filter( 'wp_doing_ajax', '__return_true' );
+			self::assertStringNotContainsString( 'private-site-key', wp_json_encode( get_option( 'frm_options' ) ) );
+		} finally {
+			remove_filter( 'wp_doing_ajax', '__return_true' );
+			unset( $GLOBALS['current_screen'] );
+			$frm_settings = null;
+		}
+
+		wp_set_current_user( $this->factory()->user->create( [ 'role' => 'administrator' ] ) );
+		self::assertTrue( current_user_can( 'manage_options' ) );
+		self::assertSame( 'private-site-key', hcaptcha()->settings()->get_secret_key() );
+	}
+
+	/**
+	 * Competing Formidable CAPTCHA providers are replaced on protected forms only.
+	 */
+	public function test_get_option_replaces_other_provider_at_runtime(): void {
+		hcaptcha()->settings()->set( 'formidable_forms_status', [ 'form' ] );
+		$subject                = new Form();
+		$native                 = new FrmSettings();
+		$native->active_captcha = 'recaptcha';
+		$filtered               = $subject->get_option( $native, 'frm_options' );
+
+		self::assertSame( 'hcaptcha', $filtered->active_captcha );
+		self::assertSame( 'recaptcha', $native->active_captcha );
+
+		set_current_screen( 'settings_page_formidable' );
+
+		try {
+			self::assertSame( $native, $subject->get_option( $native, 'frm_options' ) );
+		} finally {
+			unset( $GLOBALS['current_screen'] );
+		}
 	}
 
 	/**
@@ -299,20 +394,6 @@ HTML;
 	}
 
 	/**
-	 * Prepare verify.
-	 *
-	 * @param string $nonce  Nonce.
-	 * @param string $action Action.
-	 *
-	 * @return void
-	 */
-	protected function prepare_verify( string $nonce, string $action ): void {
-		$_POST[ $nonce ] = wp_create_nonce( $action );
-
-		FunctionMocker::replace( 'HCaptcha\Helpers\API::verify' );
-	}
-
-	/**
 	 * Test verify().
 	 *
 	 * @return void
@@ -349,7 +430,7 @@ HTML;
 		$sensitive_field->name = 'Password';
 
 		$values = [
-			'h-captcha-response' => 'some-token',
+			'h-captcha-response' => 'some response',
 			'form_id'            => $form_id,
 			'item_meta'          => [
 				10 => [ 'John', 'Doe' ],
@@ -364,14 +445,34 @@ HTML;
 			'posted_fields' => [ $name_field, $email_field, $text_field, $empty_field, $sensitive_field ],
 		];
 
-		$this->prepare_verify(
+		$this->prepare_verify_post(
 			'hcaptcha_formidable_forms_nonce',
 			'hcaptcha_formidable_forms'
 		);
+		hcaptcha()->settings()->set( 'formidable_forms_status', [ 'form' ] );
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+			[
+				'source'  => [ static::$plugin ],
+				'form_id' => $form_id,
+			]
+		);
 
+		$secret = null;
+		add_filter(
+			'pre_http_request',
+			static function ( $preempt, $args, $url ) use ( &$secret ) {
+				if ( 'https://api.hcaptcha.com/siteverify' === $url ) {
+					$secret = $args['body']['secret'] ?? null;
+				}
+
+				return $preempt;
+			},
+			12,
+			3
+		);
 		$subject = new Form();
-
 		self::assertSame( $errors, $subject->verify( $errors, $values, $validate_args ) );
+		self::assertSame( General::MODE_TEST_SECRET_KEY, $secret );
 	}
 
 	/**

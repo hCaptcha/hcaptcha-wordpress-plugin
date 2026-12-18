@@ -117,7 +117,7 @@ abstract class PluginSettingsBase extends SettingsBase {
 	 * @return string
 	 */
 	protected function icon_url(): string {
-		return constant( 'HCAPTCHA_URL' ) . '/assets/images/hcaptcha-icon.svg';
+		return constant( 'HCAPTCHA_URL' ) . '/assets/images/hcaptcha-menu-outline-inactive.svg';
 	}
 
 	/**
@@ -349,6 +349,7 @@ abstract class PluginSettingsBase extends SettingsBase {
 	 * Ajax action to toggle a section.
 	 *
 	 * @return void
+	 * @noinspection PhpUnreachableStatementInspection
 	 */
 	public function toggle_section(): void {
 		$this->run_checks( self::TOGGLE_SECTION_ACTION );

@@ -182,7 +182,47 @@ class RequestTest extends HCaptchaWPTestCase {
 			'address chain'            => [
 				[ 'HTTP_X_FORWARDED_FOR' => '7.7.7.11, 7.7.7.12, 7.7.7.13' ],
 				[ 'HTTP_X_FORWARDED_FOR' ],
-				false,
+				'7.7.7.13',
+			],
+			'client-supplied prefix'   => [
+				[
+					'HTTP_X_FORWARDED_FOR' => '7.7.7.20,7.7.7.21',
+					'REMOTE_ADDR'          => '7.7.7.22',
+				],
+				[ 'HTTP_X_FORWARDED_FOR' ],
+				'7.7.7.21',
+			],
+			'invalid header value'     => [
+				[
+					'HTTP_X_FORWARDED_FOR' => 'unknown',
+					'REMOTE_ADDR'          => '7.7.7.23',
+				],
+				[ 'HTTP_X_FORWARDED_FOR' ],
+				'7.7.7.23',
+			],
+			'next trusted header'      => [
+				[
+					'HTTP_CF_CONNECTING_IP' => '',
+					'HTTP_X_FORWARDED_FOR'  => '7.7.7.24',
+					'REMOTE_ADDR'           => '7.7.7.25',
+				],
+				[ 'HTTP_CF_CONNECTING_IP', 'HTTP_X_FORWARDED_FOR' ],
+				'7.7.7.24',
+			],
+			'RFC 7239 Forwarded'       => [
+				[ 'HTTP_FORWARDED' => 'for=7.7.7.26;proto=https, for="7.7.7.27:4711";by=203.0.113.43' ],
+				[ 'HTTP_FORWARDED' ],
+				'7.7.7.27',
+			],
+			'RFC 7239 IPv6'            => [
+				[ 'HTTP_FORWARDED' => 'for="[2001:4860:4860::8888]:4711"' ],
+				[ 'HTTP_FORWARDED' ],
+				'2001:4860:4860::8888',
+			],
+			'IPv4 with port'           => [
+				[ 'HTTP_X_REAL_IP' => '7.7.7.28:8080' ],
+				[ 'HTTP_X_REAL_IP' ],
+				'7.7.7.28',
 			],
 		];
 	}

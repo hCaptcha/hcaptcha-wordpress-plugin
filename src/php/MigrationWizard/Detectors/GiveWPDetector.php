@@ -1,6 +1,6 @@
 <?php
 /**
- * GiveWPDetector class file.
+ * GiveWP detector.
  *
  * @package hcaptcha-wp
  */
@@ -10,28 +10,20 @@ namespace HCaptcha\MigrationWizard\Detectors;
 use HCaptcha\MigrationWizard\DetectionResult;
 
 /**
- * Class GiveWPDetector.
- *
- * Detects reCAPTCHA usage configured in GiveWP plugin settings.
+ * Detects reCAPTCHA on the donor dashboard email access form.
  */
 class GiveWPDetector extends AbstractDetector {
-
-	/**
-	 * GiveWP plugin slug.
-	 */
-	private const PLUGIN_SLUG = 'give/give.php';
-
 	/**
 	 * Get the source plugin slug.
 	 *
 	 * @return string
 	 */
 	public function get_source_plugin(): string {
-		return self::PLUGIN_SLUG;
+		return 'give/give.php';
 	}
 
 	/**
-	 * Get the source plugin display name.
+	 * Get the source name.
 	 *
 	 * @return string
 	 */
@@ -40,36 +32,31 @@ class GiveWPDetector extends AbstractDetector {
 	}
 
 	/**
-	 * Check if this detector is applicable.
+	 * Check whether GiveWP is active.
 	 *
 	 * @return bool
 	 */
 	public function is_applicable(): bool {
-		return $this->is_plugin_active( self::PLUGIN_SLUG );
+		return $this->is_plugin_active( $this->get_source_plugin() );
 	}
 
 	/**
-	 * Run detection.
+	 * Detect the configured donor dashboard CAPTCHA.
 	 *
 	 * @return DetectionResult[]
 	 */
 	public function detect(): array {
-		$settings   = get_option( 'give_settings', [] );
-		$settings   = is_array( $settings ) ? $settings : [];
-		$site_key   = (string) ( $settings['recaptcha_key'] ?? '' );
-		$secret_key = (string) ( $settings['recaptcha_secret'] ?? '' );
+		$options = get_option( 'give_settings', [] );
 
-		if ( '' !== trim( $site_key ) && '' !== trim( $secret_key ) ) {
-			return [
-				$this->build_result(
-					'recaptcha',
-					'give_wp_form',
-					DetectionResult::CONFIDENCE_HIGH,
-					'GiveWP has reCAPTCHA keys configured.'
-				),
-			];
+		if (
+			empty( $options['recaptcha_secret'] )
+			|| empty( $options['recaptcha_key'] )
+			|| ! is_array( $options )
+			|| ! in_array( $options['enable_recaptcha'] ?? '', [ 'enabled', 'on', 'yes' ], true )
+		) {
+			return [];
 		}
 
-		return [];
+		return [ $this->build_result( 'recaptcha', 'give_wp_donor_dashboard', DetectionResult::CONFIDENCE_HIGH ) ];
 	}
 }

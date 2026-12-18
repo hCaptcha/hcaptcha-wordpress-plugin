@@ -8,7 +8,6 @@
 namespace HCaptcha\Tutor;
 
 use HCaptcha\Abstracts\LoginBase;
-use HCaptcha\Helpers\HCaptcha;
 use WP_Error;
 use WP_User;
 
@@ -52,7 +51,7 @@ class Login extends LoginBase {
 	 * @return bool
 	 */
 	private function is_tutor_login_form(): bool {
-		return HCaptcha::did_filter( 'tutor_login_credentials' );
+		return did_filter( 'tutor_login_credentials' );
 	}
 
 	/**

@@ -24,6 +24,42 @@ use Mockery;
  * @group divi-email-optin
  */
 class EmailOptinTest extends HCaptchaPluginWPTestCase {
+	/**
+	 * Divi's saved spam switch stays on, and only a signed submission sees it off.
+	 */
+	public function test_native_spam_option_is_masked_without_saving(): void {
+		$checksum = md5( 'hcaptcha-test' );
+		$option   = 'et_pb_signup_' . $checksum;
+		$provider = 'et_pb_signup_provider_' . $checksum;
+
+		update_option( $option, 'on' );
+		update_option( $provider, 'recaptcha' );
+		$subject = new EmailOptin();
+
+		// Divi 5 compares the switch while rendering and saves it on a mismatch.
+		self::assertSame( 'on', get_option( $option ) );
+
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		$_POST['action'] = 'et_pb_submit_subscribe_form';
+
+		try {
+			self::assertSame( 'on', get_option( $option ) );
+
+			$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+				[
+					'source'  => $this->set_method_accessibility( $subject, 'get_active_divi_source' )->invoke( $subject, EmailOptin::class ),
+					'form_id' => 'email_optin',
+				]
+			);
+
+			self::assertSame( 'off', get_option( $option ) );
+			self::assertSame( 'recaptcha', get_option( $provider ) );
+		} finally {
+			remove_filter( 'wp_doing_ajax', '__return_true' );
+			unset( $_POST['action'], $_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] );
+		}
+	}
+
 
 	/**
 	 * Theme stylesheet slug.

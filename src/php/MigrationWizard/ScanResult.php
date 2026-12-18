@@ -36,16 +36,25 @@ class ScanResult {
 	private array $skipped_sources;
 
 	/**
+	 * Detectors that failed or reached the post limit.
+	 *
+	 * @var string[]
+	 */
+	private array $incomplete;
+
+	/**
 	 * Constructor.
 	 *
 	 * @param DetectionResult[] $results         Detection results.
 	 * @param string[]          $scanned_sources Sources that were scanned.
 	 * @param string[]          $skipped_sources Sources that were skipped.
+	 * @param string[]          $incomplete      Sources requiring manual review.
 	 */
-	public function __construct( array $results, array $scanned_sources, array $skipped_sources ) {
+	public function __construct( array $results, array $scanned_sources, array $skipped_sources, array $incomplete = [] ) {
 		$this->results         = $results;
 		$this->scanned_sources = $scanned_sources;
 		$this->skipped_sources = $skipped_sources;
+		$this->incomplete      = $incomplete;
 	}
 
 	/**
@@ -142,6 +151,7 @@ class ScanResult {
 			),
 			'scanned_sources' => $this->scanned_sources,
 			'skipped_sources' => $this->skipped_sources,
+			'incomplete'      => $this->incomplete,
 			'total'           => count( $this->results ),
 			'migratable'      => count( $this->get_migratable() ),
 			'unsupported'     => count( $this->get_unsupported() ),
@@ -165,7 +175,8 @@ class ScanResult {
 		return new self(
 			$results,
 			$data['scanned_sources'] ?? [],
-			$data['skipped_sources'] ?? []
+			$data['skipped_sources'] ?? [],
+			$data['incomplete'] ?? []
 		);
 	}
 }

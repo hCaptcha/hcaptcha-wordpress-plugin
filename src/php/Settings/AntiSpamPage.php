@@ -59,6 +59,11 @@ class AntiSpamPage extends PluginSettingsBase {
 	private const CLOUDFLARE_CONNECTING_IP_HEADER = 'HTTP_CF_CONNECTING_IP';
 
 	/**
+	 * Length of a MaxMind license key, for the placeholder of a saved key.
+	 */
+	private const MAXMIND_KEY_LENGTH = 40;
+
+	/**
 	 * Bot Detection section id.
 	 */
 	public const SECTION_BOT_DETECTION = 'bot-detection';
@@ -208,10 +213,14 @@ class AntiSpamPage extends PluginSettingsBase {
 				'supplemental' => $trusted_ip_headers_description,
 			],
 			'maxmind_key'              => [
-				'label'   => __( 'MaxMind License Key', 'hcaptcha-for-forms-and-more' ),
-				'type'    => 'password',
-				'section' => self::SECTION_ACCESS_CONTROL,
-				'helper'  => __( 'Needed to automatically download the GeoLite2 Country database for country allowlist/denylist checks.', 'hcaptcha-for-forms-and-more' ),
+				'label'       => __( 'MaxMind License Key', 'hcaptcha-for-forms-and-more' ),
+				'type'        => 'password',
+				// The saved key is not printed in the page. A blank field keeps it.
+				'placeholder' => str_repeat( '*', self::MAXMIND_KEY_LENGTH ),
+				'sensitive'   => true,
+				'removable'   => true,
+				'section'     => self::SECTION_ACCESS_CONTROL,
+				'helper'      => __( 'Needed to automatically download the GeoLite2 Country database for country allowlist/denylist checks.', 'hcaptcha-for-forms-and-more' ),
 			],
 			'login_limit'              => [
 				'label'   => __( 'Login Attempts Before hCaptcha', 'hcaptcha-for-forms-and-more' ),

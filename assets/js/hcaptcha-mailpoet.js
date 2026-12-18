@@ -1,10 +1,30 @@
 /* global jQuery */
+// noinspection JSUnresolvedReference
 
 const hCaptchaMailPoet = window.hCaptchaMailPoet || ( function( window, $ ) {
+	const instanceName = 'data[hcaptcha_instance]';
+	let nextInstance = 0;
+
 	const app = {
 		init() {
+			document.querySelectorAll( '[name="hcaptcha_mailpoet_nonce"]' ).forEach( ( nonce ) => app.markForm( nonce.form ) );
+			document.addEventListener( 'submit', ( event ) => app.markForm( event.target ), true );
 			$.ajaxPrefilter( app.ajaxPrefilter() );
 			$( document ).on( 'ajaxComplete', app.ajaxCompleteHandler );
+		},
+
+		// MailPoet sends only its nested data fields, even when the same form is shown twice.
+		markForm( form ) {
+			if ( ! form?.elements?.namedItem( 'hcaptcha_mailpoet_nonce' ) || form.elements.namedItem( instanceName ) ) {
+				return;
+			}
+
+			const marker = document.createElement( 'input' );
+			marker.type = 'hidden';
+			marker.name = instanceName;
+			marker.id = 'hcaptcha-mailpoet-instance-' + ++nextInstance;
+			marker.value = marker.id;
+			form.appendChild( marker );
 		},
 
 		ajaxPrefilter() {
@@ -29,15 +49,20 @@ const hCaptchaMailPoet = window.hCaptchaMailPoet || ( function( window, $ ) {
 				const tokenName = 'hcap_fst_token';
 				const sigName = 'hcap_hp_sig';
 				const formId = urlParams.get( 'data[form_id]' );
+				const instance = urlParams.get( instanceName );
 				let $form = $();
 
-				if ( formId ) {
+				if ( instance ) {
+					$form = $( document.getElementById( instance )?.form );
+					urlParams.delete( instanceName );
+					options.data = urlParams.toString();
+				} else if ( formId ) {
 					$form = $( 'input[name="data[form_id]"]' ).filter( function() {
 						return $( this ).val() === formId;
 					} ).closest( 'form' );
 				}
 
-				if ( ! $form.length ) {
+				if ( ! instance && ! $form.length ) {
 					// eslint-disable-next-line @wordpress/no-global-active-element
 					const eventTarget = options.context || document.activeElement;
 					const form = eventTarget?.closest?.( 'form' );

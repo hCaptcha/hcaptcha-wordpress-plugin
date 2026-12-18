@@ -34,7 +34,7 @@ If rules conflict, higher-priority sources win.
 
 ## Target compatibility
 - PHP: 7.4+.
-- WordPress: 6.0+.
+- WordPress: 6.1+.
 
 ## Build, lint, and test
 - Dependency/build tooling: `composer` (PHP) and `yarn` (JS).

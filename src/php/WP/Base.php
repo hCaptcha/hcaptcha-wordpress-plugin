@@ -47,7 +47,7 @@ trait Base {
 			return (string) wp_parse_url( Plugin::get_instance()->new_login_url(), PHP_URL_PATH );
 		}
 
-		return '/wp-login.php';
+		return (string) wp_parse_url( wp_login_url(), PHP_URL_PATH );
 	}
 
 	/**
@@ -63,7 +63,37 @@ trait Base {
 		$request_uri = wp_parse_url( $request_uri, PHP_URL_PATH );
 		$login_url   = $this->get_login_url();
 
-		return $request_uri && $login_url && ( false !== strpos( $request_uri, $login_url ) );
+		if ( ! $request_uri || ! $login_url || false === strpos( $request_uri, $login_url ) ) {
+			return false;
+		}
+
+		$home_path          = (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH );
+		$filtered_login_url = wp_login_url();
+
+		if ( $home_path !== $login_url || wp_parse_url( $filtered_login_url, PHP_URL_PATH ) !== $login_url ) {
+			return true;
+		}
+
+		if ( untrailingslashit( $request_uri ) !== untrailingslashit( $login_url ) ) {
+			return false;
+		}
+
+		$login_query = wp_parse_url( $filtered_login_url, PHP_URL_QUERY );
+
+		if ( ! $login_query ) {
+			return true;
+		}
+
+		parse_str( $login_query, $login_args );
+
+		foreach ( $login_args as $key => $value ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			if ( ! isset( $_GET[ $key ] ) || Request::filter_input( INPUT_GET, $key ) !== $value ) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	/**

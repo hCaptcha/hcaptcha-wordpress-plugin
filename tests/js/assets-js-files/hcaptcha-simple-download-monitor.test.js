@@ -35,6 +35,7 @@ describe( 'hCaptcha Simple Download Monitor', () => {
 		window.removeEventListener( 'pageshow', pageshowHandler );
 		delete window.hCaptchaReset;
 		delete window.hCaptchaFST;
+		delete window.HCaptchaMainObject;
 		document.body.innerHTML = '';
 		jest.restoreAllMocks();
 	} );
@@ -74,5 +75,24 @@ describe( 'hCaptcha Simple Download Monitor', () => {
 
 		expect( window.hCaptchaReset ).not.toHaveBeenCalled();
 		expect( window.hCaptchaFST.getToken ).not.toHaveBeenCalled();
+	} );
+
+	test( 'resumes the first invisible download click once its widget is bound', () => {
+		window.HCaptchaMainObject = { formInteractionEvent: 'hCaptchaFormInteraction' };
+		const item = document.querySelector( '.sdm_download_item' );
+		const link = item.querySelector( 'a.sdm_download' );
+		const click = jest.spyOn( link, 'click' ).mockImplementation( () => {} );
+		item.insertAdjacentHTML( 'afterbegin', '<h-captcha class="h-captcha" data-size="invisible"></h-captcha>' );
+
+		$( link ).triggerHandler( 'click' );
+		$( link ).triggerHandler( 'click' );
+		document.dispatchEvent( new Event( 'hCaptchaAfterBindEvents' ) );
+		expect( click ).not.toHaveBeenCalled();
+
+		item.dataset.hCaptchaId = 'bound';
+		document.dispatchEvent( new Event( 'hCaptchaAfterBindEvents' ) );
+		document.dispatchEvent( new Event( 'hCaptchaAfterBindEvents' ) );
+
+		expect( click ).toHaveBeenCalledTimes( 1 );
 	} );
 } );

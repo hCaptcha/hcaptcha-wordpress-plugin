@@ -59,7 +59,7 @@ class Register extends RegisterBase {
 	 * @return void
 	 */
 	public function add_captcha(): void {
-		if ( ! $this->is_login_action() || ! $this->is_login_url() ) {
+		if ( ! $this->is_login_action() || ( ! did_action( 'login_init' ) && ! $this->is_login_url() ) ) {
 			return;
 		}
 

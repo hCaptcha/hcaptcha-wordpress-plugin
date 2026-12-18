@@ -241,7 +241,7 @@ class CommentTest extends HCaptchaWPTestCase {
 
 		$subject = new Comment();
 
-		self::assertSame( $comment_data, $subject->verify( $comment_data ) );
+		self::assertSame( $comment_data, $this->verify_in( 'wp_ajax_nopriv_wpdAddComment', $subject, $comment_data ) );
 		self::assertFalse( has_filter( 'preprocess_comment', [ $this->wp_discuz, 'validateRecaptcha' ] ) );
 	}
 
@@ -259,24 +259,26 @@ class CommentTest extends HCaptchaWPTestCase {
 		self::assertSame( $comment_data, $subject->verify( $comment_data ) );
 
 		$_POST['action']    = 'wpdAddComment';
-		$_REQUEST['action'] = 'some-action';
+		$_REQUEST['action'] = 'wpdAddComment';
 
 		add_filter( 'wp_doing_ajax', '__return_true' );
 
 		$subject = new Comment();
 
+		// The raw action alone does not select the verifier; the dispatched hook does.
 		self::assertSame( $comment_data, $subject->verify( $comment_data ) );
+		self::assertSame( $comment_data, $this->verify_in( 'wp_ajax_some-action', $subject, $comment_data ) );
 	}
 
 	/**
-	 * Test verify() rejects a missing CAPTCHA for each native AJAX action carrier.
+	 * Test verify() rejects a missing CAPTCHA on every hook that adds a wpDiscuz comment.
 	 *
 	 * @dataProvider dp_test_verify_not_verified
 	 *
-	 * @param string $carrier Action carrier.
+	 * @param string $hook Dispatched hook.
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function test_verify_not_verified( string $carrier ): void {
+	public function test_verify_not_verified( string $hook ): void {
 		$comment_data      = [ 'comment_post_ID' => 5 ];
 		$hcaptcha_response = 'some response';
 		$die_arr           = [];
@@ -286,14 +288,9 @@ class CommentTest extends HCaptchaWPTestCase {
 			[],
 		];
 
-		unset( $_POST['action'], $_GET['action'] );
-		$_REQUEST['action'] = 'wpdAddComment';
-
-		if ( 'post' === $carrier ) {
-			$_POST['action'] = 'wpdAddComment';
-		} elseif ( 'get' === $carrier ) {
-			$_GET['action'] = 'wpdAddComment';
-		}
+		// The wpDiscuz dispatcher trims the action, so a padded one still adds the comment.
+		$_POST['action']    = 'wpdAddComment ';
+		$_REQUEST['action'] = 'wpdAddComment ';
 
 		add_filter( 'wp_doing_ajax', '__return_true' );
 		add_filter( 'preprocess_comment', [ $this->wp_discuz, 'validateRecaptcha' ] );
@@ -314,7 +311,7 @@ class CommentTest extends HCaptchaWPTestCase {
 
 		$subject = new Comment();
 
-		$subject->verify( $comment_data );
+		$this->verify_in( $hook, $subject, $comment_data );
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing
 		self::assertFalse( isset( $_POST['h-captcha-response'], $_POST['g-recaptcha-response'] ) );
@@ -323,15 +320,16 @@ class CommentTest extends HCaptchaWPTestCase {
 	}
 
 	/**
-	 * Native action carriers supported by WordPress AJAX dispatch.
+	 * Hooks that add a wpDiscuz comment.
 	 *
 	 * @return array
 	 */
 	public function dp_test_verify_not_verified(): array {
 		return [
-			'POST action'    => [ 'post' ],
-			'query action'   => [ 'get' ],
-			'REQUEST action' => [ 'request' ],
+			'admin-ajax user'     => [ 'wp_ajax_wpdAddComment' ],
+			'admin-ajax guest'    => [ 'wp_ajax_nopriv_wpdAddComment' ],
+			'wpDiscuz AJAX user'  => [ 'wpdiscuz_wpdAddComment' ],
+			'wpDiscuz AJAX guest' => [ 'wpdiscuz_nopriv_wpdAddComment' ],
 		];
 	}
 
@@ -393,9 +391,35 @@ class CommentTest extends HCaptchaWPTestCase {
 			}
 		);
 
-		( new Comment() )->verify( $comment_data );
+		$this->verify_in( 'wp_ajax_nopriv_wpdAddComment', new Comment(), $comment_data );
 
 		self::assertSame( [ 'Anti-spam check failed.', '', [] ], $die_arr );
+	}
+
+	/**
+	 * Run verify() inside a dispatched hook.
+	 *
+	 * @param string  $hook         Hook name.
+	 * @param Comment $subject      Verifier.
+	 * @param array   $comment_data Comment data.
+	 *
+	 * @return mixed
+	 */
+	private function verify_in( string $hook, Comment $subject, array $comment_data ) {
+		$result   = null;
+		$callback = static function () use ( $subject, $comment_data, &$result ) {
+			$result = $subject->verify( $comment_data );
+		};
+
+		add_action( $hook, $callback );
+
+		try {
+			do_action( $hook ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Third-party hook.
+		} finally {
+			remove_action( $hook, $callback );
+		}
+
+		return $result;
 	}
 
 	/**
@@ -418,7 +442,7 @@ class CommentTest extends HCaptchaWPTestCase {
 			}
 		);
 
-		( new Comment() )->verify( [ 'comment_post_ID' => 0 ] );
+		$this->verify_in( 'wp_ajax_nopriv_wpdAddComment', new Comment(), [ 'comment_post_ID' => 0 ] );
 
 		self::assertSame( [ hcap_get_error_messages()['bad-signature'], '', [] ], $die_arr );
 	}
@@ -492,7 +516,7 @@ class CommentTest extends HCaptchaWPTestCase {
 			'comment_author_email' => $email,
 		];
 
-		$result = ( new Comment() )->verify( $data );
+		$result = $this->verify_in( 'wp_ajax_nopriv_wpdAddComment', new Comment(), $data );
 
 		self::assertSame( $blocked ? hcap_get_error_messages()['disposable-email'] : '', $die_message );
 		if ( ! $blocked ) {

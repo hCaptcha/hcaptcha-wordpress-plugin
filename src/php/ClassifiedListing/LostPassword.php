@@ -35,7 +35,7 @@ class LostPassword extends LostPasswordBase {
 	protected const POST_KEY = 'rtcl-lost-password';
 
 	/**
-	 * $_POST value to check.
+	 * The submit button value is translated and must not identify the form.
 	 */
-	protected const POST_VALUE = 'Reset Password';
+	protected const POST_VALUE = null;
 }

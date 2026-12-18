@@ -239,7 +239,7 @@ class Tools extends PluginSettingsBase {
 			<fieldset>
 				<label for="include_keys">
 					<input id="include_keys" name="include_keys" type="checkbox" value="on">
-					<?php esc_html_e( 'Include site and secret keys', 'hcaptcha-for-forms-and-more' ); ?>
+					<?php esc_html_e( 'Include site, secret, and MaxMind license keys', 'hcaptcha-for-forms-and-more' ); ?>
 				</label>
 			</fieldset>
 			<p class="export-notice">
@@ -270,7 +270,7 @@ class Tools extends PluginSettingsBase {
 			<fieldset>
 				<label for="include_keys_import">
 					<input id="include_keys_import" name="include_keys_import" type="checkbox" value="on">
-					<?php esc_html_e( 'Include site and secret keys', 'hcaptcha-for-forms-and-more' ); ?>
+					<?php esc_html_e( 'Include site, secret, and MaxMind license keys, the mode, and Enterprise hosts', 'hcaptcha-for-forms-and-more' ); ?>
 				</label>
 			</fieldset>
 			<p class="import-notice">

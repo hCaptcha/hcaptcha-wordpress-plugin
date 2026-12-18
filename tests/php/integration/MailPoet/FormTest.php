@@ -15,6 +15,7 @@ namespace HCaptcha\Tests\Integration\MailPoet;
 use HCaptcha\Helpers\API as HCaptchaAPI;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\MailPoet\Form;
+use HCaptcha\NativeCaptcha\MailPoet as NativeMailPoet;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use MailPoet\API\JSON\API;
 use MailPoet\API\JSON\ErrorResponse;
@@ -23,9 +24,11 @@ use MailPoet\DI\ContainerWrapper;
 use MailPoet\Entities\FormEntity;
 use MailPoet\Form\FormsRepository;
 use MailPoet\Form\Util\FieldNameObfuscator;
+use MailPoet\Settings\SettingsController;
 use Mockery;
 use ReflectionClass;
 use ReflectionMethod;
+use ReflectionProperty;
 
 /**
  * Test Form class.
@@ -33,6 +36,165 @@ use ReflectionMethod;
  * @group mailpoet
  */
 class FormTest extends HCaptchaPluginWPTestCase {
+	/**
+	 * MailPoet's native provider is hidden only in the request-local settings cache.
+	 */
+	public function test_native_captcha_is_masked_in_memory(): void {
+		$settings = ContainerWrapper::getInstance()->get( SettingsController::class );
+		$settings->get( 'captcha' );
+		$property = new ReflectionProperty( SettingsController::class, 'settings' );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$property->setAccessible( true );
+		}
+		$original         = $property->getValue( $settings );
+		$cache            = $original;
+		$cache['captcha'] = [ 'type' => 'recaptcha' ];
+		$property->setValue( $settings, $cache );
+		hcaptcha()->settings()->set( 'mailpoet_status', [ 'form' ] );
+
+		try {
+			( new NativeMailPoet() )->mask_frontend();
+			self::assertSame( 'hcaptcha-managed', $settings->get( 'captcha.type' ) );
+		} finally {
+			$property->setValue( $settings, $original );
+		}
+	}
+
+	/**
+	 * A native admin-post subscription that hCaptcha verifies is masked.
+	 *
+	 * @return void
+	 */
+	public function test_mask_verified_admin_post_submission(): void {
+		$this->prepare_admin_post_request();
+		$this->prepare_widget_id( 1 );
+
+		self::assertSame( 'hcaptcha-managed', $this->get_captcha_type_after_mask() );
+	}
+
+	/**
+	 * Admin-post requests that the verifier skips keep MailPoet's own CAPTCHA.
+	 *
+	 * Older MailPoet versions route these shapes to Subscribers::subscribe() too.
+	 *
+	 * @param array $fields Fields that change the native request shape.
+	 *
+	 * @return void
+	 * @dataProvider dp_test_keep_native_captcha_on_unverified_admin_post
+	 */
+	public function test_keep_native_captcha_on_unverified_admin_post( array $fields ): void {
+		$this->prepare_admin_post_request();
+		$this->prepare_widget_id( 1 );
+
+		foreach ( $fields as $name => $value ) {
+			if ( null === $value ) {
+				unset( $_POST[ $name ], $_REQUEST[ $name ] );
+				continue;
+			}
+
+			$_POST[ $name ]    = $value;
+			$_REQUEST[ $name ] = $value;
+		}
+
+		self::assertSame( 'recaptcha', $this->get_captcha_type_after_mask() );
+	}
+
+	/**
+	 * Data provider for test_keep_native_captcha_on_unverified_admin_post().
+	 *
+	 * @return array
+	 */
+	public function dp_test_keep_native_captcha_on_unverified_admin_post(): array {
+		return [
+			'capitalized endpoint' => [ [ 'endpoint' => 'Subscribers' ] ],
+			'missing token'        => [ [ 'token' => null ] ],
+			'array form id'        => [ [ 'data' => [ 'form_id' => [ '1' ] ] ] ],
+		];
+	}
+
+	/**
+	 * A subscription AJAX request that hCaptcha verifies is masked.
+	 *
+	 * @return void
+	 */
+	public function test_mask_verified_ajax_submission(): void {
+		$this->prepare_ajax_request( 'subscribe' );
+		$this->prepare_widget_id( 1 );
+
+		self::assertSame( 'hcaptcha-managed', $this->get_captcha_type_after_mask( 'mailpoet_api_setup' ) );
+	}
+
+	/**
+	 * AJAX requests that the verifier skips keep MailPoet's own CAPTCHA.
+	 *
+	 * @return void
+	 */
+	public function test_keep_native_captcha_on_unverified_ajax(): void {
+		$this->prepare_ajax_request( 'Subscribe' );
+		$this->prepare_widget_id( 1 );
+
+		self::assertSame( 'recaptcha', $this->get_captcha_type_after_mask( 'mailpoet_api_setup' ) );
+	}
+
+	/**
+	 * Run the submission mask on a MailPoet settings cache with a native provider.
+	 *
+	 * @param string $hook Hook that runs the mask.
+	 *
+	 * @return string|null CAPTCHA type MailPoet reads after the mask.
+	 */
+	private function get_captcha_type_after_mask( string $hook = 'admin_post_nopriv_mailpoet_subscription_form' ): ?string {
+		$settings = ContainerWrapper::getInstance()->get( SettingsController::class );
+		$settings->get( 'captcha' );
+		$property = new ReflectionProperty( SettingsController::class, 'settings' );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$property->setAccessible( true );
+		}
+		$original         = $property->getValue( $settings );
+		$cache            = $original;
+		$cache['captcha'] = [ 'type' => 'recaptcha' ];
+		$property->setValue( $settings, $cache );
+		hcaptcha()->settings()->set( 'mailpoet_status', [ 'form' ] );
+
+		$subject = new NativeMailPoet();
+
+		remove_all_actions( $hook );
+		add_action( $hook, [ $subject, 'mask_submission' ] );
+
+		try {
+			do_action( $hook );
+
+			return $settings->get( 'captcha.type' );
+		} finally {
+			$property->setValue( $settings, $original );
+		}
+	}
+
+	/**
+	 * Prepare a MailPoet subscription AJAX request.
+	 *
+	 * @param string $method Requested endpoint method.
+	 *
+	 * @return void
+	 */
+	private function prepare_ajax_request( string $method ): void {
+		$this->set_request_method( 'POST' );
+		$_REQUEST['action'] = 'mailpoet';
+
+		$payload = [
+			'api_version' => 'v1',
+			'endpoint'    => 'subscribers',
+			'method'      => $method,
+			'token'       => 'mailpoet-token',
+			'data'        => [ 'form_id' => '1' ],
+		];
+
+		foreach ( $payload as $name => $value ) {
+			$_POST[ $name ]    = $value;
+			$_REQUEST[ $name ] = $value;
+		}
+	}
+
 	/**
 	 * Request method before an admin-post test changes it.
 	 *
@@ -91,11 +253,12 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
-	 * Test a form persisted and rendered by the live MailPoet plugin.
+	 * Persist a MailPoet subscription form for the requested placements.
 	 *
-	 * @return void
+	 * @param array $placement MailPoet placement settings.
+	 * @return FormEntity
 	 */
-	public function test_live_mailpoet_form(): void {
+	private function create_mailpoet_form( array $placement = [] ): FormEntity {
 		$repository = ContainerWrapper::getInstance()->get( FormsRepository::class );
 		$form       = new FormEntity( 'hCaptcha integration form' );
 
@@ -127,6 +290,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 				'success_message'      => 'Subscribed',
 				'segments'             => [],
 				'segments_selected_by' => 'admin',
+				'form_placement'       => $placement,
 			]
 		);
 		$form->setStyles( '' );
@@ -134,7 +298,18 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		$repository->persist( $form );
 		$repository->flush();
 
+		return $form;
+	}
+
+	/**
+	 * Test a form persisted and rendered by the live MailPoet plugin.
+	 */
+	public function test_live_mailpoet_form(): void {
+		$form = $this->create_mailpoet_form();
 		new Form();
+
+		$widget = do_shortcode( '[mailpoet_form id="' . $form->getId() . '"]' );
+		self::assertSame( 1, substr_count( $widget, '<h-captcha' ) );
 
 		$output      = apply_filters( 'the_content', '[mailpoet_form id="' . $form->getId() . '"]' );
 		$plugin_file = wp_normalize_path( ( new ReflectionClass( FormsRepository::class ) )->getFileName() );
@@ -144,8 +319,48 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		self::assertTrue( shortcode_exists( 'mailpoet_form' ) );
 		self::assertStringContainsString( 'class="mailpoet_form ', $output );
 		self::assertStringContainsString( 'value="Subscribe"', $output );
-		self::assertStringContainsString( '<h-captcha', $output );
+		self::assertSame( 1, substr_count( $output, '<h-captcha' ) );
 		self::assertStringContainsString( 'name="hcaptcha_mailpoet_nonce"', $output );
+	}
+
+	/**
+	 * MailPoet can print a popup in the footer without passing it through the content filter.
+	 */
+	public function test_live_mailpoet_footer_popup(): void {
+		global $wp_scripts, $wp_styles;
+
+		$form = $this->create_mailpoet_form(
+			[
+				'popup' => [
+					'enabled'  => '1',
+					'homepage' => '1',
+				],
+			]
+		);
+		$this->go_to( home_url( '/' ) );
+		new Form();
+
+		// Printing a page footer marks queued assets as done for the rest of the request.
+		$previous_scripts = $wp_scripts;
+		$previous_styles  = $wp_styles;
+		ob_start();
+		try {
+			// phpcs:disable WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolate the page's asset registries.
+			$wp_scripts = null;
+			$wp_styles  = null;
+			wp_enqueue_scripts();
+			wp_footer();
+
+			$output = (string) ob_get_contents();
+			self::assertStringContainsString( 'id="mp_form_popup' . $form->getId() . '"', $output );
+			self::assertSame( 1, substr_count( $output, 'name="hcaptcha_mailpoet_nonce"' ) );
+			self::assertTrue( wp_script_is( 'hcaptcha-mailpoet', 'done' ) );
+		} finally {
+			ob_end_clean();
+			$wp_scripts = $previous_scripts;
+			$wp_styles  = $previous_styles;
+			// phpcs:enable WordPress.WP.GlobalVariablesOverride.Prohibited
+		}
 	}
 
 	/**
@@ -207,10 +422,28 @@ HTML;
 		];
 		$hcaptcha = $this->get_hcap_form( $args );
 
-		$content  = str_replace( $placeholder, '', $template );
-		$expected = str_replace( $placeholder, $hcaptcha, $template );
+		$search   = '<form role="search"><input name="q"><input type="submit" value="Search"></form>';
+		$content  = $search . str_replace( $placeholder, '', $template ) . $search;
+		$expected = $search . str_replace( $placeholder, $hcaptcha, $template ) . $search;
 
 		self::assertSame( $expected, $subject->the_content_filter( $content ) );
+		self::assertSame( $expected, $subject->the_content_filter( $expected ) );
+	}
+
+	/**
+	 * Leave form samples in scripts and comments intact, and accept a customized subscription button.
+	 */
+	public function test_only_changes_rendered_subscription_forms(): void {
+		$subject = new Form();
+		$fields  = '<input value="9" name="data[form_id]"><button type="submit">Join</button>';
+		$form    = '<form class="mailpoet_form">' . $fields . '</form>';
+		$samples = '<script type="text/html">' . $form . '</script><!--' . $form . '--><form>' . $fields . '</form>';
+
+		$output = $subject->the_content_filter( $samples . $form );
+
+		self::assertStringStartsWith( $samples, $output );
+		self::assertSame( 1, substr_count( $output, 'name="hcaptcha_mailpoet_nonce"' ) );
+		self::assertStringEndsWith( '<button type="submit">Join</button></form>', $output );
 	}
 
 	/**

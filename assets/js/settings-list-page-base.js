@@ -25,7 +25,9 @@ const settingsListPagePage = ( function() {
 	const wrapper = document.getElementById( 'hcaptcha-options' );
 	const filterForm = document.querySelector( '.hcaptcha-filter' );
 	const filterBtn = document.getElementById( 'hcaptcha-datepicker-popover-button' );
-	const defaultChoice = filterForm.querySelector( 'input[type="radio"][data-default]' );
+	const popover = filterBtn.nextElementSibling;
+	const appliedChoice = filterForm.querySelector( 'input[type="radio"]:checked' );
+	let appliedLabel;
 
 	function bindEvents() {
 		document.addEventListener( 'click', onClickOutside );
@@ -35,7 +37,7 @@ const settingsListPagePage = ( function() {
 		} );
 		wrapper.querySelector( '[type="reset"]' ).addEventListener( 'click', onResetDatepicker );
 		wrapper.addEventListener( 'submit', onSubmitDatepicker );
-		wrapper.querySelector( '#current-page-selector' ).addEventListener( 'keydown', onPageNumberEnter );
+		wrapper.querySelector( '#current-page-selector' )?.addEventListener( 'keydown', onPageNumberEnter );
 	}
 
 	function onSubmitDatepicker( event ) {
@@ -75,20 +77,13 @@ const settingsListPagePage = ( function() {
 		event.preventDefault();
 		event.stopPropagation();
 
-		const selectorElement = event.target.nextElementSibling;
-
-		// Toggle the visibility of the matched element.
-		if ( selectorElement.style.display === 'none' || selectorElement.style.display === '' ) {
-			selectorElement.style.display = 'block';
-		} else {
-			selectorElement.style.display = 'none';
+		if ( popover.style.display === 'block' ) {
+			discardDateChanges();
+			return;
 		}
 
-		// When the dropdown is open, aria-expanded="true".
-		selectorElement.setAttribute(
-			'aria-expanded',
-			selectorElement.style.display === 'block' ? 'true' : 'false',
-		);
+		popover.style.display = 'block';
+		popover.setAttribute( 'aria-expanded', 'true' );
 	}
 
 	function onPageNumberEnter( event ) {
@@ -119,14 +114,8 @@ const settingsListPagePage = ( function() {
 	}
 
 	function onClickOutside( event ) {
-		/**
-		 * @type {HTMLElement}
-		 */
-		const selector = document.querySelector( '.hcaptcha-datepicker-popover' );
-
-		// Check if the click is outside the target element.
-		if ( ! selector.contains( event.target ) ) {
-			selector.style.display = 'none'; // hide the element
+		if ( popover.style.display === 'block' && ! popover.contains( event.target ) ) {
+			discardDateChanges();
 		}
 	}
 
@@ -140,17 +129,15 @@ const settingsListPagePage = ( function() {
 
 	function onResetDatepicker( event ) {
 		event.preventDefault();
+		discardDateChanges();
+	}
 
-		// Return the form to its original state.
-		// filterForm.reset();
-
-		// Remove the popover from the view.
-		// When the dropdown is closed, aria-expended="false".
-		// hideElement( filterBtn.nextElementSibling );
-
-		defaultChoice.checked = true;
-
-		onUpdateDatepicker();
+	function discardDateChanges() {
+		hideElement( popover );
+		appliedChoice.checked = true;
+		selectDatepickerChoice( appliedChoice.parentElement );
+		flatPickerObj.setDate( datepicker.dataset.appliedDate );
+		filterBtn.textContent = appliedLabel;
 	}
 
 	// eslint-disable-next-line no-unused-vars
@@ -176,7 +163,8 @@ const settingsListPagePage = ( function() {
 
 		selectDatepickerChoice( parent );
 
-		if ( Array.isArray( dates ) && dates.length === 2 ) {
+		// Flatpickr collapses a range with identical endpoints to one date.
+		if ( dates.length === 2 || ( isCustomDates && dates.length === 1 && dates[ 0 ] ) ) {
 			// Sets the current selected date(s).
 			flatPickerObj.setDate( dates );
 
@@ -220,6 +208,9 @@ const settingsListPagePage = ( function() {
 
 		// Determine if a custom date range was provided or selected.
 		onUpdateDatepicker( {}, customInput.checked );
+		// The displayed table keeps this period until Apply navigates to a new report.
+		datepicker.dataset.appliedDate = datepicker.value;
+		appliedLabel = filterBtn.textContent;
 	}
 
 	/**

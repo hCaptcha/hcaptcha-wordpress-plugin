@@ -50,7 +50,7 @@ class LostPassword extends LostPasswordBase {
 	 * @return void
 	 */
 	public function verify( $errors, $user = null ): void {
-		if ( ! $this->is_login_url() || ! $this->is_lost_password_action() ) {
+		if ( ! $this->is_native_recovery_request() || ! $this->is_lost_password_action() ) {
 			return;
 		}
 
@@ -63,7 +63,7 @@ class LostPassword extends LostPasswordBase {
 	 * @return bool
 	 */
 	protected function can_handle_request(): bool {
-		return $this->is_login_url() && $this->is_lost_password_action() && parent::can_handle_request();
+		return $this->is_native_recovery_request() && $this->is_lost_password_action() && parent::can_handle_request();
 	}
 
 	/**
@@ -72,10 +72,23 @@ class LostPassword extends LostPasswordBase {
 	 * @return void
 	 */
 	public function add_captcha(): void {
-		if ( ! $this->is_login_url() || ! $this->is_lost_password_action() ) {
+		if ( ! $this->is_native_recovery_request() || ! $this->is_lost_password_action() ) {
 			return;
 		}
 
 		parent::add_captcha();
+	}
+
+	/**
+	 * Whether WordPress is handling its own lost-password form.
+	 *
+	 * @return bool
+	 */
+	private function is_native_recovery_request(): bool {
+		return $this->is_login_url() ||
+			(
+				did_action( 'login_init' ) &&
+				( did_action( 'login_form_lostpassword' ) || did_action( 'login_form_retrievepassword' ) )
+			);
 	}
 }

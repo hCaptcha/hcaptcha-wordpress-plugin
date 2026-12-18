@@ -843,6 +843,38 @@ class WhatsNew extends NotificationsBase {
 	}
 
 	/**
+	 * What's New 5.6.0 content.
+	 *
+	 * @return void
+	 * @noinspection HtmlUnknownTarget
+	 * @noinspection PhpUnused
+	 */
+	protected function whats_new_5_6_0(): void {
+		$urls = $this->prepare_urls();
+
+		$block_atomic_form = [
+			'type'    => 'left',
+			'badge'   => __( 'New Feature', 'hcaptcha-for-forms-and-more' ),
+			'title'   => __( 'hCaptcha for Elementor Atomic Forms', 'hcaptcha-for-forms-and-more' ),
+			'message' => sprintf(
+				'<p>%1$s</p><p>%2$s</p>',
+				__( 'Add the hCaptcha element from the Atomic Form widgets and see its preview directly in the Elementor editor.', 'hcaptcha-for-forms-and-more' ),
+				__( 'Enable Form and Atomic Form in the Elementor Pro integration, then add hCaptcha to each form you want to protect.', 'hcaptcha-for-forms-and-more' )
+			),
+			'button'  => [
+				'url'  => $urls['integrations'],
+				'text' => __( 'Open Integrations', 'hcaptcha-for-forms-and-more' ),
+			],
+			'image'   => [
+				'url'      => $urls['elementor_atomic_img'],
+				'lightbox' => true,
+			],
+		];
+
+		$this->show_block( $block_atomic_form );
+	}
+
+	/**
 	 * Show block.
 	 *
 	 * @param array $block Block.

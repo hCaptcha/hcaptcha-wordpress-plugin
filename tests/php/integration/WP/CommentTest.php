@@ -141,6 +141,25 @@ class CommentTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Every path that WordPress matches to the comments route is verified.
+	 *
+	 * @return void
+	 */
+	public function test_rest_comment_verifier_matches_route_like_wordpress(): void {
+		$subject = new Comment();
+		$post_id = $this->factory()->post->create( [ 'comment_status' => 'open' ] );
+
+		foreach ( [ '/wp/v2/Comments', "/wp/v2/comments\n" ] as $route ) {
+			$result = $subject->verify_rest_comment( [ 'comment_post_ID' => $post_id ], new WP_REST_Request( 'POST', $route ) );
+
+			self::assertInstanceOf( WP_Error::class, $result, $route );
+			self::assertSame( 'invalid_hcaptcha', $result->get_error_code(), $route );
+		}
+
+		self::assertSame( [], $subject->verify_rest_comment( [], new WP_REST_Request( 'POST', '/wp/v2/comments/5' ) ) );
+	}
+
+	/**
 	 * A matching REST challenge permits comment creation from JSON input.
 	 *
 	 * @return void

@@ -35,6 +35,22 @@ class LostPasswordTest extends HCaptchaPluginWPTestCase {
 	protected static array $plugin_silent_activation = [ 'tutor/tutor.php' ];
 
 	/**
+	 * Accept deprecations from Tutor's template when the test theme has no header or footer.
+	 *
+	 * @return void
+	 * @noinspection ReturnTypeCanBeDeclaredInspection
+	 */
+	public function assert_post_conditions() {
+		foreach ( [ 'Theme without header.php', 'Theme without footer.php' ] as $deprecated ) {
+			if ( isset( $this->caught_deprecated[ $deprecated ] ) ) {
+				$this->setExpectedDeprecated( $deprecated );
+			}
+		}
+
+		parent::assert_post_conditions();
+	}
+
+	/**
 	 * Set up the test.
 	 *
 	 * @return void

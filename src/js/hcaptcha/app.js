@@ -4,6 +4,8 @@
  * @file HCaptcha Application.
  */
 
+/* global hcaptcha */
+
 import HCaptcha from './hcaptcha';
 import HCaptchaCustomElement from './hcaptcha-custom-element';
 import FormInteraction from './form-interaction';
@@ -12,12 +14,11 @@ import ReadyGate from './ready-gate';
 if ( ! window.hCaptcha ) {
 	const hCaptcha = new HCaptcha();
 	const readyGate = new ReadyGate();
+	const cf7AppsWidgetIds = new WeakMap();
 
 	window.hCaptcha = hCaptcha;
 
-	window.hCaptchaGetWidgetId = ( el ) => {
-		hCaptcha.getWidgetId( el );
-	};
+	window.hCaptchaGetWidgetId = ( el ) => hCaptcha.getWidgetId( el );
 
 	window.hCaptchaReset = ( el ) => {
 		hCaptcha.reset( el );
@@ -26,10 +27,31 @@ if ( ! window.hCaptcha ) {
 	window.hCaptchaBindEvents = ( el ) => {
 		readyGate.runWhenReady( () => {
 			document.dispatchEvent( new CustomEvent( 'hCaptchaBeforeBindEvents' ) );
-			hCaptcha.bindEvents( el );
+
+			if ( el instanceof HTMLElement && el.hasAttribute( 'data-hcap-cf7apps' ) ) {
+				if ( el.isConnected && ! cf7AppsWidgetIds.has( el ) ) {
+					const { sitekey, size, theme, lang } = el.dataset;
+					cf7AppsWidgetIds.set( el, hcaptcha.render( el, { sitekey, size, theme, hl: lang } ) );
+				}
+			} else {
+				hCaptcha.bindEvents( el );
+			}
+
 			document.dispatchEvent( new CustomEvent( 'hCaptchaAfterBindEvents' ) );
 		} );
 	};
+
+	document.addEventListener( 'wpcf7submit', ( event ) => {
+		if ( ! ( event.target instanceof Element ) ) {
+			return;
+		}
+
+		event.target.querySelectorAll( '[data-hcap-cf7apps]' ).forEach( ( widget ) => {
+			if ( cf7AppsWidgetIds.has( widget ) ) {
+				hcaptcha.reset( cf7AppsWidgetIds.get( widget ) );
+			}
+		} );
+	} );
 
 	window.hCaptchaSubmit = () => {
 		hCaptcha.submit();

@@ -319,6 +319,10 @@ class LostPasswordTest extends HCaptchaPluginWPTestCase {
 		$attempts = 0;
 		$stop     = static function () use ( &$attempts ): void {
 			self::assertTrue( doing_action( 'edd_user_lost_password' ) );
+			self::assertSame(
+				LostPassword::class,
+				apply_filters( 'hcap_lost_password_request_owner', '', HCaptcha::decode_id_info()['id'] )
+			);
 			++$attempts;
 			throw new RuntimeException( esc_html( self::BOUNDARY ) );
 		};

@@ -234,6 +234,8 @@ class BaseTest extends HCaptchaPluginWPTestCase {
 	 */
 	public function test_final_paypal_donation_consumes_verified_proof(): void {
 		$response = 'final-proof-' . wp_generate_password( 16, false );
+		hcaptcha()->settings()->set( 'give_wp_status', [ 'form' ] );
+		$this->set_protected_property( hcaptcha(), 'supported_forms', null );
 		$this->prepare_verify_post( 'hcaptcha_give_wp_form_nonce', 'hcaptcha_give_wp_form' );
 		$this->prepare_widget_id( 42 );
 		$_POST['h-captcha-response'] = $response;
@@ -347,7 +349,13 @@ class BaseTest extends HCaptchaPluginWPTestCase {
 
 		try {
 			self::assertTrue( PayPalGrant::issue( $response, $binding, [ 'success' => true ] ) );
-			self::assertSame( [], $this->capture_paypal_order_error( $subject ) );
+			self::assertSame(
+				[
+					'success' => false,
+					'data'    => [ 'error' => hcap_get_error_messages()['fail'] ],
+				],
+				$this->capture_paypal_order_error( $subject )
+			);
 			self::assertSame( [ 'success' => true ], PayPalGrant::redeem( $response, $binding ) );
 		} finally {
 			PayPalGrant::redeem( $response, $binding );
@@ -793,6 +801,55 @@ class BaseTest extends HCaptchaPluginWPTestCase {
 		$subject->verify( true );
 
 		self::assertEmpty( give_get_errors() );
+	}
+
+	/**
+	 * Stop both legacy donor login branches before GiveWP can authenticate.
+	 *
+	 * @param bool $explicit Whether the donor used the login button.
+	 * @param bool $valid    Whether hCaptcha accepted the proof.
+	 *
+	 * @dataProvider dp_donor_login
+	 */
+	public function test_donor_login( bool $explicit, bool $valid ): void {
+		$this->prepare_verify_post( 'hcaptcha_give_wp_form_nonce', 'hcaptcha_give_wp_form', $valid );
+		$this->prepare_widget_id( 42 );
+		$_POST['give-form-id'] = 42;
+
+		if ( $explicit ) {
+			$_POST['give_login_submit'] = '1';
+		} else {
+			$_POST['give-purchase-var'] = 'needs-to-login';
+		}
+
+		$handler = static function (): callable {
+			return static function ( $message, $title, $args ): void {
+				throw new Exception( esc_html( $message ), (int) $args['response'] );
+			};
+		};
+		add_filter( 'wp_die_handler', $handler );
+		give_clear_errors();
+
+		try {
+			( new Form() )->verify();
+			self::assertTrue( $valid );
+		} catch ( Exception $exception ) {
+			self::assertFalse( $valid );
+			self::assertSame( 403, $exception->getCode() );
+			self::assertArrayHasKey( 'invalid_hcaptcha', give_get_errors() );
+		} finally {
+			remove_filter( 'wp_die_handler', $handler );
+		}
+	}
+
+	/** Legacy donation login forms and verification outcomes. */
+	public function dp_donor_login(): array {
+		return [
+			'fallback rejected' => [ false, false ],
+			'fallback accepted' => [ false, true ],
+			'button rejected'   => [ true, false ],
+			'button accepted'   => [ true, true ],
+		];
 	}
 
 	/**
@@ -1316,6 +1373,13 @@ class BaseTest extends HCaptchaPluginWPTestCase {
 			remove_filter( 'wp_die_ajax_handler', $die_handler );
 		}
 
-		return json_decode( $output, true ) ?? [];
+		if ( '' === $output ) {
+			return [];
+		}
+
+		$result = json_decode( $output, true );
+		self::assertIsArray( $result, $output );
+
+		return $result;
 	}
 }

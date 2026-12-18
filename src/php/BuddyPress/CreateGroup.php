@@ -15,6 +15,8 @@ use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Helpers\Request;
+use WP_Error;
+use WP_REST_Request;
 
 /**
  * Class Create Group.
@@ -46,6 +48,7 @@ class CreateGroup {
 	private function init_hooks(): void {
 		add_action( 'bp_after_group_details_creation_step', [ $this, 'add_captcha' ] );
 		add_action( 'groups_group_before_save', [ $this, 'verify' ] );
+		add_filter( 'bp_rest_groups_create_item_permissions_check', [ $this, 'verify_rest' ], 10, 2 );
 		add_action( 'wp_head', [ $this, 'print_inline_styles' ], 20 );
 	}
 
@@ -96,6 +99,38 @@ class CreateGroup {
 		}
 
 		return true;
+	}
+
+	/**
+	 * Verify a BuddyPress REST group before it is created.
+	 *
+	 * @param bool|WP_Error   $permission Previous permission result.
+	 * @param WP_REST_Request $request    Group creation request.
+	 *
+	 * @return bool|WP_Error
+	 */
+	public function verify_rest( $permission, WP_REST_Request $request ) {
+		if ( true !== $permission ) {
+			return $permission;
+		}
+
+		$post_data = $request->get_params();
+		$entry     = EntryData::with_emails(
+			[
+				'data'               => EntryData::from_array(
+					$post_data,
+					[
+						'name'        => 'name',
+						'description' => 'description',
+					]
+				),
+				'h-captcha-response' => is_string( $post_data['h-captcha-response'] ?? null ) ? $post_data['h-captcha-response'] : '',
+			],
+			[]
+		);
+		$error     = API::verify_post_data( self::NAME, self::ACTION, $post_data, $this->get_expected_id(), $entry );
+
+		return null === $error ? true : new WP_Error( 'hcaptcha_bp_rest_group', $error, [ 'status' => 400 ] );
 	}
 
 	/**

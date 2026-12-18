@@ -10,8 +10,8 @@
  * Plugin Name:          hCaptcha for WP
  * Plugin URI:           https://www.hcaptcha.com/
  * Description:          hCaptcha keeps out bots and spam while putting privacy first. It is a drop-in replacement for reCAPTCHA.
- * Version:              5.5.0
- * Requires at least:    6.0
+ * Version:              5.6.0
+ * Requires at least:    6.1
  * Requires PHP:         7.4
  * Author:               hCaptcha
  * Author URI:           https://www.hcaptcha.com/
@@ -21,7 +21,7 @@
  * Domain Path:          /languages/
  *
  * WC requires at least: 3.0
- * WC tested up to:      11.1
+ * WC tested up to:      11.3
  */
 
 // phpcs:ignore Generic.Commenting.DocComment.MissingShort
@@ -39,7 +39,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * Plugin version.
  */
-const HCAPTCHA_VERSION = '5.5.0';
+const HCAPTCHA_VERSION = '5.6.0';
 
 /**
  * Path to the plugin dir.

@@ -99,6 +99,7 @@ abstract class NotificationsBase {
 			$urls['anti_spam_checks']        = $urls['anti_spam_page'] . '#antispam_1';
 			$urls['anti_spam_checks_img']    = HCAPTCHA_URL . '/assets/images/smarter-anti-spam-checks.png';
 			$urls['rest_api_protection_img'] = HCAPTCHA_URL . '/assets/images/rest-api-protection.png';
+			$urls['elementor_atomic_img']    = HCAPTCHA_URL . '/assets/images/elementor-atomic-form-whats-new.png';
 		}
 
 		return $urls;

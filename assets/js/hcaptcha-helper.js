@@ -1,13 +1,15 @@
 /* global jQuery */
 
+// noinspection JSUnresolvedReference
+
 /**
  * Normalize a possibly jQuery-wrapped node to a plain DOM Element.
  *
  * @private
  *
- * @param {*} nodeOrJQ
+ * @param {Element|Document|jQuery|Array<Element>|null} nodeOrJQ
  *
- * @return {HTMLElement} Returns a DOM Element (or document) representing the root for queries.
+ * @return {Element|Document} Returns a DOM Element (or document) representing the root for queries.
  */
 function asElement( nodeOrJQ ) {
 	if ( ! nodeOrJQ ) {
@@ -37,10 +39,8 @@ function getElementValue( el ) {
 	}
 
 	// Prefer value property when available (input, select, textarea)
-	const anyEl = /** @type {any} */ ( el );
-
-	if ( 'value' in anyEl ) {
-		return String( anyEl.value ?? '' );
+	if ( 'value' in el ) {
+		return String( el.value ?? '' );
 	}
 
 	return String( el.getAttribute( 'value' ) ?? '' );

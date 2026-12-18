@@ -43,7 +43,6 @@ class LostPasswordTest extends HCaptchaWPTestCase {
 			$_POST['action'],
 			$GLOBALS['mockery'][ 'alias:' . Plugin::class ]
 		);
-		delete_transient( AutoVerify::TRANSIENT );
 
 		parent::tearDown();
 	}
@@ -224,6 +223,9 @@ class LostPasswordTest extends HCaptchaWPTestCase {
 	public function test_verify_skips_bbpress_owner(): void {
 		$validation_error = new WP_Error( 'some error' );
 		$expected         = clone $validation_error;
+
+		// The bbPress lost password form posts to wp-login.php.
+		$GLOBALS['pagenow'] = 'wp-login.php'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
 
 		$this->prepare_lost_password_request();
 		$this->prepare_widget_id(
@@ -450,6 +452,67 @@ class LostPasswordTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Native recovery remains protected when the request URI has another spelling.
+	 *
+	 * @param string $request_uri Request URI.
+	 * @param string $action      Recovery action.
+	 *
+	 * @dataProvider dp_noncanonical_login_request
+	 * @noinspection PhpArrayIndexImmediatelyRewrittenInspection
+	 */
+	public function test_native_recovery_with_noncanonical_login_request( string $request_uri, string $action ): void {
+		$user_id = $this->factory()->user->create();
+		$user    = get_userdata( $user_id );
+		$mailed  = false;
+
+		wp_set_current_user( 0 );
+		$this->prepare_lost_password_request( $action );
+		$_SERVER['REQUEST_URI'] = $request_uri;
+		$_POST['user_login']    = $user->user_login;
+
+		$mail_filter = static function () use ( &$mailed ): bool {
+			$mailed = true;
+
+			return true;
+		};
+		add_filter( 'pre_wp_mail', $mail_filter );
+
+		$previous_actions = $GLOBALS['wp_actions'];
+		// phpcs:disable WordPress.WP.GlobalVariablesOverride.Prohibited
+		$GLOBALS['wp_actions']['login_init']              = 1;
+		$GLOBALS['wp_actions'][ 'login_form_' . $action ] = 1;
+		// phpcs:enable WordPress.WP.GlobalVariablesOverride.Prohibited
+
+		try {
+			new LostPassword();
+			$result = retrieve_password( $user->user_login );
+		} finally {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+			$GLOBALS['wp_actions'] = $previous_actions;
+			remove_filter( 'pre_wp_mail', $mail_filter );
+		}
+
+		$this->assertWPError( $result );
+		self::assertContains( 'bad-signature', $result->get_error_codes() );
+		self::assertFalse( $mailed );
+		self::assertSame( '', get_userdata( $user_id )->user_activation_key );
+	}
+
+	/**
+	 * Noncanonical URIs that can resolve to the native login script.
+	 *
+	 * @return array
+	 */
+	public function dp_noncanonical_login_request(): array {
+		return [
+			'double slash, lostpassword'     => [ '//wp-login.php?action=lostpassword', 'lostpassword' ],
+			'encoded dot, lostpassword'      => [ '/wp-login%2ephp?action=lostpassword', 'lostpassword' ],
+			'double slash, retrievepassword' => [ '//wp-login.php?action=retrievepassword', 'retrievepassword' ],
+			'encoded dot, retrievepassword'  => [ '/wp-login%2ephp?action=retrievepassword', 'retrievepassword' ],
+		];
+	}
+
+	/**
 	 * Native recovery checks the resolved account email before sending a reset link.
 	 *
 	 * @param bool $blocked Whether the account email is disposable.
@@ -580,6 +643,26 @@ class LostPasswordTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Test get_login_url() when AIOS renames the WordPress login URL.
+	 */
+	public function test_get_login_url_with_aios(): void {
+		$filter = static function ( $url ) {
+			return false !== strpos( $url, 'wp-login.php' ) ? home_url( '/aios-login/' ) : $url;
+		};
+
+		add_filter( 'site_url', $filter );
+
+		try {
+			$subject = Mockery::mock( LostPassword::class )->makePartial();
+			$subject->shouldAllowMockingProtectedMethods();
+
+			self::assertSame( '/aios-login/', $subject->get_login_url() );
+		} finally {
+			remove_filter( 'site_url', $filter );
+		}
+	}
+
+	/**
 	 * Test get_login_url() with the Perfmatters plugin.
 	 *
 	 * @return void
@@ -658,31 +741,5 @@ class LostPasswordTest extends HCaptchaWPTestCase {
 		if ( $post_action ) {
 			$_POST['action'] = $action;
 		}
-	}
-
-	/**
-	 * Register a bbPress lost-password form colliding with the shared login endpoint.
-	 *
-	 * @return void
-	 */
-	private function register_colliding_auto_form(): void {
-		$id         = [
-			'source'  => [ 'bbpress/bbpress.php' ],
-			'form_id' => 'lost_password',
-		];
-		$login_path = untrailingslashit( (string) wp_parse_url( wp_login_url(), PHP_URL_PATH ) );
-
-		set_transient(
-			AutoVerify::TRANSIENT,
-			[
-				$login_path => [
-					[
-						'inputs'    => [ 'user_login' ],
-						'args'      => [ 'id' => $id ],
-						'widget_id' => HCaptcha::widget_id_value( $id ),
-					],
-				],
-			]
-		);
 	}
 }

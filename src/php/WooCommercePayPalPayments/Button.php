@@ -43,16 +43,18 @@ class Button {
 	private const NONCE = 'hcaptcha_woocommerce_paypal_payments_nonce';
 
 	/**
-	 * PayPal Payments reCAPTCHA settings option.
-	 */
-	private const RECAPTCHA_SETTINGS_OPTION = 'woocommerce_ppcp-recaptcha_settings';
-
-	/**
 	 * The hCaptcha was added.
 	 *
 	 * @var bool
 	 */
 	private bool $captcha_added = false;
+
+	/**
+	 * Whether the current create-order request passed hCaptcha.
+	 *
+	 * @var bool
+	 */
+	private bool $order_verified = false;
 
 	/**
 	 * Button constructor.
@@ -71,7 +73,6 @@ class Button {
 		add_action( 'woocommerce_paypal_payments_minicart_button_render', [ $this, 'add_captcha' ] );
 		add_filter( 'render_block_woocommerce/cart-express-payment-block', [ $this, 'add_block_captcha' ] );
 		add_filter( 'render_block_woocommerce/checkout-express-payment-block', [ $this, 'add_checkout_block_captcha' ] );
-		add_filter( 'option_' . self::RECAPTCHA_SETTINGS_OPTION, [ $this, 'disable_recaptcha' ] );
 		add_filter( 'hcap_form_args', [ $this, 'require_checkout_challenge' ] );
 
 		add_action( 'wc_ajax_ppc-create-order', [ $this, 'verify' ], 0 );
@@ -117,15 +118,16 @@ class Button {
 	}
 
 	/**
-	 * Disable WooCommerce PayPal Payments reCAPTCHA.
+	 * Suppress the native challenge only inside a verified create-order action.
 	 *
 	 * @param mixed $settings reCAPTCHA settings.
 	 *
-	 * @return array
+	 * @return mixed
 	 */
-	public function disable_recaptcha( $settings ): array {
-		$settings            = is_array( $settings ) ? $settings : [];
-		$settings['enabled'] = 'no';
+	public function disable_recaptcha( $settings ) {
+		if ( $this->order_verified && doing_action( 'wc_ajax_ppc-create-order' ) && is_array( $settings ) ) {
+			$settings['enabled'] = 'no';
+		}
 
 		return $settings;
 	}
@@ -208,6 +210,8 @@ class Button {
 	 * @return void
 	 */
 	public function verify(): void {
+		$this->order_verified = false;
+
 		$input = file_get_contents( 'php://input' );
 		$data  = Utils::json_decode_arr( (string) $input );
 		$entry = $this->get_verification_entry( $data );
@@ -220,6 +224,8 @@ class Button {
 		$error_message = API::verify_post_data( $entry['nonce'], $entry['action'], $data, [], $verification );
 
 		if ( null === $error_message ) {
+			$this->order_verified = true;
+
 			return;
 		}
 

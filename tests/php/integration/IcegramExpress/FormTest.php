@@ -117,10 +117,12 @@ class FormTest extends HCaptchaWPTestCase {
 			}
 		);
 
-		$markup = '<form><input type="submit" value="Join"></form>';
+		$submit = '<input class="es_submit_button" name="submit" type="submit" value="Join">';
+		$markup = '<form>' . $submit . '</form>';
 		$output = ( new Form() )->add_hcaptcha( $markup, 'email-subscribers-form', [ 'id' => 3 ], [] );
 
 		self::assertStringContainsString( 'h-captcha', $output );
+		self::assertStringEndsWith( $submit . '</form>', $output );
 	}
 
 	/**

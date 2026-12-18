@@ -25,7 +25,9 @@ use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
 use Mockery;
 use ReflectionException;
 use tad\FunctionMocker\FunctionMocker;
+use WP_Ability;
 use WP_Error;
+use WP_REST_Request;
 use function Patchwork\relay;
 
 require_once __DIR__ . '/UnreadableImportStream.php';
@@ -169,6 +171,7 @@ class AbilitiesTest extends HCaptchaWPTestCase {
 	 * Test that the plugin registers its ability category and the first ability.
 	 */
 	public function test_registers_abilities_api_category_and_ability(): void {
+		self::assertTrue( wp_has_ability_category( 'site' ) );
 		self::assertTrue( wp_has_ability_category( 'hcaptcha' ) );
 		self::assertTrue( wp_has_ability( 'hcaptcha/get-threat-snapshot' ) );
 		self::assertTrue( wp_has_ability( 'hcaptcha/block-offenders' ) );
@@ -179,6 +182,126 @@ class AbilitiesTest extends HCaptchaWPTestCase {
 
 		self::assertNotNull( $ability );
 		self::assertSame( 'hcaptcha/get-threat-snapshot', $ability->get_name() );
+
+		if ( 'ipsum' === get_stylesheet() ) {
+			self::assertTrue( wp_has_ability( 'ipsum/get-design-guide' ) );
+		}
+	}
+
+	/**
+	 * Test that WordPress 7.2 can filter the Abilities list by capability.
+	 */
+	public function test_rest_discovery_filters_abilities_by_required_capabilities(): void {
+		if ( ! method_exists( WP_Ability::class, 'get_required_capabilities' ) ) {
+			self::markTestSkipped( 'WordPress 7.2 capability discovery is unavailable.' );
+		}
+
+		$request = new WP_REST_Request( 'GET', '/wp-abilities/v1/abilities' );
+		$request->set_query_params(
+			[
+				'category'                  => 'hcaptcha',
+				'has_required_capabilities' => true,
+			]
+		);
+
+		$current_user_id = get_current_user_id();
+
+		try {
+			wp_set_current_user( $this->factory()->user->create( [ 'role' => 'administrator' ] ) );
+			$response = rest_do_request( $request );
+			self::assertSame( 200, $response->get_status() );
+			$capabilities = array_column( $response->get_data(), 'required_capabilities', 'name' );
+			self::assertSame( [ 'manage_options' ], $capabilities['hcaptcha/get-threat-snapshot'] );
+			self::assertSame( [ 'manage_options' ], $capabilities['hcaptcha/block-offenders'] );
+			self::assertSame( [ 'manage_options' ], $capabilities['hcaptcha/export-settings'] );
+			self::assertSame( [ 'manage_options' ], $capabilities['hcaptcha/import-settings'] );
+
+			wp_set_current_user( $this->factory()->user->create( [ 'role' => 'subscriber' ] ) );
+			$response = rest_do_request( $request );
+			self::assertSame( 200, $response->get_status() );
+			self::assertSame( [], array_column( $response->get_data(), 'name' ) );
+		} finally {
+			wp_set_current_user( $current_user_id );
+		}
+	}
+
+	/**
+	 * Test REST execution and access checks for the four registered abilities.
+	 */
+	public function test_rest_ability_execution(): void {
+		$file = tempnam( HCAPTCHA_PATH, 'hcap' );
+		self::assertNotFalse( $file );
+		$current_user_id = get_current_user_id();
+
+		try {
+			update_option( PluginSettingsBase::OPTION_NAME, [ 'theme' => 'light' ] );
+			$payload = ( new SettingsTransfer() )->build_export_payload();
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+			file_put_contents( $file, wp_json_encode( $payload ) );
+
+			$snapshot = new WP_REST_Request( 'GET', '/wp-abilities/v1/abilities/hcaptcha/get-threat-snapshot/run' );
+			$snapshot->set_query_params( [ 'input' => [ 'window' => '2h' ] ] );
+			$block = new WP_REST_Request( 'DELETE', '/wp-abilities/v1/abilities/hcaptcha/block-offenders/run' );
+			$block->set_query_params( [ 'input' => [ 'offender_ids' => [ 'test-offender' ] ] ] );
+			$export = new WP_REST_Request( 'GET', '/wp-abilities/v1/abilities/hcaptcha/export-settings/run' );
+			$import = new WP_REST_Request( 'POST', '/wp-abilities/v1/abilities/hcaptcha/import-settings/run' );
+			$import->set_header( 'Content-Type', 'application/json' );
+			$import_input = [
+				'payload' => $payload,
+				'dry_run' => true,
+			];
+			$import->set_body( wp_json_encode( [ 'input' => $import_input ] ) );
+
+			wp_set_current_user( $this->factory()->user->create( [ 'role' => 'subscriber' ] ) );
+
+			foreach ( [ $snapshot, $block, $export, $import ] as $request ) {
+				self::assertSame( 403, rest_do_request( $request )->get_status(), $request->get_route() );
+			}
+
+			wp_set_current_user( $this->factory()->user->create( [ 'role' => 'administrator' ] ) );
+
+			$response = rest_do_request( $snapshot );
+			self::assertSame( 200, $response->get_status() );
+			self::assertSame( '2h', $response->get_data()['window'] );
+			self::assertSame( [], $response->get_data()['breakdown']['offenders'] );
+
+			$response = rest_do_request( $block );
+			self::assertSame( 200, $response->get_status() );
+			self::assertSame( [ 'test-offender' ], $response->get_data()['blocked'] );
+
+			$response = rest_do_request( $export );
+			self::assertSame( 200, $response->get_status() );
+			self::assertSame( 'light', $response->get_data()['settings']['theme'] );
+			self::assertArrayNotHasKey( 'keys', $response->get_data() );
+
+			$response = rest_do_request( $import );
+			self::assertSame( 200, $response->get_status() );
+			self::assertTrue( $response->get_data()['dry_run'] );
+			self::assertFalse( $response->get_data()['applied']['settings'] );
+			self::assertFalse( $response->get_data()['applied']['keys'] );
+
+			foreach ( [ $file, $file . '.missing' ] as $path ) {
+				$import->set_body( wp_json_encode( [ 'input' => [ 'input_file' => $path ] ] ) );
+				$response = rest_do_request( $import );
+				self::assertSame( 'hcaptcha_invalid_payload', $response->get_data()['code'] );
+				self::assertSame( 'File paths cannot be used via REST API.', $response->get_data()['message'] );
+			}
+
+			$import->set_body( wp_json_encode( [ 'input' => [ 'payload' => [ 'input_file' => $file ] ] ] ) );
+			$response = rest_do_request( $import );
+			self::assertSame( 'hcaptcha_invalid_payload', $response->get_data()['code'] );
+
+			update_option( PluginSettingsBase::OPTION_NAME, [ 'theme' => 'dark' ] );
+			$import->set_body( wp_json_encode( [ 'input' => [ 'payload' => $payload ] ] ) );
+			$response = rest_do_request( $import );
+			self::assertSame( 200, $response->get_status() );
+			self::assertTrue( $response->get_data()['applied']['settings'] );
+			self::assertSame( 'light', get_option( PluginSettingsBase::OPTION_NAME )['theme'] );
+		} finally {
+			wp_set_current_user( $current_user_id );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
+			unlink( $file );
+		}
 	}
 
 	/**
@@ -231,6 +354,41 @@ class AbilitiesTest extends HCaptchaWPTestCase {
 		self::assertSame( 'secret-key-2', $payload['keys']['secret_key'] );
 		self::assertArrayNotHasKey( 'site_key', $payload['settings'] );
 		self::assertArrayNotHasKey( 'secret_key', $payload['settings'] );
+	}
+
+	/**
+	 * The export ability output, validated by core, can carry the MaxMind license key.
+	 */
+	public function test_export_settings_ability_with_maxmind_key(): void {
+		$current_user_id = get_current_user_id();
+
+		update_option(
+			PluginSettingsBase::OPTION_NAME,
+			[
+				'site_key'    => 'site-key-3',
+				'secret_key'  => 'secret-key-3',
+				'maxmind_key' => 'maxmind-license',
+				'theme'       => 'light',
+			]
+		);
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
+
+		try {
+			$payload = wp_get_ability( 'hcaptcha/export-settings' )->execute( [ 'include_keys' => true ] );
+		} finally {
+			wp_set_current_user( $current_user_id );
+		}
+
+		self::assertIsArray( $payload );
+		self::assertSame(
+			[
+				'site_key'    => 'site-key-3',
+				'secret_key'  => 'secret-key-3',
+				'maxmind_key' => 'maxmind-license',
+			],
+			$payload['keys']
+		);
+		self::assertArrayNotHasKey( 'maxmind_key', $payload['settings'] );
 	}
 
 	/**
@@ -327,6 +485,42 @@ class AbilitiesTest extends HCaptchaWPTestCase {
 		self::assertSame( 'apply-secret', $saved['secret_key'] ?? '' );
 	}
 
+	/** A partial REST import preserves General checkboxes omitted from the payload. */
+	public function test_import_settings_preserves_omitted_general_checkboxes(): void {
+		update_option(
+			PluginSettingsBase::OPTION_NAME,
+			[
+				'theme'         => 'light',
+				'force'         => [ 'on' ],
+				'menu_position' => [ 'on' ],
+				'custom_themes' => [ 'on' ],
+			]
+		);
+		$payload             = ( new SettingsTransfer() )->build_export_payload();
+		$payload['settings'] = [ 'theme' => 'dark' ];
+
+		$result = ( new Abilities() )->import_settings( $payload );
+
+		self::assertTrue( $result['success'] );
+		$saved = get_option( PluginSettingsBase::OPTION_NAME, [] );
+		self::assertSame( 'dark', $saved['theme'] );
+		self::assertSame( [ 'on' ], $saved['force'] );
+		self::assertSame( [ 'on' ], $saved['menu_position'] );
+		self::assertSame( [ 'on' ], $saved['custom_themes'] );
+
+		$payload['settings'] = [
+			'force'         => [],
+			'menu_position' => [],
+			'custom_themes' => [],
+		];
+		$result              = ( new Abilities() )->import_settings( $payload );
+		self::assertTrue( $result['success'] );
+		$saved = get_option( PluginSettingsBase::OPTION_NAME, [] );
+		self::assertSame( [], $saved['force'] );
+		self::assertSame( [], $saved['menu_position'] );
+		self::assertSame( [], $saved['custom_themes'] );
+	}
+
 	/**
 	 * Test import_settings() with keys present but not allowed.
 	 */
@@ -351,6 +545,9 @@ class AbilitiesTest extends HCaptchaWPTestCase {
 		$transfer = new SettingsTransfer();
 		$payload  = $transfer->build_export_payload( true );
 
+		$payload['settings']['site_key']   = 'smuggled-site';
+		$payload['settings']['secret_key'] = 'smuggled-secret';
+
 		update_option( PluginSettingsBase::OPTION_NAME, $existing_settings );
 
 		$result = $subject->import_settings(
@@ -370,8 +567,8 @@ class AbilitiesTest extends HCaptchaWPTestCase {
 		$saved = get_option( PluginSettingsBase::OPTION_NAME, [] );
 		self::assertSame( 'dark', $saved['theme'] ?? '' );
 		self::assertSame( 'compact', $saved['size'] ?? '' );
-		self::assertNotSame( 'skip-site', $saved['site_key'] ?? '' );
-		self::assertNotSame( 'skip-secret', $saved['secret_key'] ?? '' );
+		self::assertSame( 'keep-site', $saved['site_key'] ?? '' );
+		self::assertSame( 'keep-secret', $saved['secret_key'] ?? '' );
 	}
 
 	/**

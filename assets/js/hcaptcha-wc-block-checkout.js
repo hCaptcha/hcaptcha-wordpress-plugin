@@ -1,6 +1,19 @@
 import { helper } from './hcaptcha-helper.js';
 
 const wcBlockCheckout = window.hCaptchaWCBlockCheckout || ( function( window ) {
+	function isCheckoutPost( event ) {
+		const [ resource, config ] = event?.detail?.args ?? [];
+
+		if ( config?.method?.toUpperCase() !== 'POST' ) {
+			return false;
+		}
+
+		const url = new URL( resource?.url ?? resource, window.location.href );
+		const route = url.searchParams.get( 'rest_route' ) || url.pathname;
+
+		return url.origin === window.location.origin && /\/wc\/store\/v1\/checkout\/?$/.test( route );
+	}
+
 	const app = {
 		init() {
 			const checkoutButtonClass = 'wc-block-components-checkout-place-order-button';
@@ -31,9 +44,14 @@ const wcBlockCheckout = window.hCaptchaWCBlockCheckout || ( function( window ) {
 		},
 
 		fetchBefore( event ) {
-			const [ resource, config ] = event?.detail?.args;
+			if ( ! isCheckoutPost( event ) ) {
+				return;
+			}
 
-			if ( ! resource.includes( '/wc/store/v1/checkout' ) ) {
+			const [ , config ] = event.detail.args;
+			const wcCheckoutBlock = document.querySelector( 'div[data-block-name="woocommerce/checkout"]' );
+
+			if ( ! wcCheckoutBlock ) {
 				return;
 			}
 
@@ -49,7 +67,6 @@ const wcBlockCheckout = window.hCaptchaWCBlockCheckout || ( function( window ) {
 			const responseInputName = 'h-captcha-response';
 			const sigInputName = 'hcap_hp_sig';
 			const tokenName = 'hcap_fst_token';
-			const wcCheckoutBlock = document.querySelector( 'div[data-block-name="woocommerce/checkout"]' );
 
 			/**
 			 * @type {HTMLInputElement}
@@ -88,9 +105,7 @@ const wcBlockCheckout = window.hCaptchaWCBlockCheckout || ( function( window ) {
 		},
 
 		fetchComplete( event ) {
-			const resource = event?.detail?.args?.[ 0 ] ?? '';
-
-			if ( ! resource.includes( '/wc/store/v1/checkout' ) ) {
+			if ( ! isCheckoutPost( event ) ) {
 				return;
 			}
 

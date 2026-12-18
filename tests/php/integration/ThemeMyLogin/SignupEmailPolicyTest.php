@@ -40,16 +40,25 @@ class SignupEmailPolicyTest extends HCaptchaWPTestCase {
 
 		self::assertStringContainsString( 'name="hcaptcha_theme_my_login_signup_nonce"', $output );
 		self::assertStringEndsWith( 'button', $output );
+		self::assertStringContainsString(
+			'name="hcaptcha_theme_my_login_signup_nonce"',
+			$subject->add_captcha( 'button', 'another_blog_signup', 'submit', null )
+		);
 	}
 
 	/**
-	 * Validate the user signup stage before the optional blog stage.
+	 * Validate both user and additional site signups.
 	 *
 	 * @param bool $valid Whether the submitted proof is accepted.
+	 * @param bool $site  Whether an existing user is creating a site.
 	 *
 	 * @dataProvider dp_signup_proof
 	 */
-	public function test_user_signup_stage( bool $valid ): void {
+	public function test_signup_stage( bool $valid, bool $site ): void {
+		if ( $site ) {
+			wp_set_current_user( $this->factory()->user->create() );
+		}
+
 		$previous_modules                                   = hcaptcha()->modules;
 		hcaptcha()->modules['Theme My Login Native Signup'] = [
 			[ 'theme_my_login_status', 'signup' ],
@@ -63,7 +72,7 @@ class SignupEmailPolicyTest extends HCaptchaWPTestCase {
 				'form_id' => 'register',
 			]
 		);
-		$_POST['stage']                        = 'validate-user-signup';
+		$_POST['stage']                        = $site ? 'gimmeanotherblog' : 'validate-user-signup';
 		// Mark the native entrypoint without executing its redirecting HTTP handler.
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
 		$GLOBALS['wp_actions']['tml_action_ajax_signup'] = 1;
@@ -71,7 +80,7 @@ class SignupEmailPolicyTest extends HCaptchaWPTestCase {
 
 		try {
 			$result = apply_filters(
-				'wpmu_validate_user_signup',
+				$site ? 'wpmu_validate_blog_signup' : 'wpmu_validate_user_signup',
 				[
 					'user_name'  => 'nativeuser',
 					'user_email' => 'native@example.com',
@@ -86,6 +95,7 @@ class SignupEmailPolicyTest extends HCaptchaWPTestCase {
 			remove_filter( 'wpmu_validate_blog_signup', [ $subject, 'verify' ], 0 );
 			unset( $GLOBALS['wp_actions']['tml_action_ajax_signup'] );
 			hcaptcha()->modules = $previous_modules;
+			wp_set_current_user( 0 );
 		}
 	}
 
@@ -96,8 +106,10 @@ class SignupEmailPolicyTest extends HCaptchaWPTestCase {
 	 */
 	public function dp_signup_proof(): array {
 		return [
-			'valid'   => [ true ],
-			'invalid' => [ false ],
+			'valid user'   => [ true, false ],
+			'invalid user' => [ false, false ],
+			'valid site'   => [ true, true ],
+			'invalid site' => [ false, true ],
 		];
 	}
 

@@ -172,6 +172,7 @@ class CloudflareDetector {
 
 		$ranges = [];
 
+		// phpcs:ignore PluginCheck.CodeAnalysis.Offloading.OffloadedContent -- These URLs supply public CIDR lists for server-side diagnostics.
 		foreach ( [ 'https://www.cloudflare.com/ips-v4', 'https://www.cloudflare.com/ips-v6' ] as $url ) {
 			$response = wp_remote_get(
 				$url,

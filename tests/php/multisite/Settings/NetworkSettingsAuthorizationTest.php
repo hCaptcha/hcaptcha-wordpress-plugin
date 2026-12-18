@@ -11,6 +11,8 @@ use Exception;
 use HCaptcha\Abilities\Abilities;
 use HCaptcha\Admin\OnboardingWizard;
 use HCaptcha\Helpers\Request;
+use HCaptcha\MigrationWizard\MigrationWizard;
+use HCaptcha\Settings\Advanced;
 use HCaptcha\Settings\General;
 use HCaptcha\Settings\PluginSettingsBase;
 use HCaptcha\Settings\SettingsTransfer;
@@ -18,6 +20,7 @@ use HCaptcha\Settings\Tools;
 use KAGG\Settings\Abstracts\SettingsBase;
 use lucatume\WPBrowser\TestCase\WPAjaxTestCase;
 use ReflectionClass;
+use ReflectionException;
 
 /**
  * Test network settings authorization against real WordPress multisite capabilities.
@@ -105,6 +108,165 @@ class NetworkSettingsAuthorizationTest extends WPAjaxTestCase {
 	}
 
 	/**
+	 * A network import must report the change made by the settings filter.
+	 */
+	public function test_network_import_reports_persisted_change(): void {
+		$this->create_network_administrator();
+		$this->activate_network_settings();
+		update_option( PluginSettingsBase::OPTION_NAME, [ 'theme' => 'site-local-theme' ] );
+
+		$payload = [
+			'meta'     => [
+				'plugin'         => hcaptcha()->settings()->get_plugin_name(),
+				'schema_version' => SettingsTransfer::SCHEMA_VERSION,
+			],
+			'settings' => [ 'theme' => 'dark' ],
+		];
+		$result  = ( new SettingsTransfer() )->apply_import_payload( $payload );
+
+		self::assertNull( $result );
+		self::assertSame( 'dark', get_site_option( PluginSettingsBase::OPTION_NAME )['theme'] ?? null );
+		self::assertSame( [ 'theme' => 'site-local-theme' ], get_option( PluginSettingsBase::OPTION_NAME ) );
+		self::assertSame(
+			'Current and imported hCaptcha settings are the same.',
+			( new SettingsTransfer() )->apply_import_payload( $payload )
+		);
+	}
+
+	/**
+	 * Shared settings must still load integrations activated on just this site.
+	 */
+	public function test_site_active_integrations_with_network_settings(): void {
+		update_site_option( PluginSettingsBase::OPTION_NAME . SettingsBase::NETWORK_WIDE, [ 'on' ] );
+		hcaptcha()->settings()->init();
+		$plugins = [ 'woocommerce/woocommerce.php', 'download-manager/download-manager.php' ];
+		update_option( 'active_plugins', $plugins );
+
+		foreach ( $plugins as $plugin ) {
+			self::assertFalse( is_plugin_active_for_network( $plugin ) );
+			self::assertTrue( hcaptcha()->is_plugin_active( $plugin ) );
+		}
+	}
+
+	/**
+	 * Site-local saves cannot change script origins, even with manually supplied disabled fields.
+	 *
+	 * @dataProvider dp_site_local_hosts
+	 *
+	 * @param string $license Current license.
+	 * @param string $host    Previously approved host.
+	 */
+	public function test_site_administrator_cannot_change_enterprise_hosts( string $license, string $host ): void {
+		$blog_id = $this->factory()->blog->create();
+		$user_id = $this->factory()->user->create();
+		self::assertTrue( add_user_to_blog( $blog_id, $user_id, 'administrator' ) );
+		switch_to_blog( $blog_id );
+		$this->create_network_administrator();
+		$option = PluginSettingsBase::OPTION_NAME;
+		update_option(
+			$option,
+			[
+				'license' => $license,
+				'mode'    => 'live',
+			]
+		);
+		hcaptcha()->settings()->init();
+		if ( $host ) {
+			update_option( $option, array_merge( get_option( $option ), [ 'api_host' => $host ] ) );
+		}
+
+		wp_set_current_user( $user_id );
+		self::assertTrue( current_user_can( 'manage_options' ) );
+		self::assertFalse( current_user_can( 'unfiltered_html' ) );
+		self::assertFalse( $this->general->is_network_wide() );
+		$advanced = hcaptcha()->settings()->get_tab( Advanced::class );
+		add_filter( 'pre_update_option_' . $option, [ $advanced, 'pre_update_option_filter' ], 10, 2 );
+		$submitted = [
+			'api_host'   => 'unapproved.example',
+			'asset_host' => 'assets.unapproved.example',
+			'theme'      => 'dark',
+		];
+		update_option( $option, $advanced->sanitize_option_callback( $submitted ) );
+
+		$saved = get_option( $option );
+		self::assertSame( 'dark', $saved['theme'] );
+		self::assertSame( $host, $saved['api_host'] ?? '' );
+		self::assertArrayNotHasKey( 'asset_host', $saved );
+
+		wp_set_current_user( 0 );
+		hcaptcha()->settings()->init();
+		self::assertSame( 'https://' . ( $host ?: 'js.hcaptcha.com' ) . '/1/api.js', hcaptcha()->get_api_url() );
+		self::assertStringNotContainsString( 'unapproved.example', hcaptcha()->get_api_src() );
+	}
+
+	/**
+	 * Site-local license and existing host combinations.
+	 *
+	 * @return array
+	 */
+	public function dp_site_local_hosts(): array {
+		return [
+			'disabled fields'     => [ 'free', '' ],
+			'previously approved' => [ 'enterprise', 'captcha.customer.example' ],
+		];
+	}
+
+	/**
+	 * A local import with keys uses the same host permissions without the Advanced tab.
+	 */
+	public function test_site_administrator_cannot_import_enterprise_hosts(): void {
+		$this->create_main_site_administrator();
+		$payload = [
+			'meta'     => [
+				'plugin'         => hcaptcha()->settings()->get_plugin_name(),
+				'schema_version' => SettingsTransfer::SCHEMA_VERSION,
+			],
+			'settings' => [
+				'api_host' => 'imported.example',
+				'theme'    => 'dark',
+			],
+		];
+
+		self::assertFalse( current_user_can( 'unfiltered_html' ) );
+		self::assertNull( ( new SettingsTransfer() )->apply_import_payload( $payload, true ) );
+		$saved = get_option( PluginSettingsBase::OPTION_NAME );
+		self::assertSame( 'dark', $saved['theme'] );
+		self::assertArrayNotHasKey( 'api_host', $saved );
+		self::assertSame( 'https://js.hcaptcha.com/1/api.js', hcaptcha()->get_api_url() );
+	}
+
+	/**
+	 * A network administrator can configure an Enterprise host for all sites.
+	 */
+	public function test_network_administrator_can_change_enterprise_host(): void {
+		$this->create_network_administrator();
+		$this->activate_network_settings();
+		$option = PluginSettingsBase::OPTION_NAME;
+		update_site_option(
+			$option,
+			get_site_option( $option ) + [
+				'license' => 'enterprise',
+				'mode'    => 'live',
+			]
+		);
+		hcaptcha()->settings()->init();
+		$advanced = hcaptcha()->settings()->get_tab( Advanced::class );
+		add_filter( 'pre_update_option_' . $option, [ $advanced, 'pre_update_option_filter' ], 10, 2 );
+		update_option(
+			$option,
+			[
+				SettingsBase::NETWORK_WIDE => [ 'on' ],
+				'api_host'                 => 'captcha.customer.example',
+			]
+		);
+
+		self::assertSame( 'captcha.customer.example', get_site_option( $option )['api_host'] ?? null );
+		wp_set_current_user( 0 );
+		hcaptcha()->settings()->init();
+		self::assertSame( 'https://captcha.customer.example/1/api.js', hcaptcha()->get_api_url() );
+	}
+
+	/**
 	 * Test that a main-site administrator cannot access active network settings.
 	 */
 	public function test_main_site_administrator_cannot_render_or_export_network_settings(): void {
@@ -135,6 +297,51 @@ class NetworkSettingsAuthorizationTest extends WPAjaxTestCase {
 		$this->assert_import_access_denied();
 		self::assertFalse( ( new Abilities() )->can_export_settings() );
 		self::assertFalse( ( new Abilities() )->can_import_settings() );
+	}
+
+	/**
+	 * Only a network administrator can migrate Wordfence Login in network-wide mode.
+	 */
+	public function test_wordfence_migration_requires_network_administrator(): void {
+		$this->create_main_site_administrator();
+		update_option( PluginSettingsBase::OPTION_NAME, [ 'wp_status' => [ 'comment' ] ] );
+		$local_settings = get_option( PluginSettingsBase::OPTION_NAME );
+		$this->activate_network_settings();
+		$network_settings = get_site_option( PluginSettingsBase::OPTION_NAME );
+		$wizard           = new MigrationWizard();
+		$surfaces         = [
+			[
+				'surface'               => 'wordfence_login',
+				'hcaptcha_option_key'   => 'wordfence_status',
+				'hcaptcha_option_value' => 'login',
+			],
+		];
+
+		self::assertSame(
+			[
+				'enabled' => [],
+				'failed'  => [ 'wordfence_login' ],
+			],
+			$wizard->apply( $surfaces )
+		);
+		self::assertSame( $network_settings, get_site_option( PluginSettingsBase::OPTION_NAME ) );
+
+		$this->create_network_administrator();
+		self::assertSame(
+			[
+				'enabled' => [ 'wordfence_login' ],
+				'failed'  => [],
+			],
+			$wizard->apply( $surfaces )
+		);
+		self::assertSame(
+			$network_settings + [
+				'wordfence_status' => [ 'login' ],
+				'wp_status'        => [ 'login' ],
+			],
+			get_site_option( PluginSettingsBase::OPTION_NAME )
+		);
+		self::assertSame( $local_settings, get_option( PluginSettingsBase::OPTION_NAME ) );
 	}
 
 	/**
@@ -726,6 +933,7 @@ class NetworkSettingsAuthorizationTest extends WPAjaxTestCase {
 	 * Render the configured secret field.
 	 *
 	 * @return string
+	 * @throws ReflectionException ReflectionException.
 	 */
 	private function render_secret_field(): string {
 		$property = ( new ReflectionClass( $this->general ) )->getProperty( 'form_fields' );

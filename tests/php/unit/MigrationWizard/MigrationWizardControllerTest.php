@@ -399,6 +399,7 @@ class MigrationWizardControllerTest extends HCaptchaTestCase {
 		WP_Mock::passthruFunction( 'sanitize_text_field' );
 		$this->mock_is_wp_error();
 		$this->mock_successful_apply_checks();
+		$this->mock_confirmed_scan();
 		WP_Mock::userFunction( 'wp_send_json_error' )
 			->with( [ 'message' => 'Apply failed.' ] )
 			->once();
@@ -428,6 +429,7 @@ class MigrationWizardControllerTest extends HCaptchaTestCase {
 		WP_Mock::passthruFunction( 'sanitize_text_field' );
 		$this->mock_is_wp_error();
 		$this->mock_successful_apply_checks();
+		$this->mock_confirmed_scan();
 		FunctionMocker::replace(
 			'HCaptcha\MigrationWizard\_n',
 			static function ( $single, $plural ) {
@@ -445,6 +447,32 @@ class MigrationWizardControllerTest extends HCaptchaTestCase {
 			->once();
 
 		$subject->ajax_apply();
+	}
+
+	/**
+	 * AJAX cannot apply a surface absent from the saved scan.
+	 *
+	 * @noinspection JsonEncodingApiUsageInspection
+	 */
+	public function test_ajax_apply_rejects_unconfirmed_surface(): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Test request fixture.
+		$_POST['surfaces'] = json_encode( $this->get_request_surfaces() );
+
+		WP_Mock::passthruFunction( '__' );
+		WP_Mock::passthruFunction( 'wp_unslash' );
+		WP_Mock::passthruFunction( 'sanitize_text_field' );
+		$this->mock_wp_error_class( 'unconfirmed_surface', 'Rescan your site before applying this migration.' );
+		$this->mock_is_wp_error();
+		$this->mock_successful_apply_checks();
+		WP_Mock::userFunction( 'get_transient' )
+			->with( MigrationWizard::STATE_TRANSIENT )
+			->once()
+			->andReturn( false );
+		WP_Mock::userFunction( 'wp_send_json_error' )
+			->with( [ 'message' => 'Rescan your site before applying this migration.' ] )
+			->once();
+
+		( new MigrationWizard() )->ajax_apply();
 	}
 
 	/**
@@ -491,7 +519,8 @@ class MigrationWizardControllerTest extends HCaptchaTestCase {
 
 		$settings->shouldReceive( 'get' )->with( 'site_key' )->once()->andReturn( 'site-key' );
 		$settings->shouldReceive( 'get' )->with( 'secret_key' )->once()->andReturn( 'secret-key' );
-		$settings->shouldReceive( 'get' )->with( 'wp_status' )->once()->andReturn( [ 'login' ] );
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
+		WP_Mock::userFunction( 'get_option' )->with( 'hcaptcha_settings', [] )->andReturn( [ 'wp_status' => [ 'login' ] ] );
 		$main->shouldReceive( 'settings' )->with()->twice()->andReturn( $settings );
 
 		WP_Mock::userFunction( 'hcaptcha' )->with()->twice()->andReturn( $main );
@@ -632,6 +661,19 @@ class MigrationWizardControllerTest extends HCaptchaTestCase {
 				'hcaptcha_option_value' => 'login',
 			],
 		];
+	}
+
+	/**
+	 * Mock the saved scan confirming the requested form.
+	 */
+	private function mock_confirmed_scan(): void {
+		$surface                  = $this->get_request_surfaces()[0];
+		$surface['is_migratable'] = true;
+
+		WP_Mock::userFunction( 'get_transient' )
+			->with( MigrationWizard::STATE_TRANSIENT )
+			->once()
+			->andReturn( [ 'scan_data' => [ 'results' => [ $surface ] ] ] );
 	}
 
 	/**

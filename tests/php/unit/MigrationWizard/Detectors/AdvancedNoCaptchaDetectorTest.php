@@ -97,8 +97,8 @@ class AdvancedNoCaptchaDetectorTest extends HCaptchaTestCase {
 		self::assertSame( 'wp_login', $results[0]->get_surface() );
 		self::assertSame( 'recaptcha', $results[0]->get_provider() );
 		self::assertTrue( $results[0]->is_migratable() );
-		self::assertSame( 'buddypress_register', $results[8]->get_surface() );
-		self::assertSame( DetectionResult::STATUS_UNSUPPORTED, $results[8]->get_support_status() );
+		self::assertSame( 'buddypress_registration', $results[8]->get_surface() );
+		self::assertSame( DetectionResult::STATUS_SUPPORTED, $results[8]->get_support_status() );
 	}
 
 	/**

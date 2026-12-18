@@ -58,14 +58,14 @@ class BookingTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
-	 * Test the booking form contains honeypot fields.
+	 * Test the booking form uses the usual API delay and contains honeypot fields.
 	 *
 	 * @return void
 	 */
 	public function test_add_hcaptcha(): void {
-		$event = Mockery::mock( EM_Event::class );
-		$event->shouldReceive( 'get_event_uid' )->andReturn( 123 );
-		$subject = new Booking();
+		$event           = new EM_Event();
+		$event->event_id = 123;
+		$subject         = new Booking();
 
 		ob_start();
 		$subject->add_hcaptcha( $event );
@@ -75,11 +75,18 @@ class BookingTest extends HCaptchaPluginWPTestCase {
 			'form_id' => 123,
 		];
 
-		self::assertStringContainsString( 'h-captcha', $output );
+		self::assertStringContainsString( 'class="h-captcha"', $output );
 		self::assertStringContainsString( HCaptcha::widget_id_value( $id ), $output );
 		self::assertStringContainsString( 'name="hcap_hp_test"', $output );
 		self::assertStringContainsString( 'name="hcap_hp_sig"', $output );
 		self::assertTrue( wp_script_is( 'hcaptcha-events-manager' ) );
+
+		ob_start();
+		hcaptcha()->print_footer_scripts();
+		$scripts = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'api.js', $scripts );
+		self::assertStringNotContainsString( 'hCaptchaFormInteraction', $scripts );
 	}
 
 	/**

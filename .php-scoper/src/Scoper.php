@@ -34,6 +34,11 @@ class Scoper {
 	private const VENDOR_PREFIXED = '/vendor_prefixed';
 
 	/**
+	 * PHP-Scoper executable relative to its Composer project.
+	 */
+	private const SCOPER_BIN = self::VENDOR . '/humbug/php-scoper/bin/php-scoper';
+
+	/**
 	 * Create the classmap directory before Composer scans it.
 	 *
 	 * @param Event $event Composer event.
@@ -126,8 +131,7 @@ class Scoper {
 	}
 
 	/**
-	 * Prepare scoper to work.
-	 * It checks the PHP version, creates the `vendor_prefixed` dir, and runs composer for scoper package.
+	 * Refresh the isolated PHP-Scoper installation when PHP or its requirements change.
 	 *
 	 * @param Event $event Composer event.
 	 *
@@ -143,16 +147,30 @@ class Scoper {
 
 		self::ensure_vendor_prefixed_dir();
 
-		// Bail if .php-scoper/vendor dir already exists and not empty.
-		if ( self::is_not_empty_dir( self::get_scoper_dir( self::VENDOR ) ) ) {
+		// The same requirements resolve to different PHP-Scoper and Safe releases on older PHP versions.
+		$cache_file = self::get_scoper_dir( self::VENDOR . '/.hcaptcha-scoper' );
+		$cache_key  = PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . ':' . hash_file( 'sha256', self::get_scoper_dir( 'composer.json' ) );
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		if ( is_file( self::get_scoper_dir( self::SCOPER_BIN ) ) && is_file( $cache_file ) && file_get_contents( $cache_file ) === $cache_key ) {
 			return;
 		}
 
-		$composer_cmd = 'composer --working-dir="' . self::get_scoper_dir() . '" --no-plugins --no-scripts --no-dev install';
+		$composer_bin = getenv( 'COMPOSER_BINARY' );
+		$composer     = $composer_bin ? escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $composer_bin ) : 'composer';
+		$composer_cmd = $composer . ' --working-dir=' . escapeshellarg( self::get_scoper_dir() ) . ' --no-plugins --no-scripts --no-dev update';
+		$exit_code    = 0;
 
-		// phpcs:disable WordPress.PHP.DiscouragedPHPFunctions.system_calls_shell_exec, WordPress.Security.EscapeOutput.OutputNotEscaped
-		echo shell_exec( $composer_cmd );
-		// phpcs:enable WordPress.PHP.DiscouragedPHPFunctions.system_calls_shell_exec, WordPress.Security.EscapeOutput.OutputNotEscaped
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_passthru, WordPress.Security.EscapeOutput.OutputNotEscaped
+		passthru( $composer_cmd, $exit_code );
+
+		if ( 0 !== $exit_code ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
+			throw new RuntimeException( 'PHP-Scoper dependency installation failed with exit code ' . $exit_code );
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		file_put_contents( $cache_file, $cache_key );
 	}
 
 	/**
@@ -187,8 +205,8 @@ class Scoper {
 			$output_dir .= '/' . reset( $vendors );
 		}
 
-		$scoper_file = self::get_scoper_dir( self::VENDOR . '/humbug/php-scoper/bin/php-scoper' );
-		$scoper_cmd  = 'php "' . $scoper_file . '" add-prefix' .
+		$scoper_file = self::get_scoper_dir( self::SCOPER_BIN );
+		$scoper_cmd  = escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $scoper_file ) . ' add-prefix' .
 			' --config=.php-scoper/' . $slug . '-scoper.php' .
 			' --output-dir="' . $output_dir . '" --force 2>&1';
 		$exit_code   = 0;

@@ -809,7 +809,11 @@ class AutoVerifyTest extends HCaptchaTestCase {
 				return parse_url( $url, $component );
 			}
 		);
-		WP_Mock::userFunction( 'get_queried_object_id' )->andReturn( 123 );
+		WP_Mock::userFunction( 'get_the_ID' )->andReturn( 123 );
+		WP_Mock::userFunction( 'current_filter' )->andReturn( 'hcap_auto_verify_register' );
+		$expected[0]['trusted']                = true;
+		$expected_without_inputs[0]['trusted'] = true;
+		$expected_without_auto[0]['trusted']   = true;
 
 		$subject = Mockery::mock( AutoVerify::class )->makePartial();
 

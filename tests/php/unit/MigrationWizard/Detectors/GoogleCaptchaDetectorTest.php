@@ -81,6 +81,8 @@ class GoogleCaptchaDetectorTest extends HCaptchaTestCase {
 			->with( 'gglcptch_options', [] )
 			->andReturn(
 				[
+					'public_key'        => 'site-key',
+					'private_key'       => 'secret-key',
 					'login_form'        => 1,
 					'registration_form' => 1,
 					'reset_pwd_form'    => 0,
@@ -113,5 +115,32 @@ class GoogleCaptchaDetectorTest extends HCaptchaTestCase {
 		$results  = $detector->detect();
 
 		self::assertSame( [], $results );
+	}
+
+	/**
+	 * Missing keys and the unrelated BestWebSoft contact form must not offer CF7 migration.
+	 */
+	public function test_detect_requires_keys_and_does_not_map_contact_form_to_cf7(): void {
+		$options = [
+			'public_key'   => '',
+			'private_key'  => 'secret-key',
+			'contact_form' => 1,
+		];
+
+		WP_Mock::userFunction( 'get_option' )
+			->with( 'gglcptch_options', [] )
+			->andReturnUsing(
+				static function () use ( &$options ) {
+					return $options;
+				}
+			);
+
+		$detector = new GoogleCaptchaDetector();
+
+		self::assertSame( [], $detector->detect() );
+
+		$options['public_key'] = 'site-key';
+
+		self::assertSame( [], $detector->detect() );
 	}
 }

@@ -26,7 +26,7 @@ class AdvancedNoCaptchaDetector extends AbstractDetector {
 	/**
 	 * Surface map: enabled_forms value => normalized surface id.
 	 */
-	private const SURFACE_MAP = [
+	public const SURFACE_MAP = [
 		'login'            => 'wp_login',
 		'registration'     => 'wp_register',
 		'lost_password'    => 'wp_lost_password',
@@ -35,7 +35,7 @@ class AdvancedNoCaptchaDetector extends AbstractDetector {
 		'wc_registration'  => 'wc_register',
 		'wc_checkout'      => 'wc_checkout',
 		'wc_lost_password' => 'wc_lost_password',
-		'bp_register'      => 'buddypress_register',
+		'bp_register'      => 'buddypress_registration',
 		'bbp_topic'        => 'bbpress_new_topic',
 		'bbp_reply'        => 'bbpress_reply',
 	];

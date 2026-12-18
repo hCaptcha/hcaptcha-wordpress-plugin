@@ -53,7 +53,7 @@ const kaggDialog = window.kaggDialog || ( function( document ) {
 				const defaultButton = this.settings.defaultButtons[ btnKey ];
 
 				if ( defaultButton !== undefined ) {
-					this.settings.buttons[ btnKey ] = Object.assign( defaultButton, this.settings.buttons[ btnKey ] );
+					this.settings.buttons[ btnKey ] = { ...defaultButton, ...this.settings.buttons[ btnKey ] };
 				}
 			}
 		},
@@ -101,9 +101,10 @@ const kaggDialog = window.kaggDialog || ( function( document ) {
 		confirm( settings ) {
 			this.parseSettings( settings );
 
+			const { onAction } = this.settings;
 			const dialog = this.getConfirmDialog();
 			const promise = new Promise( ( resolve ) => {
-				document.querySelector( '.kagg-dialog-bg' ).addEventListener( 'click', resolve );
+				dialog.querySelector( '.kagg-dialog-bg' ).addEventListener( 'click', resolve );
 
 				[ ...dialog.querySelectorAll( '.btn' ) ].map( ( btn ) => {
 					btn.addEventListener( 'click', resolve );
@@ -132,7 +133,7 @@ const kaggDialog = window.kaggDialog || ( function( document ) {
 
 			waitClick()
 				.then( ( result ) => {
-					this.settings.onAction( result );
+					onAction( result );
 
 					dialog.remove();
 				} );

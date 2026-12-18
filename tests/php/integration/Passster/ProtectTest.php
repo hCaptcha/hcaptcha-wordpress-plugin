@@ -218,7 +218,7 @@ class ProtectTest extends HCaptchaWPTestCase {
 			$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
 				[
 					'source'  => [ 'content-protector/content-protector.php' ],
-					'form_id' => 0,
+					'form_id' => 123,
 				]
 			);
 
@@ -312,7 +312,7 @@ class ProtectTest extends HCaptchaWPTestCase {
 		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
 			[
 				'source'  => [ 'content-protector/content-protector.php' ],
-				'form_id' => 0,
+				'form_id' => 123,
 			]
 		);
 

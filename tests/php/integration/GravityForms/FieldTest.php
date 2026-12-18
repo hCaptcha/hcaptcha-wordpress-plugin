@@ -271,6 +271,7 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 		self::assertStringContainsString( 'id="input_' . $form_id . '_0"', $output );
 		self::assertStringContainsString( 'data-tabindex="', $output );
 		self::assertStringContainsString( 'gravity_forms_nonce', $output );
+		self::assertStringNotContainsString( 'name="_wp_http_referer"', $output );
 	}
 
 	/**

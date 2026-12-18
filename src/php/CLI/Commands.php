@@ -28,7 +28,7 @@ class Commands {
 	 * ## OPTIONS
 	 *
 	 * [--include-keys]
-	 * : Include site and secret keys.
+	 * : Include site, secret, and MaxMind license keys.
 	 *
 	 * [--pretty]
 	 * : Pretty-print JSON.

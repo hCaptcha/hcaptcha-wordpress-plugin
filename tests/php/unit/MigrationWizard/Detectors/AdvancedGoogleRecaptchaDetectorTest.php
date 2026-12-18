@@ -10,6 +10,7 @@ namespace HCaptcha\Tests\Unit\MigrationWizard\Detectors;
 use HCaptcha\MigrationWizard\DetectionResult;
 use HCaptcha\MigrationWizard\Detectors\AdvancedGoogleRecaptchaDetector;
 use HCaptcha\Tests\Unit\HCaptchaTestCase;
+use tad\FunctionMocker\FunctionMocker;
 use WP_Mock;
 
 /**
@@ -94,13 +95,81 @@ class AdvancedGoogleRecaptchaDetectorTest extends HCaptchaTestCase {
 		$detector = new AdvancedGoogleRecaptchaDetector();
 		$results  = $detector->detect();
 
-		self::assertCount( 4, $results );
-		self::assertSame( 'wp_comment', $results[0]->get_surface() );
-		self::assertSame( 'wp_login', $results[1]->get_surface() );
-		self::assertSame( 'wp_register', $results[2]->get_surface() );
-		self::assertSame( 'wc_checkout', $results[3]->get_surface() );
+		self::assertSame(
+			[ 'wp_comment', 'wp_login', 'wp_register', 'wc_checkout', 'wc_order_pay' ],
+			array_map(
+				static function ( DetectionResult $result ): string {
+					return $result->get_surface();
+				},
+				$results
+			)
+		);
 		self::assertSame( 'recaptcha', $results[0]->get_provider() );
 		self::assertSame( DetectionResult::CONFIDENCE_HIGH, $results[0]->get_confidence() );
+	}
+
+	/**
+	 * Shared native switches report every form they protect while its plugin is loaded.
+	 *
+	 * @return void
+	 */
+	public function test_detect_shared_switches_with_commerce_plugins(): void {
+		FunctionMocker::replace(
+			'class_exists',
+			static function ( string $class_name ): bool {
+				return in_array( $class_name, [ 'WooCommerce', 'Easy_Digital_Downloads' ], true );
+			}
+		);
+		WP_Mock::userFunction( 'get_option' )
+			->with( 'wpcaptcha_options', [] )
+			->andReturn(
+				[
+					'captcha'                       => 'recaptchav2',
+					'captcha_show_login'            => 1,
+					'captcha_show_wp_lost_password' => 1,
+				]
+			);
+
+		$results = ( new AdvancedGoogleRecaptchaDetector() )->detect();
+
+		self::assertSame(
+			[ 'wp_login', 'wc_login', 'edd_login', 'wp_lost_password', 'wc_lost_password' ],
+			array_map(
+				static function ( DetectionResult $result ): string {
+					return $result->get_surface();
+				},
+				$results
+			)
+		);
+	}
+
+	/**
+	 * Test get_surface_map() without and with WooCommerce and Easy Digital Downloads.
+	 *
+	 * @return void
+	 */
+	public function test_get_surface_map(): void {
+		$loaded = [];
+
+		FunctionMocker::replace(
+			'class_exists',
+			static function ( string $class_name ) use ( &$loaded ): bool {
+				return in_array( $class_name, $loaded, true );
+			}
+		);
+
+		$map = AdvancedGoogleRecaptchaDetector::get_surface_map();
+
+		self::assertSame( [ 'wp_login' ], $map['captcha_show_login'] );
+		self::assertSame( [ 'wp_lost_password' ], $map['captcha_show_wp_lost_password'] );
+		self::assertSame( [ 'wc_checkout', 'wc_order_pay' ], $map['captcha_show_woo_checkout'] );
+		self::assertSame( [ 'wp_comment' ], $map['captcha_show_wp_comment'] );
+
+		$loaded = [ 'WooCommerce', 'Easy_Digital_Downloads' ];
+		$map    = AdvancedGoogleRecaptchaDetector::get_surface_map();
+
+		self::assertSame( [ 'wp_login', 'wc_login', 'edd_login' ], $map['captcha_show_login'] );
+		self::assertSame( [ 'wp_lost_password', 'wc_lost_password' ], $map['captcha_show_wp_lost_password'] );
 	}
 
 	/**

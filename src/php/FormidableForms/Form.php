@@ -82,19 +82,48 @@ class Form {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function get_option( $value, string $option ) {
-		if (
-			! $value ||
-			! is_a( $value, FrmSettings::class ) ||
-			( isset( $value->active_captcha ) && 'hcaptcha' !== $value->active_captcha )
-		) {
+		if ( ! $value || ! is_a( $value, FrmSettings::class ) ) {
 			return $value;
 		}
 
-		$settings                = hcaptcha()->settings();
+		$settings = hcaptcha()->settings();
+		$active   = $value->active_captcha ?? '';
+
+		$replace = $settings &&
+			in_array( $active, [ 'recaptcha', 'turnstile' ], true ) &&
+			$settings->is( 'formidable_forms_status', 'form' ) &&
+			$this->is_protected_request();
+
+		if ( 'hcaptcha' !== $active && ! $replace ) {
+			return $value;
+		}
+
+		// Formidable displays these options to settings delegates. API::verify() owns the secret.
+		$value                   = clone $value;
+		$value->active_captcha   = 'hcaptcha';
 		$value->hcaptcha_pubkey  = $settings ? $settings->get_site_key() : '';
-		$value->hcaptcha_privkey = $settings ? $settings->get_secret_key() : '';
+		$value->hcaptcha_privkey = '';
 
 		return $value;
+	}
+
+	/**
+	 * Keep the builder's native CAPTCHA settings visible in administration.
+	 *
+	 * @return bool
+	 */
+	private function is_protected_request(): bool {
+		if ( ! is_admin() ) {
+			return true;
+		}
+
+		if ( ! wp_doing_ajax() ) {
+			return false;
+		}
+
+		$id = HCaptcha::decode_id_info();
+
+		return $id['valid'] && HCaptcha::get_status_source( 'formidable_forms_status' ) === $id['id']['source'];
 	}
 
 	/**

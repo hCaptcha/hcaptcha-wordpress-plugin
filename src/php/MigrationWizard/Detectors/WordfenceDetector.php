@@ -60,8 +60,7 @@ class WordfenceDetector extends AbstractDetector {
 	public function detect(): array {
 		global $wpdb;
 
-		$results = [];
-		$table   = esc_sql( $wpdb->base_prefix . 'wfls_settings' );
+		$table = esc_sql( $wpdb->base_prefix . 'wfls_settings' );
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$rows = $wpdb->get_results(
@@ -74,7 +73,7 @@ class WordfenceDetector extends AbstractDetector {
 		);
 
 		if ( ! is_array( $rows ) ) {
-			return $results;
+			return [];
 		}
 
 		$settings = [];
@@ -83,26 +82,23 @@ class WordfenceDetector extends AbstractDetector {
 			$settings[ $row->name ] = $row->value;
 		}
 
-		$enabled  = ! empty( $settings['enable-auth-captcha'] );
-		$site_key = $settings['recaptcha-site-key'] ?? '';
-		$secret   = $settings['recaptcha-secret'] ?? '';
-
-		if ( $enabled && ! empty( $site_key ) && ! empty( $secret ) ) {
-			$results[] = $this->build_result(
-				'recaptcha',
-				'wordfence_login',
-				DetectionResult::CONFIDENCE_HIGH,
-				'Wordfence reCAPTCHA is enabled with keys configured.'
-			);
-		} elseif ( ! empty( $site_key ) && ! empty( $secret ) ) {
-			$results[] = $this->build_result(
-				'recaptcha',
-				'wordfence_login',
-				DetectionResult::CONFIDENCE_MEDIUM,
-				'Wordfence reCAPTCHA keys are configured but CAPTCHA may not be enabled.'
-			);
+		if ( empty( $settings['recaptcha-site-key'] ) || empty( $settings['recaptcha-secret'] ) ) {
+			return [];
 		}
 
-		return $results;
+		$enabled = ! empty( $settings['enable-auth-captcha'] );
+		$status  = $enabled
+			? esc_html__( 'Wordfence reCAPTCHA is enabled with keys configured.', 'hcaptcha-for-forms-and-more' )
+			: esc_html__( 'Wordfence reCAPTCHA keys are configured but CAPTCHA may not be enabled.', 'hcaptcha-for-forms-and-more' );
+		$notes   = esc_html__( 'Applying this migration enables the Login Form option for WP Core and Wordfence in hCaptcha Integrations.', 'hcaptcha-for-forms-and-more' );
+
+		return [
+			$this->build_result(
+				'recaptcha',
+				'wordfence_login',
+				$enabled ? DetectionResult::CONFIDENCE_HIGH : DetectionResult::CONFIDENCE_MEDIUM,
+				$status . ' ' . $notes
+			),
+		];
 	}
 }

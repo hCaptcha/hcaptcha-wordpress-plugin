@@ -389,7 +389,7 @@ class CheckoutTest extends WooCommerceTestCase {
 
 		self::assertTrue( wp_script_is( $handle, 'registered' ) );
 		self::assertFalse( wp_script_is( $handle ) );
-		self::assertSame( [ 'hcaptcha', 'wp-api-fetch', 'wc-stripe-actions' ], wp_scripts()->registered[ $handle ]->deps );
+		self::assertSame( [ 'wp-hooks', 'wp-api-fetch', 'wc-stripe-actions' ], wp_scripts()->registered[ $handle ]->deps );
 		self::assertStringContainsString( 'HCaptchaWCStripeExpressObject', wp_scripts()->registered[ $handle ]->extra['data'] );
 		self::assertStringContainsString( 'hcaptcha_wc_checkout_nonce', wp_scripts()->registered[ $handle ]->extra['data'] );
 		self::assertSame(
@@ -402,6 +402,46 @@ class CheckoutTest extends WooCommerceTestCase {
 		);
 		self::assertSame( [ 'wc-stripe-actions' ], $subject->add_stripe_script_dependency( [ 'wc-stripe-actions' ], 'unrelated-script' ) );
 		self::assertSame( [ 'wc-stripe-actions' ], $subject->add_stripe_script_dependency( [ 'wc-stripe-actions' ] ) );
+	}
+
+	/**
+	 * Stripe's controllers still load on pages that do not register the main hCaptcha script.
+	 */
+	public function test_stripe_controllers_load_without_main_hcaptcha_script(): void {
+		$subject = new Checkout();
+
+		$subject->register_stripe_express_script();
+		wp_register_script( 'wc-stripe-actions', 'https://example.com/actions.js', [], '1.0', true );
+		wp_register_script(
+			'wc-stripe-controllers',
+			'https://example.com/controllers.js',
+			$subject->add_stripe_script_dependency( [ 'wc-stripe-actions' ], 'wc-stripe-controllers' ),
+			'1.0',
+			true
+		);
+
+		$scripts = wp_scripts();
+
+		// Pages without a widget do not register the main hCaptcha script.
+		$main = $scripts->registered['hcaptcha'] ?? null;
+
+		wp_deregister_script( 'hcaptcha' );
+
+		try {
+			$scripts->all_deps( [ 'wc-stripe-controllers' ] );
+
+			self::assertContains( 'hcaptcha-wc-stripe-express', $scripts->to_do );
+			self::assertContains( 'wc-stripe-controllers', $scripts->to_do );
+		} finally {
+			$scripts->to_do = [];
+
+			if ( $main ) {
+				$scripts->registered['hcaptcha'] = $main;
+			}
+
+			wp_deregister_script( 'wc-stripe-controllers' );
+			wp_deregister_script( 'wc-stripe-actions' );
+		}
 	}
 
 	/**

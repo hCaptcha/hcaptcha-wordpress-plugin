@@ -50,7 +50,8 @@ class Base {
 		$this->mode_embed = hcaptcha()->settings()->is( 'cf7_status', 'embed' );
 		$this->mode_live  = hcaptcha()->settings()->is( 'cf7_status', 'live' );
 
-		if ( ! ( $this->mode_auto || $this->mode_embed ) ) {
+		// Embedded widgets cover only selected forms. Keep the global native service for the rest.
+		if ( ! $this->mode_auto ) {
 			return;
 		}
 
@@ -75,16 +76,5 @@ class Base {
 		}
 
 		return $value;
-	}
-
-	/**
-	 * Whether the form contains a Stripe element.
-	 *
-	 * @param string $output Output.
-	 *
-	 * @return bool
-	 */
-	protected function has_stripe_element( string $output ): bool {
-		return false !== strpos( $output, '<div class="wpcf7-stripe">' );
 	}
 }

@@ -268,6 +268,7 @@ abstract class HCaptchaTestCase extends TestCase {
 					'lost_pass',
 					'order_tracking',
 					'order_withdrawal',
+					'order_pay',
 					'register',
 				],
 			'woocommerce_wishlists_status' =>
@@ -805,7 +806,10 @@ abstract class HCaptchaTestCase extends TestCase {
 					'type'    => 'checkbox',
 					'options' =>
 						[
-							'form' => 'Avada Form',
+							'form'      => 'Avada Form',
+							'login'     => 'User Login Form',
+							'lost_pass' => 'Lost Password Form',
+							'register'  => 'User Register Form',
 						],
 				],
 			'back_in_stock_notifier_status'  => [
@@ -835,8 +839,9 @@ abstract class HCaptchaTestCase extends TestCase {
 					'type'    => 'checkbox',
 					'options' =>
 						[
-							'contact' => 'Contact Form',
-							'login'   => 'Login Form',
+							'contact'   => 'Contact Form',
+							'login'     => 'Login Form',
+							'subscribe' => 'Subscribe Form',
 						],
 				],
 			'blocksy_status'                 => [
@@ -873,10 +878,12 @@ abstract class HCaptchaTestCase extends TestCase {
 				'label'   => 'Classified Listing',
 				'type'    => 'checkbox',
 				'options' => [
-					'contact'   => 'Contact Form',
-					'login'     => 'Login Form',
-					'lost_pass' => 'Lost Password Form',
-					'register'  => 'Register Form',
+					'contact'      => 'Contact Form',
+					'login'        => 'Login Form',
+					'listing'      => 'Listing Form',
+					'lost_pass'    => 'Lost Password Form',
+					'register'     => 'Register Form',
+					'report_abuse' => 'Report Abuse Form',
 				],
 			],
 			'coblocks_status'                => [
@@ -947,7 +954,9 @@ abstract class HCaptchaTestCase extends TestCase {
 					'type'    => 'checkbox',
 					'options' =>
 						[
-							'button' => 'Button',
+							'button'   => 'Button',
+							'login'    => 'Login Form',
+							'register' => 'Register Form',
 						],
 				],
 			'easy_digital_downloads_status'  => [
@@ -968,7 +977,7 @@ abstract class HCaptchaTestCase extends TestCase {
 					'type'    => 'checkbox',
 					'options' =>
 						[
-							'form'  => 'Form',
+							'form'  => 'Form and Atomic Form',
 							'login' => 'Login',
 						],
 				],
@@ -976,8 +985,9 @@ abstract class HCaptchaTestCase extends TestCase {
 				'label'   => 'Essential Addons',
 				'type'    => 'checkbox',
 				'options' => [
-					'login'    => 'Login',
-					'register' => 'Register',
+					'login'     => 'Login',
+					'lost_pass' => 'Lost Password',
+					'register'  => 'Register',
 				],
 			],
 			'essential_blocks_status'        => [
@@ -1038,7 +1048,8 @@ abstract class HCaptchaTestCase extends TestCase {
 				'logo'    => 'svg',
 				'type'    => 'checkbox',
 				'options' => [
-					'form' => 'Form',
+					'form'            => 'Form',
+					'donor_dashboard' => 'Donor Dashboard Email Access',
 				],
 			],
 			'gravity_status'                 =>
@@ -1147,6 +1158,16 @@ abstract class HCaptchaTestCase extends TestCase {
 						'login' => 'Login Form',
 					],
 				],
+			'mec_status'                     =>
+				[
+					'label'   => 'Modern Events Calendar',
+					'logo'    => 'svg',
+					'type'    => 'checkbox',
+					'options' => [
+						'booking' => 'Booking',
+						'fes'     => 'Frontend Event Submission',
+					],
+				],
 			'memberpress_status'             =>
 				[
 					'label'   => 'MemberPress',
@@ -1154,8 +1175,9 @@ abstract class HCaptchaTestCase extends TestCase {
 					'type'    => 'checkbox',
 					'options' =>
 						[
-							'login'    => 'Login Form',
-							'register' => 'Register Form',
+							'login'     => 'Login Form',
+							'lost_pass' => 'Forgot Password Form',
+							'register'  => 'Register Form',
 						],
 				],
 			'metform_status'                 =>
@@ -1265,7 +1287,11 @@ abstract class HCaptchaTestCase extends TestCase {
 				'label'   => 'Support Candy',
 				'type'    => 'checkbox',
 				'options' => [
-					'form' => 'Form',
+					'form'     => 'Form',
+					'login'    => 'Portal Login',
+					'register' => 'Portal Registration',
+					'profile'  => 'Profile Form',
+					'upload'   => 'File Upload',
 				],
 			],
 			'theme_my_login_status'          => [
@@ -1331,6 +1357,7 @@ abstract class HCaptchaTestCase extends TestCase {
 							'lost_pass'          => 'Lost Password Form',
 							'order_tracking'     => 'Order Tracking Form',
 							'order_withdrawal'   => 'Order Withdrawal Form',
+							'order_pay'          => 'Pay for Order Form',
 							'register'           => 'Register Form',
 						],
 				],
@@ -1395,7 +1422,10 @@ abstract class HCaptchaTestCase extends TestCase {
 					'type'    => 'checkbox',
 					'options' =>
 						[
+							'login'     => 'Login Form',
+							'lost_pass' => 'Lost Password Form',
 							'new_topic' => 'New Topic Form',
+							'register'  => 'Register Form',
 							'reply'     => 'Reply Form',
 						],
 				],

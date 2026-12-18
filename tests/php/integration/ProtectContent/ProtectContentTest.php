@@ -39,6 +39,221 @@ class ProtectContentTest extends HCaptchaWPTestCase {
 	private const SESSION_COOKIE_NAME = 'hcaptcha_content_protection_session';
 
 	/**
+	 * Feed queries must exclude posts that require content protection.
+	 */
+	public function test_feed_excludes_protected_posts(): void {
+		$protected_id = $this->factory()->post->create(
+			[
+				'post_status'  => 'publish',
+				'post_content' => 'Protected feed marker.',
+			]
+		);
+		$public_id    = $this->factory()->post->create( [ 'post_status' => 'publish' ] );
+
+		$this->configure_protected_urls( get_permalink( $protected_id ) );
+		$_SERVER['REQUEST_URI'] = '/feed/';
+		$subject                = new ProtectContent();
+		$subject->init();
+
+		$feed = new WP_Query( [ 'feed' => 'rss2' ] );
+		$ids  = wp_list_pluck( $feed->posts, 'ID' );
+
+		self::assertContains( $public_id, $ids );
+		self::assertNotContains( $protected_id, $ids );
+
+		$session_id                           = 'v1.' . str_repeat( 'a', 64 );
+		$_COOKIE[ self::SESSION_COOKIE_NAME ] = $session_id;
+		$_COOKIE[ self::COOKIE_NAME ]         = $this->create_clearance_cookie(
+			str_repeat( 'b', 64 ),
+			$session_id,
+			get_permalink( $protected_id ),
+			time() + 300
+		);
+
+		$cleared_feed = new WP_Query( [ 'feed' => 'rss2' ] );
+		self::assertContains( $protected_id, wp_list_pluck( $cleared_feed->posts, 'ID' ) );
+	}
+
+	/**
+	 * Unexpected the_posts values from other filters pass through.
+	 */
+	public function test_the_posts_filter_accepts_unexpected_arguments(): void {
+		$post_id = $this->factory()->post->create( [ 'post_status' => 'publish' ] );
+
+		$this->configure_protected_urls( get_permalink( $post_id ) );
+		$_SERVER['REQUEST_URI'] = '/feed/';
+		$subject                = new ProtectContent();
+		$subject->init();
+
+		$posts = [ get_post( $post_id ) ];
+
+		self::assertSame( $posts, $subject->protect_listed_posts( $posts ) );
+		self::assertNull( $subject->protect_listed_posts( null, new WP_Query() ) );
+
+		$feed = new WP_Query();
+		$feed->parse_query( [ 'feed' => 'rss2' ] );
+
+		self::assertSame( [ 'not a post' ], $subject->protect_listed_posts( [ 'not a post', get_post( $post_id ) ], $feed ) );
+	}
+
+	/**
+	 * Search results, archives, and post blocks exclude posts that require content protection.
+	 */
+	public function test_listings_exclude_protected_posts(): void {
+		$protected_id = $this->factory()->post->create(
+			[
+				'post_status'  => 'publish',
+				'post_content' => 'Protected listing marker.',
+			]
+		);
+		$public_id    = $this->factory()->post->create(
+			[
+				'post_status'  => 'publish',
+				'post_content' => 'Public listing marker.',
+			]
+		);
+
+		$this->configure_protected_urls( get_permalink( $protected_id ) );
+		$_SERVER['REQUEST_URI'] = '/?s=marker';
+		$subject                = new ProtectContent();
+		$subject->init();
+
+		$search = new WP_Query( [ 's' => 'listing marker' ] );
+		$ids    = wp_list_pluck( $search->posts, 'ID' );
+
+		self::assertContains( $public_id, $ids );
+		self::assertNotContains( $protected_id, $ids );
+
+		// A post block that selects the protected post on another page.
+		$block = new WP_Query( [ 'p' => $protected_id ] );
+
+		self::assertSame( [], $block->posts );
+
+		// The singular main query is left to the challenge page.
+		$main                    = new WP_Query( [ 'p' => $protected_id ] );
+		$GLOBALS['wp_the_query'] = $main; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+
+		try {
+			self::assertTrue( $main->is_main_query() );
+			self::assertSame( [ $protected_id ], wp_list_pluck( $main->query( [ 'p' => $protected_id ] ), 'ID' ) );
+		} finally {
+			$GLOBALS['wp_the_query'] = $GLOBALS['wp_query']; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		}
+
+		$session_id                           = 'v1.' . str_repeat( 'a', 64 );
+		$_COOKIE[ self::SESSION_COOKIE_NAME ] = $session_id;
+		$_COOKIE[ self::COOKIE_NAME ]         = $this->create_clearance_cookie(
+			str_repeat( 'b', 64 ),
+			$session_id,
+			get_permalink( $protected_id ),
+			time() + 300
+		);
+
+		$cleared = new WP_Query( [ 's' => 'listing marker' ] );
+
+		self::assertContains( $protected_id, wp_list_pluck( $cleared->posts, 'ID' ) );
+	}
+
+	/**
+	 * Comment lists, REST collections, and comment feeds exclude comments on protected posts.
+	 */
+	public function test_comments_exclude_protected_posts(): void {
+		$protected_id      = $this->factory()->post->create( [ 'post_status' => 'publish' ] );
+		$public_id         = $this->factory()->post->create( [ 'post_status' => 'publish' ] );
+		$protected_comment = $this->factory()->comment->create( [ 'comment_post_ID' => $protected_id ] );
+		$public_comment    = $this->factory()->comment->create( [ 'comment_post_ID' => $public_id ] );
+
+		$this->configure_protected_urls( get_permalink( $protected_id ) );
+		$_SERVER['REQUEST_URI'] = '/comments/feed/';
+		$subject                = new ProtectContent();
+		$subject->init();
+
+		$ids = wp_list_pluck( get_comments(), 'comment_ID' );
+
+		self::assertContains( (string) $public_comment, $ids );
+		self::assertNotContains( (string) $protected_comment, $ids );
+
+		$rest = rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/comments' ) );
+		$ids  = wp_list_pluck( $rest->get_data(), 'id' );
+
+		self::assertContains( $public_comment, $ids );
+		self::assertNotContains( $protected_comment, $ids );
+
+		$feed = new WP_Query( [ 'feed' => 'comments-rss2' ] );
+		$ids  = wp_list_pluck( $feed->comments, 'comment_ID' );
+
+		self::assertTrue( $feed->is_comment_feed() );
+		self::assertContains( (string) $public_comment, $ids );
+		self::assertNotContains( (string) $protected_comment, $ids );
+		self::assertSame( count( $feed->comments ), $feed->comment_count );
+
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
+
+		self::assertContains( (string) $protected_comment, wp_list_pluck( get_comments(), 'comment_ID' ) );
+	}
+
+	/**
+	 * Comment filtering serves visitors only and covers single REST comments and oEmbed.
+	 */
+	public function test_comment_scope_and_single_resources(): void {
+		$author_id         = $this->factory()->user->create( [ 'role' => 'author' ] );
+		$protected_id      = $this->factory()->post->create(
+			[
+				'post_status' => 'publish',
+				'post_author' => $author_id,
+			]
+		);
+		$public_id         = $this->factory()->post->create( [ 'post_status' => 'publish' ] );
+		$protected_comment = (string) $this->factory()->comment->create( [ 'comment_post_ID' => $protected_id ] );
+		$public_comment    = (string) $this->factory()->comment->create( [ 'comment_post_ID' => $public_id ] );
+
+		$this->configure_protected_urls( get_permalink( $protected_id ) );
+		$_SERVER['REQUEST_URI'] = '/';
+		$subject                = new ProtectContent();
+		$subject->init();
+
+		self::assertNotContains( $protected_comment, wp_list_pluck( get_comments(), 'comment_ID' ) );
+
+		$previous_server = $GLOBALS['wp_rest_server'] ?? null;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolate the native REST registry.
+		$GLOBALS['wp_rest_server'] = null;
+
+		try {
+			$server           = rest_get_server();
+			$comment_response = $server->dispatch( new WP_REST_Request( 'GET', '/wp/v2/comments/' . $protected_comment ) );
+			$public_response  = $server->dispatch( new WP_REST_Request( 'GET', '/wp/v2/comments/' . $public_comment ) );
+			$protected_embed  = new WP_REST_Request( 'GET', '/oembed/1.0/embed' );
+			$public_embed     = new WP_REST_Request( 'GET', '/oembed/1.0/embed' );
+			$protected_embed->set_param( 'url', get_permalink( $protected_id ) );
+			$public_embed->set_param( 'url', get_permalink( $public_id ) );
+
+			self::assertSame( 403, $comment_response->get_status() );
+			self::assertSame( 'hcaptcha_content_protected', $comment_response->get_data()['code'] );
+			self::assertSame( 200, $public_response->get_status() );
+			self::assertSame( 404, $server->dispatch( $protected_embed )->get_status() );
+			self::assertSame( 200, $server->dispatch( $public_embed )->get_status() );
+		} finally {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the native REST registry.
+			$GLOBALS['wp_rest_server'] = $previous_server;
+		}
+
+		// Cron reads comments for notifications and exports.
+		add_filter( 'wp_doing_cron', '__return_true' );
+
+		try {
+			self::assertContains( $protected_comment, wp_list_pluck( get_comments(), 'comment_ID' ) );
+		} finally {
+			remove_filter( 'wp_doing_cron', '__return_true' );
+		}
+
+		// The post's author reads its comments without clearance.
+		wp_set_current_user( $author_id );
+
+		self::assertContains( $protected_comment, wp_list_pluck( get_comments(), 'comment_ID' ) );
+		self::assertSame( $protected_id, $subject->protect_oembed( $protected_id ) );
+	}
+
+	/**
 	 * REST post and page responses use the selected resource's clearance scope.
 	 *
 	 * @return void
@@ -159,6 +374,7 @@ class ProtectContentTest extends HCaptchaWPTestCase {
 		$GLOBALS['wp_rest_server'] = null;
 
 		try {
+			$subject->build_index();
 			$server = rest_get_server();
 			$search = new WP_REST_Request( 'GET', '/wp/v2/search' );
 			$search->set_query_params(
@@ -271,56 +487,134 @@ class ProtectContentTest extends HCaptchaWPTestCase {
 		}
 	}
 
-	/**
-	 * Broad REST searches inspect every batch without rejecting the request.
-	 *
-	 * @return void
-	 */
-	public function test_rest_search_filters_candidates_beyond_first_batch(): void {
-		$protected_post = $this->factory()->post->create( [ 'post_status' => 'publish' ] );
-		$public_post    = $this->factory()->post->create( [ 'post_status' => 'publish' ] );
-		$this->configure_protected_urls( get_permalink( $protected_post ) );
-		$_SERVER['REQUEST_URI'] = '/wp-json/wp/v2/search';
-		$subject                = new ProtectContent();
+	/** The visibility index filters SQL totals and pages without a candidate scan. */
+	public function test_indexed_rest_pagination(): void {
+		$hidden = $this->factory()->post->create( [ 'post_status' => 'publish' ] );
+		$public = $this->factory()->post->create_many( 3, [ 'post_status' => 'publish' ] );
+		$this->configure_protected_urls( get_permalink( $hidden ) );
+		$subject = new ProtectContent();
 		$subject->init();
+		$subject->build_index();
 		$request = new WP_REST_Request( 'GET', '/wp/v2/search' );
 		$args    = [
 			'post_type'      => 'post',
 			'post_status'    => 'publish',
-			'posts_per_page' => 10,
+			'posts_per_page' => 1,
+			'orderby'        => 'ID',
+			'order'          => 'ASC',
+			'paged'          => 2,
+			'post__in'       => array_merge( [ $hidden ], $public ),
 		];
-		$offsets = [];
-		$pretend = static function ( $posts, WP_Query $query ) use ( &$offsets, $protected_post, $public_post ) {
-			if ( 'ids' === $query->get( 'fields' ) ) {
-				self::assertSame( 500, $query->get( 'posts_per_page' ) );
-				$offset    = (int) $query->get( 'offset' );
-				$offsets[] = $offset;
+		$indexed = $subject->protect_rest_query( $args, $request );
+		self::assertArrayHasKey( 'meta_query', $indexed );
+		$query = new WP_Query( $indexed );
+		self::assertSame( 3, (int) $query->found_posts );
+		self::assertSame( $public[1], $query->posts[0]->ID );
+		$this->configure_protected_urls( get_permalink( $public[1] ) );
+		$subject->init();
+		self::assertArrayNotHasKey( 'meta_query', $subject->protect_rest_query( $args, $request ) );
+	}
 
-				return 1000 === $offset ? [ $protected_post ] : array_fill( 0, 500, $public_post );
+	/**
+	 * The REST candidate scan loads posts in batches instead of one query per post.
+	 */
+	public function test_rest_collection_scan_primes_post_caches(): void {
+		global $wpdb;
+
+		$post_ids = $this->factory()->post->create_many( 20, [ 'post_status' => 'publish' ] );
+		$this->configure_protected_urls( get_permalink( $post_ids[0] ) );
+		$_SERVER['REQUEST_URI'] = '/wp-json/wp/v2/posts';
+		$subject                = new ProtectContent();
+		$subject->init();
+
+		array_map( 'clean_post_cache', $post_ids );
+
+		$queries = $wpdb->num_queries;
+		$result  = $subject->protect_rest_query( [ 'post_type' => 'post' ], new WP_REST_Request( 'GET', '/wp/v2/posts' ) );
+
+		self::assertNotContains( $post_ids[0], $result['post__in'] );
+		self::assertLessThan( 10, $wpdb->num_queries - $queries );
+	}
+
+	/**
+	 * Users who edit the queried posts skip the candidate scan and its limit.
+	 */
+	public function test_rest_collection_scan_skipped_for_editors(): void {
+		$post_id = $this->factory()->post->create( [ 'post_status' => 'publish' ] );
+		$this->configure_protected_urls( get_permalink( $post_id ) );
+		$_SERVER['REQUEST_URI'] = '/wp-json/wp/v2/search';
+		$subject                = new ProtectContent();
+		$subject->init();
+		$scans   = 0;
+		$pretend = static function ( $posts, WP_Query $query ) use ( &$scans, $post_id ) {
+			if ( 'ids' !== $query->get( 'fields' ) ) {
+				return $posts;
 			}
 
-			return $posts;
+			++$scans;
+
+			return array_fill( 0, 500, $post_id );
 		};
 
 		add_filter( 'posts_pre_query', $pretend, 10, 2 );
 
 		try {
-			$result = $subject->protect_rest_query( $args, $request );
+			wp_set_current_user( self::factory()->user->create( [ 'role' => 'author' ] ) );
 
-			self::assertSame( [ 0, 500, 1000 ], $offsets );
-			self::assertSame( [ $protected_post ], $result['post__not_in'] );
-			self::assertSame( 10, $result['posts_per_page'] );
+			$request  = new WP_REST_Request( 'GET', '/wp/v2/search' );
+			$args     = [ 'post_type' => [ 'post' ] ];
+			$result   = $subject->protect_rest_query( $args, $request );
 			$response = new WP_REST_Response( [] );
+
+			self::assertSame( $args, $result );
+			self::assertSame( 0, $scans );
 			self::assertSame( $response, $subject->protect_rest_response( $response, [], $request ) );
+			self::assertSame( $response, $subject->protect_rest_post( $response, get_post( $post_id ), $request ) );
+
+			wp_set_current_user( self::factory()->user->create( [ 'role' => 'subscriber' ] ) );
+
+			$request = new WP_REST_Request( 'GET', '/wp/v2/search' );
+			$result  = $subject->protect_rest_query( $args, $request );
+
+			self::assertSame( [ 0 ], $result['post__in'] );
+			self::assertGreaterThan( 0, $scans );
 		} finally {
 			remove_filter( 'posts_pre_query', $pretend );
 		}
+	}
 
-		$included     = new WP_REST_Request( 'GET', '/wp/v2/search' );
-		$included_ids = array_merge( array_fill( 0, 1000, $public_post ), [ $protected_post ] );
-		$result       = $subject->protect_rest_query( [ 'post__in' => $included_ids ], $included );
+	/** One-item requests do bounded work even when thousands of candidates match. */
+	public function test_rest_collection_candidate_scan_is_bounded(): void {
+		$hidden = $this->factory()->post->create( [ 'post_status' => 'publish' ] );
+		$public = $this->factory()->post->create( [ 'post_status' => 'publish' ] );
+		$this->configure_protected_urls( get_permalink( $hidden ) );
+		$subject = new ProtectContent();
+		$subject->init();
+		$request = new WP_REST_Request( 'GET', '/wp/v2/posts' );
+		$limits  = [];
+		$pretend = static function ( $posts, WP_Query $query ) use ( &$limits, $hidden, $public ) {
+			if ( 'ids' !== $query->get( 'fields' ) ) {
+				return $posts;
+			}
 
-		self::assertSame( array_fill( 0, 1000, $public_post ), array_values( $result['post__in'] ) );
+			$limits[] = $query->get( 'posts_per_page' );
+
+			return array_merge( [ $hidden, $public ], range( 10000, 15000 ) );
+		};
+		add_filter( 'posts_pre_query', $pretend, 10, 2 );
+
+		try {
+			$args = [ 'posts_per_page' => 1 ];
+			foreach ( [ $args, $args + [ 'post__in' => range( 1, 5001 ) ] ] as $query ) {
+				$result = $subject->protect_rest_query( $query, $request );
+				self::assertSame( [ $public ], $result['post__in'] );
+				$response = new WP_REST_Response( [] );
+				self::assertSame( $response, $subject->protect_rest_response( $response, [], $request ) );
+			}
+			self::assertSame( [ 16, 16 ], $limits );
+		} finally {
+			remove_filter( 'posts_pre_query', $pretend );
+		}
 	}
 
 	/**
@@ -560,6 +854,81 @@ class ProtectContentTest extends HCaptchaWPTestCase {
 		);
 
 		$method->setAccessible( false );
+	}
+
+	/**
+	 * Full URL rules retain the site's nonstandard port and reject supplied origins.
+	 *
+	 * @return void
+	 */
+	public function test_full_url_rule_with_site_port_protects_request(): void {
+		$site_url = static function (): string {
+			return 'https://example.test:8443';
+		};
+		$subject  = new ProtectContent();
+
+		add_filter( 'home_url', $site_url );
+
+		try {
+			$this->configure_protected_urls( 'https://example.test:8443/private' );
+			$_SERVER['REQUEST_URI'] = '/private';
+			$subject->init();
+
+			self::assertSame( 'https://example.test:8443/private', $this->get_protected_property( $subject, 'resource_scope' ) );
+
+			$method = $this->set_method_accessibility( $subject, 'normalize_url' );
+			self::assertSame( 'https://example.test:8443/private', $method->invoke( $subject, 'http://attacker.example:9999/private' ) );
+			$method->setAccessible( false );
+
+		} finally {
+			remove_action( 'template_redirect', [ $subject, 'protect_content' ], -PHP_INT_MAX );
+			remove_filter( 'home_url', $site_url );
+		}
+	}
+
+	/**
+	 * Full URL rules written for the 5.5.0 form without the port keep protecting the page.
+	 *
+	 * @param string $rule Rule saved for the 5.5.0 URL form.
+	 *
+	 * @return void
+	 * @dataProvider dp_test_legacy_full_url_rule_still_protects_request
+	 */
+	public function test_legacy_full_url_rule_still_protects_request( string $rule ): void {
+		$site_url = static function (): string {
+			return 'https://example.test:8443';
+		};
+		$subject  = new ProtectContent();
+
+		add_filter( 'home_url', $site_url );
+
+		try {
+			$this->configure_protected_urls( $rule );
+			$_SERVER['REQUEST_URI'] = '/private';
+			$subject->init();
+
+			$normalized = $this->get_protected_property( $subject, 'request_uri' );
+
+			self::assertSame( 'https://example.test:8443/private', $normalized );
+			self::assertSame( $rule, $this->get_protected_property( $subject, 'resource_scope' ) );
+		} finally {
+			remove_action( 'template_redirect', [ $subject, 'protect_content' ], -PHP_INT_MAX );
+			remove_filter( 'home_url', $site_url );
+		}
+	}
+
+	/**
+	 * Data provider for test_legacy_full_url_rule_still_protects_request().
+	 *
+	 * The test request is not over SSL, so the 5.5.0 form used the http scheme.
+	 *
+	 * @return array
+	 */
+	public function dp_test_legacy_full_url_rule_still_protects_request(): array {
+		return [
+			'literal' => [ 'http://example.test/private' ],
+			'regex'   => [ '^http://example\.test/private$' ],
+		];
 	}
 
 	/**
@@ -1389,7 +1758,10 @@ HTML;
 		$expected .= <<<'HTML'
 <script>
 (()=>{'use strict';let loaded=!1,scrolled=!1,timerId;function load(){if(loaded){return}
-loaded=!0;clearTimeout(timerId);window.removeEventListener('touchstart',load);document.body.removeEventListener('mouseenter',load);document.body.removeEventListener('click',load);window.removeEventListener('keydown',load);window.removeEventListener('scroll',scrollHandler);const t=document.getElementsByTagName('script')[0];const s=document.createElement('script');s.type='text/javascript';s.id='hcaptcha-api';s.src='https://js.hcaptcha.com/1/api.js?onload=hCaptchaOnLoad&render=explicit';s.async=!0;t.parentNode.insertBefore(s,t)}
+loaded=!0;clearTimeout(timerId);window.removeEventListener('touchstart',load);document.body.removeEventListener('mouseenter',load);document.body.removeEventListener('click',load);window.removeEventListener('keydown',load);window.removeEventListener('scroll',scrollHandler);const t=document.getElementsByTagName('script')[0];const s=document.createElement('script');s.type='text/javascript';s.id='hcaptcha-api';const scriptArgs={"src":"https://js.hcaptcha.com/1/api.js?onload=hCaptchaOnLoad\u0026render=explicit"};for(const[key,value]of Object.entries(scriptArgs)){if('data'===key){for(const[dataKey,dataValue]of Object.entries(value)){s.setAttribute('data-'+dataKey,dataValue)}
+continue}
+s[key]=value}
+s.async=!0;t.parentNode.insertBefore(s,t)}
 function scrollHandler(){if(!scrolled){scrolled=!0;return}
 load()}
 document.addEventListener('hCaptchaBeforeAPI',function(){const delay=-100;if(delay>=0){timerId=setTimeout(load,delay)}
@@ -1430,7 +1802,10 @@ HTML;
 
 		$subject->show_protection_page();
 
-		self::assertSame( $expected, ob_get_clean() );
+		$actual = ob_get_clean();
+		// WordPress 7.2 changes the order of these anchor attributes.
+		$actual = str_replace( 'rel="noopener noreferrer" target="_blank"', 'target="_blank" rel="noopener noreferrer"', $actual );
+		self::assertSame( $expected, $actual );
 	}
 
 	/**

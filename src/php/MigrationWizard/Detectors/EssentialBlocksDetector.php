@@ -61,7 +61,7 @@ class EssentialBlocksDetector extends AbstractDetector {
 				'recaptcha',
 				'essential_blocks_form',
 				DetectionResult::CONFIDENCE_HIGH,
-				'An Essential Blocks form contains a Google reCAPTCHA block. Remove that block from each form after enabling hCaptcha.'
+				'An Essential Blocks form contains a Google reCAPTCHA block. hCaptcha hides it while the form integration is enabled.'
 			),
 		];
 	}

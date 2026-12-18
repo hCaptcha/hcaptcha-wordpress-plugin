@@ -792,10 +792,9 @@ class Playground {
 	 * @return bool
 	 */
 	private function is_playground_host(): bool {
-
 		$host = wp_parse_url( home_url(), PHP_URL_HOST );
 
-		return strpos( $host, 'playground.wordpress.net' ) !== false;
+		return in_array( strtolower( (string) $host ), [ 'playground.wordpress.net', 'wpsandbox.wordpress.net' ], true );
 	}
 
 	/**

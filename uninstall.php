@@ -6,10 +6,16 @@
  */
 
 use HCaptcha\AutoVerify\AutoVerify;
+use HCaptcha\Forminator\PaymentGrant;
+use HCaptcha\GiveWP\PayPalGrant;
 use HCaptcha\Helpers\FormSubmitTimeStore;
 use HCaptcha\Helpers\LoginAttempts;
 use HCaptcha\Migrations\Migrations;
+use HCaptcha\ProtectContent\ProtectContent;
 use HCaptcha\Settings\PluginSettingsBase;
+use HCaptcha\Settings\SettingsStorage;
+use HCaptcha\WC\OrderPayGrant;
+use HCaptcha\Wordfence\LoginGrant;
 use KAGG\Settings\Abstracts\SettingsBase;
 
 if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
@@ -73,8 +79,13 @@ function hcap_delete_events_table(): void {
 function hcap_cleanup_site_data( array $options ): void {
 	hcap_delete_options( $options );
 	AutoVerify::delete_all();
+	ProtectContent::delete_index();
 	FormSubmitTimeStore::delete_all();
 	LoginAttempts::delete_all();
+	LoginGrant::delete_all();
+	PaymentGrant::delete_all();
+	PayPalGrant::delete_all();
+	OrderPayGrant::delete_all();
 	hcap_delete_events_table();
 }
 
@@ -85,7 +96,7 @@ function hcap_cleanup_site_data( array $options ): void {
  * @noinspection DisconnectedForeachInstructionInspection
  */
 function hcap_cleanup_data(): void {
-	$options              = get_option( PluginSettingsBase::OPTION_NAME, [] );
+	$options              = SettingsStorage::get();
 	$cleanup_on_uninstall = $options['cleanup_on_uninstall'] ?? '';
 
 	if ( [ 'on' ] !== $cleanup_on_uninstall ) {
@@ -94,7 +105,7 @@ function hcap_cleanup_data(): void {
 
 	// Perform plugin cleanup tasks.
 	$settings    = [ PluginSettingsBase::OPTION_NAME, PluginSettingsBase::OPTION_NAME . SettingsBase::NETWORK_WIDE ];
-	$other       = [ Migrations::MIGRATED_VERSIONS_OPTION_NAME ];
+	$other       = [ Migrations::MIGRATED_VERSIONS_OPTION_NAME, Migrations::LEGACY_OPTIONS_CHECKED, Migrations::LEGACY_IMPORT_FIELDS ];
 	$all_options = array_merge( $settings, $other );
 
 	if ( ! is_multisite() ) {

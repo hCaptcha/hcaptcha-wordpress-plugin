@@ -291,6 +291,7 @@ class SystemInfoTest extends HCaptchaTestCase {
 			'akismet' => [],
 		];
 		$server                 = 'Apache/2.4.57 (Ubuntu)';
+		$mec_pad                = str_repeat( ' ', 15 );
 		$metform_pad            = str_repeat( ' ', 30 );
 		$paypal_payments_pad    = str_repeat( ' ', 10 );
 		$expected               = "
@@ -354,6 +355,9 @@ Asgaros:
   Form:                               Off
 Avada:                                
   Avada Form:                         On
+  User Login Form:                    Off
+  Lost Password Form:                 Off
+  User Register Form:                 Off
 Back In Stock Notifier:               
   Back In Stock Notifier Form:        Off
 bbPress:                              
@@ -365,6 +369,7 @@ bbPress:
 Beaver Builder:                       
   Contact Form:                       On
   Login Form:                         On
+  Subscribe Form:                     Off
 blocksy:                              
   Newsletter Subscribe (Free):        Off
   Product Review (Pro):               Off
@@ -379,8 +384,10 @@ BuddyPress:
 Classified Listing:                   
   Contact Form:                       Off
   Login Form:                         Off
+  Listing Form:                       Off
   Lost Password Form:                 Off
   Register Form:                      Off
+  Report Abuse Form:                  Off
 CoBlocks:                             
   Form:                               Off
 Colorlib Login Customizer:            
@@ -402,16 +409,19 @@ Divi Builder:
   Divi Builder Login Form:            Off
 Download Manager:                     
   Button:                             On
+  Login Form:                         Off
+  Register Form:                      Off
 Easy Digital Downloads:               
   Checkout Form:                      Off
   Login Form:                         Off
   Lost Password Form:                 Off
   Register Form:                      Off
 Elementor Pro:                        
-  Form:                               On
+  Form and Atomic Form:               On
   Login:                              Off
 Essential Addons:                     
   Login:                              Off
+  Lost Password:                      Off
   Register:                           Off
 Essential Blocks:                     
   Form:                               Off
@@ -430,6 +440,7 @@ Forminator:
   Form:                               Off
 GiveWP:                               
   Form:                               On
+  Donor Dashboard Email Access:       Off
 Gravity Forms:                        
   Form Auto-Add:                      On
   Form Embed:                         Off
@@ -461,9 +472,13 @@ Maintenance:
   Login Form:                         Off
 MemberPress:                          
   Login Form:                         Off
+  Forgot Password Form:               Off
   Register Form:                      On
 MetForm:$metform_pad
   Form:                               On
+Modern Events Calendar:$mec_pad
+  Booking:                            Off
+  Frontend Event Submission:          Off
 Ninja Forms:                          
   Form:                               On
 Otter Blocks:                         
@@ -490,6 +505,10 @@ Subscriber:
   Form:                               On
 Support Candy:                        
   Form:                               Off
+  Portal Login:                       Off
+  Portal Registration:                Off
+  Profile Form:                       Off
+  File Upload:                        Off
 Theme My Login:                       
   Login Form:                         Off
   Lost Password Form:                 Off
@@ -517,6 +536,7 @@ WooCommerce:
   Lost Password Form:                 On
   Order Tracking Form:                On
   Order Withdrawal Form:              On
+  Pay for Order Form:                 On
   Register Form:                      On
 WooCommerce Germanized:               
   Return Request Form:                Off
@@ -535,7 +555,10 @@ WPForms:
   Form Auto-Add:                      Off
   Form Embed:                         Off
 WPForo:                               
+  Login Form:                         Off
+  Lost Password Form:                 Off
   New Topic Form:                     On
+  Register Form:                      Off
   Reply Form:                         On
 
 -- Site Info --

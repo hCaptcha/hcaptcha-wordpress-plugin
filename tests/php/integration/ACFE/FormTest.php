@@ -343,6 +343,8 @@ class FormTest extends HCaptchaPluginWPTestCase {
 
 		self::assertSame( $expected, $subject->verify( $valid, $value, $field, $input ) );
 		self::assertSame( $form_id, $this->get_protected_property( $subject, 'form_id' ) );
+		$transient_name = $this->set_method_accessibility( $subject, 'get_transient_name' )->invoke( $subject, $post_data );
+		self::assertSame( $result ? [ $form_id, true ] : false, get_transient( $transient_name ) );
 
 		remove_filter( 'wp_doing_ajax', '__return_true' );
 		$_POST                 = $post_data;
@@ -350,6 +352,13 @@ class FormTest extends HCaptchaPluginWPTestCase {
 
 		self::assertSame( $expected, $subject->verify( $valid, $value, $field, $input ) );
 		self::assertSame( $form_id, $this->get_protected_property( $subject, 'form_id' ) );
+
+		if ( $result ) {
+			self::assertSame( [ $form_id, 'used' ], get_transient( $transient_name ) );
+			$_POST                 = $post_data;
+			hcaptcha()->has_result = false;
+			self::assertSame( 'Token replayed or expired.', $subject->verify( $valid, $value, $field, $input ) );
+		}
 	}
 
 	/**
@@ -413,7 +422,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 
 		$_POST                 = $post_data;
 		hcaptcha()->has_result = false;
-		self::assertSame( $expected, $subject->verify( true, $value, $field, 'captcha' ) );
+		self::assertSame( $result ? $expected : 'Token replayed or expired.', $subject->verify( true, $value, $field, 'captcha' ) );
 
 		$_POST                 = $post_data;
 		hcaptcha()->has_result = false;

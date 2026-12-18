@@ -58,21 +58,34 @@ class DownloadManagerDetector extends AbstractDetector {
 		$secret_key = (string) get_option( '_wpdm_recaptcha_secret_key', '' );
 		$project_id = (string) get_option( '_wpdm_recaptcha_project_id', '' );
 
-		if (
-			'' !== trim( $site_key ) &&
-			'' !== trim( $secret_key ) &&
-			'' !== trim( $project_id )
-		) {
-			return [
-				$this->build_result(
-					'recaptcha',
-					'download_manager_button',
-					DetectionResult::CONFIDENCE_HIGH,
-					'Download Manager has reCAPTCHA Enterprise keys configured.'
-				),
-			];
+		if ( '' === trim( $site_key ) || '' === trim( $secret_key ) || '' === trim( $project_id ) ) {
+			return [];
 		}
 
-		return [];
+		$results = [];
+		$posts   = get_posts(
+			[
+				'post_type'      => 'wpdmpro',
+				'post_status'    => [ 'publish', 'private' ],
+				'posts_per_page' => 1,
+				'fields'         => 'ids',
+				'meta_key'       => '__wpdm_captcha_lock', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Required to confirm a package uses the CAPTCHA lock.
+				'meta_value'     => '1', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- Only one matching package is required.
+			]
+		);
+
+		if ( $posts ) {
+			$results[] = $this->build_result( 'recaptcha', 'download_manager_button', DetectionResult::CONFIDENCE_HIGH );
+		}
+
+		if ( 1 === (int) get_option( '__wpdm_recaptcha_loginform', 0 ) ) {
+			$results[] = $this->build_result( 'recaptcha', 'download_manager_login', DetectionResult::CONFIDENCE_HIGH );
+		}
+
+		if ( 1 === (int) get_option( '__wpdm_recaptcha_regform', 0 ) ) {
+			$results[] = $this->build_result( 'recaptcha', 'download_manager_register', DetectionResult::CONFIDENCE_HIGH );
+		}
+
+		return $results;
 	}
 }

@@ -19,6 +19,8 @@ use Mockery;
 use ReflectionClass;
 use ReflectionException;
 use ThemeIsle\GutenbergBlocks\Integration\Form_Data_Request;
+use ThemeIsle\GutenbergBlocks\Integration\Form_Settings_Data;
+use ThemeIsle\GutenbergBlocks\Server\Form_Server;
 use WP_Block;
 use WP_Block_Type_Registry;
 use WP_REST_Request;
@@ -56,14 +58,22 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	protected static bool $force_plugin_load_hooks = true;
 
 	/**
-	 * Test a live Otter form block and request an object.
+	 * Render and validate Otter forms with the CAPTCHA settings of previously saved blocks.
+	 *
+	 * @param string $provider Native CAPTCHA provider or legacy configuration.
+	 * @dataProvider native_captcha_provider
 	 */
-	public function test_live_form_block(): void {
+	public function test_live_form_block( string $provider ): void {
 		$form_id     = 'live-form';
 		$form_option = 'live-form-option';
+		$legacy      = 'legacy' === $provider ? ' has-captcha' : '';
+		$child       = in_array( $provider, [ 'recaptcha', 'turnstile' ], true )
+			? '<!-- wp:themeisle-blocks/form-captcha {"provider":"' . $provider . '"} /-->'
+			: '';
+		$button_type = 'legacy' === $provider ? '' : ' type="submit"';
 		$content     = <<<HTML
 <!-- wp:themeisle-blocks/form {"id":"wp-block-themeisle-blocks-form-$form_id","optionName":"$form_option"} -->
-<div id="wp-block-themeisle-blocks-form-$form_id" class="wp-block-themeisle-blocks-form has-captcha" data-option-name="$form_option"><form class="otter-form__container"><div class="wp-block-themeisle-blocks-form-input"><input type="text" class="otter-form-input" /></div><div class="wp-block-button"><button class="wp-block-button__link" type="submit">Submit</button></div></form></div>
+<div id="wp-block-themeisle-blocks-form-$form_id" class="wp-block-themeisle-blocks-form$legacy" data-option-name="$form_option"><form class="otter-form__container"><div class="wp-block-themeisle-blocks-form-input"><input type="text" class="otter-form-input" /></div>$child<div class="wp-block-button right"><button class="wp-block-button__link"$button_type>Submit</button></div></form></div>
 <!-- /wp:themeisle-blocks/form -->
 HTML;
 
@@ -74,12 +84,24 @@ HTML;
 		self::assertTrue( is_plugin_active( static::$plugin ) );
 		self::assertStringStartsWith( wp_normalize_path( WP_PLUGIN_DIR . '/otter-blocks/' ), $class_file );
 		self::assertTrue( WP_Block_Type_Registry::get_instance()->is_registered( 'themeisle-blocks/form' ) );
-		self::assertSame( 10, has_filter( 'otter_form_anti_spam_validation', [ $integration, 'verify' ] ) );
+		self::assertSame( 9, has_filter( 'otter_form_anti_spam_validation', [ $integration, 'verify' ] ) );
 		self::assertStringContainsString( 'otter-form__container', $html );
-		self::assertStringContainsString( 'class="h-captcha"', $html );
+		self::assertSame( 1, substr_count( $html, '<h-captcha' ) );
+		self::assertStringNotContainsString( 'o-form-captcha', $html );
 		self::assertStringContainsString( 'hcaptcha_otter_nonce', $html );
 		self::assertSame( 1, preg_match( '/name="hcaptcha_otter_form_nonce" value="([^"]+)"/', $html, $form_nonce ) );
 		self::assertStringNotContainsString( 'has-captcha', $html );
+
+		add_filter( 'hcap_protect_form', '__return_false' );
+		try {
+			$exempt_html = do_blocks( $content );
+		} finally {
+			remove_filter( 'hcap_protect_form', '__return_false' );
+		}
+
+		self::assertStringNotContainsString( '<h-captcha', $exempt_html );
+		self::assertSame( '' !== $legacy, str_contains( $exempt_html, 'has-captcha' ) );
+		self::assertSame( '' !== $child, str_contains( $exempt_html, 'data-captcha-provider="' . $provider . '"' ) );
 
 		$this->prepare_verify_post( 'hcaptcha_otter_nonce', 'hcaptcha_otter' );
 
@@ -121,11 +143,37 @@ HTML;
 		$request = new WP_REST_Request( 'POST', '/otter/v1/form/frontend' );
 		$request->set_body( wp_json_encode( $request_data ) );
 
+		$settings = [
+			'form'       => $form_option,
+			'hasCaptcha' => '' !== $provider,
+		];
+		if ( '' !== $child ) {
+			$settings['captchaProvider'] = $provider;
+		}
+		update_option( 'themeisle_blocks_form_emails', [ $settings ] );
 		$form_data = new Form_Data_Request( $request );
-		$result    = apply_filters( 'otter_form_anti_spam_validation', $form_data );
+		$form_data->set_form_options( Form_Settings_Data::get_form_setting_from_wordpress_options( $form_option ) );
+		$server = Form_Server::instance();
+		add_filter( 'otter_form_anti_spam_validation', [ $server, 'check_form_captcha' ] );
+		$result = apply_filters( 'otter_form_anti_spam_validation', $form_data );
 
 		self::assertSame( $form_data, $result );
 		self::assertFalse( $result->has_error() );
+		self::assertSame( '' !== $provider, Form_Settings_Data::get_form_setting_from_wordpress_options( $form_option )->form_has_captcha() );
+	}
+
+	/**
+	 * Saved Otter form configurations.
+	 *
+	 * @return array
+	 */
+	public function native_captcha_provider(): array {
+		return [
+			'no CAPTCHA'       => [ '' ],
+			'legacy reCAPTCHA' => [ 'legacy' ],
+			'reCAPTCHA block'  => [ 'recaptcha' ],
+			'Turnstile block'  => [ 'turnstile' ],
+		];
 	}
 
 	/**
@@ -137,28 +185,9 @@ HTML;
 		$subject = new Form();
 
 		// Check if the filters and actions are added.
-		self::assertSame(
-			10,
-			has_filter( 'option_themeisle_google_captcha_api_site_key', [ $subject, 'replace_site_key' ] )
-		);
-		self::assertSame(
-			99,
-			has_filter( 'default_option_themeisle_google_captcha_api_site_key', [ $subject, 'replace_site_key' ] )
-		);
-		self::assertSame( 10, has_filter( 'render_block', [ $subject, 'add_hcaptcha' ] ) );
-		self::assertSame( 10, has_filter( 'otter_form_anti_spam_validation', [ $subject, 'verify' ] ) );
+		self::assertSame( 20, has_filter( 'render_block_themeisle-blocks/form', [ $subject, 'add_hcaptcha' ] ) );
+		self::assertSame( 9, has_filter( 'otter_form_anti_spam_validation', [ $subject, 'verify' ] ) );
 		self::assertSame( 9, has_action( 'wp_print_footer_scripts', [ $subject, 'enqueue_scripts' ] ) );
-	}
-
-	/**
-	 * Do not replace the native site key in the admin area.
-	 */
-	public function test_init_hooks_in_admin(): void {
-		set_current_screen( 'dashboard' );
-
-		$subject = new Form();
-
-		self::assertFalse( has_filter( 'option_themeisle_google_captcha_api_site_key', [ $subject, 'replace_site_key' ] ) );
 	}
 
 	/**
@@ -169,18 +198,6 @@ HTML;
 		$method  = $this->set_method_accessibility( $subject, 'has_valid_form_nonce' );
 
 		self::assertFalse( $method->invoke( $subject, [ 'payload' => 'invalid' ] ) );
-	}
-
-	/**
-	 * Test replace_site_key().
-	 *
-	 * @return void
-	 */
-	public function test_replace_site_key(): void {
-		$subject = new Form();
-
-		// Check if the site key is replaced with an empty string.
-		self::assertSame( '', $subject->replace_site_key() );
 	}
 
 	/**
@@ -319,6 +336,7 @@ HTML;
 
 		if ( $verified ) {
 			$form_data_request->shouldReceive( 'set_error' )->never();
+			$form_data_request->shouldReceive( 'get_wp_options' )->once()->andReturn( new Form_Settings_Data( [] ) );
 		} else {
 			$form_data_request->shouldReceive( 'set_error' )->once()->with( 'fail', 'The hCaptcha is invalid.' );
 		}
@@ -432,8 +450,10 @@ HTML;
 			self::assertSame( 'bad-signature', $synthetic->get_error_code() );
 
 			$legitimate = $make_request( $source_name, $source_nonce );
+			$legitimate->get_wp_options()->set_captcha( true );
 			$subject->verify( $legitimate );
 			self::assertFalse( $legitimate->has_error() );
+			self::assertTrue( $legitimate->get_wp_options()->form_has_captcha() );
 
 			$legacy_id = $make_request( $source_name, $source_nonce, $form_id );
 			$subject->verify( $legacy_id );

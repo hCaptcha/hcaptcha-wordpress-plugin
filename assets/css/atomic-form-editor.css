@@ -1,0 +1,7 @@
+.elementor-panel .elementor-element .icon .hcaptcha-atomic-form-icon {
+	display: inline-block;
+	width: 28px;
+	height: 28px;
+	background: center / contain no-repeat url("../images/hcaptcha-icon-black-and-white.svg");
+	filter: invert(1);
+}

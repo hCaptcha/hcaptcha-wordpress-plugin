@@ -1,4 +1,4 @@
-// noinspection JSUnresolvedFunction,JSUnresolvedVariable
+// noinspection JSUnresolvedFunction,JSUnresolvedVariable,HttpUrlsUsage
 
 import $ from 'jquery';
 
@@ -59,6 +59,7 @@ describe( 'integration fallback behavior', () => {
 	} );
 
 	test( 'Classified Listing ignores unsupported data and missing forms before clearing a real form', () => {
+		window.wp = { hooks: { addFilter: jest.fn() } };
 		require( '../../../assets/js/hcaptcha-classified-listing.js' );
 		const data = new FormData();
 		data.set( 'action', 'rtcl_login_request' );
@@ -155,6 +156,7 @@ describe( 'integration fallback behavior', () => {
 	test( 'Simple Download Monitor clears persisted responses and follows a download link', () => {
 		document.body.innerHTML = `
 			<div class="sdm_download_item">
+				<div class="h-captcha"></div>
 				<textarea name="h-captcha-response">old</textarea>
 				<a class="sdm_download" href="http://domain.tld/#download">Download</a>
 			</div>

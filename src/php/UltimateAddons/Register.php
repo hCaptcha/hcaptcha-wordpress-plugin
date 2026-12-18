@@ -105,6 +105,12 @@ class Register extends Base {
 		);
 
 		if ( null === $error_message ) {
+			// The native registration handler runs later and must not require a second CAPTCHA token.
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- API::verify() has verified this form and request.
+			if ( isset( $_POST['data'] ) && is_array( $_POST['data'] ) ) {
+				$_POST['data']['is_recaptcha_enabled'] = 'no';
+			}
+
 			return;
 		}
 

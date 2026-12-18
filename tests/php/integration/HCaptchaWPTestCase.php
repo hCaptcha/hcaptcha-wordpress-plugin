@@ -13,6 +13,7 @@
 namespace HCaptcha\Tests\Integration;
 
 use lucatume\WPBrowser\TestCase\WPTestCase;
+use HCaptcha\AutoVerify\AutoVerify;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Settings\General;
 use Mockery;
@@ -27,11 +28,20 @@ use tad\FunctionMocker\FunctionMocker;
 class HCaptchaWPTestCase extends WPTestCase {
 
 	/**
+	 * The page WordPress served before the test.
+	 *
+	 * @var string|null
+	 */
+	private ?string $saved_pagenow = null;
+
+	/**
 	 * Setup test
 	 */
 	public function setUp(): void {
 		FunctionMocker::setUp();
 		parent::setUp();
+
+		$this->saved_pagenow = $GLOBALS['pagenow'] ?? null;
 
 		hcaptcha()->has_result = false;
 		hcaptcha()->form_shown = false;
@@ -74,6 +84,9 @@ class HCaptchaWPTestCase extends WPTestCase {
 	public function tearDown(): void {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing
 		unset( $_POST, $_SERVER['HTTP_CLIENT_IP'] );
+
+		// Tests may serve the request from another page, such as wp-login.php.
+		$GLOBALS['pagenow'] = $this->saved_pagenow; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
 
 		// Ensure WordPress core shutdown tasks (e.g., cron) always have a REQUEST_URI in CLI tests.
 		$_SERVER['REQUEST_URI'] = 'http://test.test/';
@@ -198,6 +211,20 @@ HTML;
 	}
 
 	/**
+	 * Register a second form on the shared login endpoint through the trusted server-side hook.
+	 */
+	protected function register_colliding_auto_form(): void {
+		$auto_verify = new AutoVerify();
+		$auto_verify->init();
+
+		$login_path = (string) wp_parse_url( wp_login_url(), PHP_URL_PATH );
+		$form       = '<form method="post" action="' . esc_attr( $login_path ) . '">' .
+			'<input type="text" name="user_login">[hcaptcha auto="true"]</form>';
+
+		do_action( 'hcap_auto_verify_register', do_shortcode( $form ) );
+	}
+
+	/**
 	 * Return HCaptcha::form_display() content.
 	 *
 	 * @param array $args Arguments.
@@ -210,7 +237,7 @@ HTML;
 		$nonce_field = '';
 
 		if ( ! empty( $args['action'] ) && ! empty( $args['name'] ) ) {
-			$nonce_field = wp_nonce_field( $args['action'], $args['name'], true, false );
+			$nonce_field = wp_nonce_field( $args['action'], $args['name'], $args['nonce_referer'] ?? true, false );
 		}
 
 		return $this->get_hcap_widget( $args['id'] ) . '

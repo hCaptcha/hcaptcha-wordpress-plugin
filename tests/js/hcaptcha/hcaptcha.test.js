@@ -891,6 +891,54 @@ describe( 'HCaptcha', () => {
 		global.requestAnimationFrame = rafBackup;
 	} );
 
+	test( 'observePasswordManagers skips removed forms and processes remaining forms', () => {
+		const MOBackup = global.MutationObserver;
+		const rafBackup = global.requestAnimationFrame;
+		global.requestAnimationFrame = ( cb ) => cb();
+		let instance;
+		global.MutationObserver = jest.fn( function( cb ) {
+			this.observe = jest.fn();
+			this.disconnect = jest.fn();
+			this.__cb = cb;
+			instance = this;
+		} );
+
+		hCaptcha.foundForms.push( {
+			hCaptchaId: 'removed',
+			submitButtonElement: document.createElement( 'button' ),
+			widgetId: 'removed-widget',
+		} );
+
+		const form = document.createElement( 'form' );
+		form.dataset.hCaptchaId = 'present';
+		const widget = document.createElement( 'div' );
+		widget.className = 'h-captcha';
+		widget.dataset.size = 'normal';
+		const submit = document.createElement( 'button' );
+		form.appendChild( widget );
+		form.appendChild( submit );
+		document.body.appendChild( form );
+		hCaptcha.foundForms.push( {
+			hCaptchaId: 'present',
+			submitButtonElement: submit,
+			widgetId: 'present-widget',
+		} );
+		const addEventListenerSpy = jest.spyOn( submit, 'addEventListener' );
+
+		const onePass = document.createElement( 'com-1password-button' );
+		document.body.appendChild( onePass );
+		hCaptcha.observePasswordManagers();
+
+		expect( () => instance.__cb( [ { type: 'childList' } ] ) ).not.toThrow();
+		expect( widget.dataset.force ).toBe( 'true' );
+		expect( addEventListenerSpy ).toHaveBeenCalledWith( 'click', hCaptcha.validate, true );
+
+		document.body.removeChild( onePass );
+		document.body.removeChild( form );
+		global.MutationObserver = MOBackup;
+		global.requestAnimationFrame = rafBackup;
+	} );
+
 	test( 'observePasswordManagers does nothing when no password manager element present', () => {
 		// Arrange
 		const MOBackup = global.MutationObserver;
@@ -1516,6 +1564,11 @@ describe( 'moveHP', () => {
 
 	beforeEach( () => {
 		inst = new HCaptcha();
+		global.wp = { hooks: { applyFilters: jest.fn( ( hook, content ) => content ) } };
+	} );
+
+	afterEach( () => {
+		delete global.wp;
 	} );
 
 	test( 'returns early when formElement is null/undefined', () => {
@@ -1835,7 +1888,10 @@ describe( 'bindEvents', () => {
 		global.hcaptcha = backup;
 	} );
 
-	test( 'skips forms where .h-captcha has hcaptcha-widget-id class (no render/moveHP)', () => {
+	test.each( [
+		{ class: 'h-captcha hcaptcha-widget-id' },
+		{ class: 'h-captcha', 'data-hcap-cf7apps': '' },
+	] )( 'skips externally managed widgets (%j)', ( attributes ) => {
 		const inst = new HCaptcha();
 
 		// Ensure hooks exist and act as pass-through
@@ -1852,8 +1908,7 @@ describe( 'bindEvents', () => {
 
 		// Build a form with a skipped hCaptcha element
 		const form = document.createElement( 'form' );
-		const widget = document.createElement( 'div' );
-		widget.className = 'h-captcha hcaptcha-widget-id'; // mark as skipped
+		const widget = createElement( 'div', attributes );
 		widget.innerHTML = 'keep'; // should remain unchanged
 		form.appendChild( widget );
 		document.body.appendChild( form );
@@ -1917,6 +1972,33 @@ describe( 'bindEvents', () => {
 		global.hcaptcha = backup;
 	} );
 
+	test( 'binds an implicit submit button for invisible challenges', () => {
+		const inst = new HCaptcha();
+		global.wp = {
+			hooks: {
+				applyFilters: jest.fn( ( hook, content ) => content ),
+			},
+		};
+		const backup = global.hcaptcha;
+		global.hcaptcha = { render: jest.fn( () => 'implicit-widget' ), execute: jest.fn() };
+		const form = document.createElement( 'form' );
+		const widget = document.createElement( 'div' );
+		widget.className = 'h-captcha';
+		widget.dataset.size = 'invisible';
+		const button = document.createElement( 'button' );
+		form.append( widget, button );
+		document.body.append( form );
+
+		inst.bindEvents();
+
+		expect( inst.foundForms[ 0 ].submitButtonElement ).toBe( button );
+		button.click();
+		expect( global.hcaptcha.execute ).toHaveBeenCalledWith( 'implicit-widget', { async: false } );
+
+		form.remove();
+		global.hcaptcha = backup;
+	} );
+
 	test( 're-enables submit button when dataset.hCaptchaDisabled is 1', () => {
 		const inst = new HCaptcha();
 
@@ -1977,7 +2059,7 @@ describe( 'submit', () => {
 		expect( clickSpy ).not.toHaveBeenCalled();
 	} );
 
-	test( 'removes listener and clicks for ajax button or non-form element without toggling disabled state', () => {
+	test( 'rebinds validation after replaying an Ajax button click so a retry needs a challenge', () => {
 		// Build a non-form container with a button (simulates a non-form path)
 		const container = document.createElement( 'div' );
 		const btn = document.createElement( 'button' );
@@ -1985,9 +2067,10 @@ describe( 'submit', () => {
 		container.appendChild( btn );
 		document.body.appendChild( container );
 
+		inst.validate = jest.fn();
+		btn.addEventListener( 'click', inst.validate, true );
 		const remSpy = jest.spyOn( btn, 'removeEventListener' );
-		const clickSpy = jest.spyOn( btn, 'click' ).mockImplementation( () => {
-		} );
+		const clickSpy = jest.spyOn( btn, 'click' );
 
 		inst.currentForm = { formElement: container, submitButtonElement: btn };
 
@@ -1997,6 +2080,10 @@ describe( 'submit', () => {
 		expect( btn.dataset.hCaptchaDisabled ).toBeUndefined();
 		expect( remSpy ).toHaveBeenCalledWith( 'click', inst.validate, true );
 		expect( clickSpy ).toHaveBeenCalled();
+		expect( inst.validate ).not.toHaveBeenCalled();
+
+		btn.click();
+		expect( inst.validate ).toHaveBeenCalledTimes( 1 );
 
 		// Cleanup
 		document.body.removeChild( container );

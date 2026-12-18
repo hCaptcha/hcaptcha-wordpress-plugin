@@ -77,6 +77,12 @@ class HCaptchaTest extends HCaptchaWPTestCase {
 			),
 			HCaptcha::form( $args )
 		);
+		self::assertStringContainsString( 'name="_wp_http_referer"', HCaptcha::form( $args ) );
+
+		$args['nonce_referer'] = false;
+		$without_referer       = HCaptcha::form( $args );
+		self::assertStringContainsString( 'name="some_name"', $without_referer );
+		self::assertStringNotContainsString( 'name="_wp_http_referer"', $without_referer );
 	}
 
 	/**
@@ -331,6 +337,29 @@ class HCaptchaTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Test that an integration waits for form interaction only when the filter enables it.
+	 */
+	public function test_form_interaction_requires_opt_in(): void {
+		$args = [
+			'id' => [
+				'source'  => [ 'events-manager/events-manager.php' ],
+				'form_id' => 123,
+			],
+		];
+
+		self::assertStringContainsString( 'class="h-captcha"', HCaptcha::form( $args ) );
+		self::assertSame( '', hcaptcha()->get_delay_api_event() );
+
+		add_filter( 'hcap_delay_api_event', '__return_true' );
+		try {
+			self::assertStringContainsString( 'class="h-captcha hcaptcha-api-delayed"', HCaptcha::form( $args ) );
+			self::assertSame( 'hCaptchaFormInteraction', hcaptcha()->get_delay_api_event() );
+		} finally {
+			remove_filter( 'hcap_delay_api_event', '__return_true' );
+		}
+	}
+
+	/**
 	 * Test HCaptcha::get_widget().
 	 *
 	 * @return void
@@ -580,30 +609,11 @@ HTML;
 			'description' => 'When hCaptcha plugin is active and integration is on, hCaptcha settings must be modified on the <a href="http://test.test/wp-admin/options-general.php?page=hcaptcha&#038;tab=general" target="_blank">General settings page</a>.',
 		];
 
-		if ( version_compare( $GLOBALS['wp_version'], '7.0-RC1', '>=' ) ) {
-			$expected['description'] = str_replace( '&#038;', '&amp;', $expected['description'] );
-		}
+		$actual                  = HCaptcha::get_hcaptcha_plugin_notice();
+		$expected['description'] = str_replace( [ '&#038;', '&#38;' ], '&amp;', $expected['description'] );
+		$actual['description']   = str_replace( [ '&#038;', '&#38;' ], '&amp;', $actual['description'] );
 
-		self::assertSame( $expected, HCaptcha::get_hcaptcha_plugin_notice() );
-	}
-
-	/**
-	 * Test did_filter().
-	 *
-	 * @return void
-	 */
-	public function test_did_filter(): void {
-		global $wp_filters;
-
-		$hook_name = 'some-hook';
-
-		self::assertSame( 0, HCaptcha::did_filter( $hook_name ) );
-
-		$number = 5;
-
-		$wp_filters[ $hook_name ] = $number;
-
-		self::assertSame( $number, HCaptcha::did_filter( $hook_name ) );
+		self::assertSame( $expected, $actual );
 	}
 
 	/**

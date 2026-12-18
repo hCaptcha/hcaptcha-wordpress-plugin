@@ -76,6 +76,13 @@ class Sendinblue {
 			return $output;
 		}
 
+		// Brevo stores its CAPTCHA placeholder in form HTML even when the provider is off.
+		$output = preg_replace(
+			'#<div\b[^>]*(?:id=["\']sib_captcha(?:_invisible)?["\']|class=["\'][^"\']*\b(?:g-recaptcha|invi-recaptcha|cf-turnstile)\b)[^>]*>\s*</div>#i',
+			'',
+			(string) $output
+		);
+
 		// The native renderer resolves legacy and translated selectors before publishing this field.
 		$form_id = (int) ( ( (array) $attr )['id'] ?? 0 );
 		if ( preg_match( '/<input\b[^>]*\bname=["\']sib_form_id["\'][^>]*\bvalue=["\']([^"\']*)["\']/i', (string) $output, $match ) ) {
@@ -85,7 +92,7 @@ class Sendinblue {
 		$args = [
 			'action' => self::ACTION,
 			'name'   => self::NONCE,
-			'auto'   => true,
+			'auto'   => false,
 			'id'     => [
 				'source'  => HCaptcha::get_class_source( static::class ),
 				'form_id' => $form_id,
@@ -95,17 +102,10 @@ class Sendinblue {
 		$hcaptcha = HCaptcha::form( $args );
 
 		$output = (string) preg_replace(
-			'/(<input type="submit"|<button .*?type="submit".*?>)/',
+			'/(<input\b[^>]*\btype=["\']submit["\'][^>]*>|<button\b[^>]*\btype=["\']submit["\'][^>]*>)/i',
 			$hcaptcha . '$1',
 			(string) $output
 		);
-
-		/**
-		 * Register a form containing hCaptcha for auto-verification purposes.
-		 *
-		 * @param string $output HTML content.
-		 */
-		do_action( 'hcap_auto_verify_register', $output );
 
 		return $output;
 	}

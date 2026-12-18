@@ -175,8 +175,50 @@ describe( 'FormInteraction', () => {
 		expect( listener ).toHaveBeenCalledTimes( 1 );
 	} );
 
+	test( 'loads on interaction with a button that belongs to a protected form', () => {
+		const button = document.createElement( 'button' );
+		button.setAttribute( 'form', 'loginform' );
+		document.body.append( button );
+		app.init();
+
+		button.dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+
+		expect( listener ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'loads on the first key press inside an existing editor iframe', () => {
+		const frame = document.createElement( 'iframe' );
+		document.getElementById( 'loginform' ).append( frame );
+		app.init();
+
+		expect( listener ).not.toHaveBeenCalled();
+
+		frame.contentDocument.body.dispatchEvent( new KeyboardEvent( 'keydown', { bubbles: true, key: 'a' } ) );
+
+		expect( listener ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'observes dynamically loaded editor iframes and ignores editors in unprotected forms', () => {
+		app.init();
+
+		const unprotected = document.createElement( 'iframe' );
+		document.getElementById( 'unprotected-form' ).append( unprotected );
+		unprotected.dispatchEvent( new Event( 'load' ) );
+		unprotected.contentDocument.body.dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+
+		const protectedFrame = document.createElement( 'iframe' );
+		document.getElementById( 'loginform' ).append( protectedFrame );
+		protectedFrame.dispatchEvent( new Event( 'load' ) );
+		protectedFrame.contentDocument.body.focus();
+		expect( listener ).not.toHaveBeenCalled();
+
+		protectedFrame.contentDocument.body.dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+		protectedFrame.contentDocument.body.dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+		expect( listener ).toHaveBeenCalledTimes( 1 );
+	} );
+
 	test( 'uses a filtered form selector for Beaver Builder Login', () => {
-		wp.hooks.applyFilters.mockReturnValue( 'form, div.fl-login-form' );
+		wp.hooks.applyFilters.mockImplementation( ( hook, selector ) => `${ selector }, div.fl-login-form` );
 		app.init();
 
 		document.querySelector( '.fl-login-form input' ).dispatchEvent(
@@ -185,9 +227,240 @@ describe( 'FormInteraction', () => {
 
 		expect( wp.hooks.applyFilters ).toHaveBeenCalledWith(
 			'hcaptcha.formSelector',
-			'form',
+			expect.stringContaining( 'form, section.cwginstock-subscribe-form, div.sdm_download_item' ),
+			true,
 		);
 		expect( listener ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test.each( [
+		[ 'Back In Stock Notifier', '<section class="cwginstock-subscribe-form"><input type="email">WIDGET</section>', '' ],
+		[ 'Simple Download Monitor', '<div class="sdm_download_item"><a class="sdm_download" href="#">Download</a>WIDGET</div>', '' ],
+		[ 'Customer Reviews', '<div class="cr-qna-new-q-form"><textarea></textarea>WIDGET</div>', ', div.cr-qna-new-q-form' ],
+		[ 'SupportCandy', '<div class="wpsc-body"><input type="file">WIDGET</div>', ', div.wpsc-body' ],
+	] )( 'loads for %s controls added after initialization', ( name, markup, extraSelector ) => {
+		wp.hooks.applyFilters.mockImplementation( ( hook, selector ) => selector + extraSelector );
+		app.init();
+
+		document.body.innerHTML = markup.replace( 'WIDGET', '<h-captcha class="h-captcha"></h-captcha>' );
+		expect( listener ).not.toHaveBeenCalled();
+
+		document.querySelector( 'input, a, textarea' ).dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+
+		expect( listener ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'ignores programmatic clicks inside a protected form', () => {
+		app.init();
+
+		document.querySelector( '#loginform input' ).click();
+
+		expect( listener ).not.toHaveBeenCalled();
+	} );
+
+	test( 'ignores controls surrounding a protected stock alert within an add-to-cart form', () => {
+		app.init();
+		document.body.innerHTML = `
+			<form class="cart">
+				<input name="quantity">
+				<section class="cwginstock-subscribe-form">
+					<input name="email">
+					<h-captcha class="h-captcha"></h-captcha>
+				</section>
+			</form>
+		`;
+
+		document.querySelector( '[name="quantity"]' ).dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+		expect( listener ).not.toHaveBeenCalled();
+
+		document.querySelector( '[name="email"]' ).dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+		expect( listener ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'loads for an accessible activation without a preceding pointer event', () => {
+		app.init();
+		app.handleActivation( {
+			type: 'click',
+			isTrusted: true,
+			target: document.querySelector( '.wp-block-jetpack-contact-form button' ),
+		} );
+
+		expect( listener ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'replays the first submit button activation after widget binding', async () => {
+		const form = document.getElementById( 'loginform' );
+		const button = document.createElement( 'button' );
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		button.type = 'submit';
+		button.name = 'wp-submit';
+		form.append( button );
+		form.addEventListener( 'submit', submit );
+		app.init();
+
+		button.dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+		button.click();
+		button.click();
+
+		expect( listener ).toHaveBeenCalledTimes( 1 );
+		expect( submit ).not.toHaveBeenCalled();
+
+		document.dispatchEvent( new CustomEvent( 'hCaptchaLoaded' ) );
+		await Promise.resolve();
+
+		expect( submit ).toHaveBeenCalledTimes( 1 );
+		expect( submit.mock.calls[ 0 ][ 0 ].submitter ).toBe( button );
+	} );
+
+	test( 'replays a held submission when the API script fails', async () => {
+		const form = document.getElementById( 'loginform' );
+		const button = document.createElement( 'button' );
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		const script = document.createElement( 'script' );
+		button.type = 'submit';
+		form.append( button );
+		form.addEventListener( 'submit', submit );
+		app.init();
+
+		button.dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+		button.click();
+
+		expect( submit ).not.toHaveBeenCalled();
+
+		script.src = 'https://js.hcaptcha.com/1/api.js?onload=hCaptchaOnLoad&render=explicit';
+		document.head.append( script );
+		script.dispatchEvent( new Event( 'error' ) );
+		await Promise.resolve();
+
+		expect( submit ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'drops a held submission and releases the form when the API is too slow', async () => {
+		jest.useFakeTimers( { doNotFake: [ 'queueMicrotask' ] } );
+
+		const form = document.getElementById( 'loginform' );
+		const button = document.createElement( 'button' );
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		button.type = 'submit';
+		form.append( button );
+		form.addEventListener( 'submit', submit );
+
+		try {
+			app.init();
+
+			button.dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+			button.click();
+			jest.advanceTimersByTime( 10000 );
+			await Promise.resolve();
+
+			// Sending it now would reach the server without a token.
+			expect( submit ).not.toHaveBeenCalled();
+
+			// A late API load does not replay it either.
+			document.dispatchEvent( new CustomEvent( 'hCaptchaLoaded' ) );
+			await Promise.resolve();
+
+			expect( submit ).not.toHaveBeenCalled();
+
+			// The next activation is no longer held.
+			button.click();
+
+			expect( submit ).toHaveBeenCalledTimes( 1 );
+			expect( listener ).toHaveBeenCalledTimes( 1 );
+		} finally {
+			jest.useRealTimers();
+		}
+	} );
+
+	test( 'removes its listeners without relying on AbortSignal', () => {
+		const add = jest.spyOn( document, 'addEventListener' );
+		const remove = jest.spyOn( document, 'removeEventListener' );
+
+		try {
+			app.init();
+
+			const added = add.mock.calls.slice();
+
+			app.destroy();
+
+			expect( added.length ).toBeGreaterThan( 0 );
+			expect( added.some( ( call ) => call[ 2 ]?.signal ) ).toBe( false );
+			expect( remove ).toHaveBeenCalledTimes( added.length );
+			added.forEach( ( [ type, handler, options ] ) => {
+				expect( remove ).toHaveBeenCalledWith( type, handler, options );
+			} );
+		} finally {
+			add.mockRestore();
+			remove.mockRestore();
+		}
+	} );
+
+	test( 'stops holding submissions after destroy, even if a listener stays attached', () => {
+		const form = document.getElementById( 'loginform' );
+		const button = document.createElement( 'button' );
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		const remove = jest.spyOn( document, 'removeEventListener' ).mockImplementation( () => {} );
+		button.type = 'submit';
+		form.append( button );
+		form.addEventListener( 'submit', submit );
+
+		try {
+			app.init();
+			app.destroy();
+			button.click();
+
+			expect( submit ).toHaveBeenCalledTimes( 1 );
+			expect( listener ).not.toHaveBeenCalled();
+		} finally {
+			remove.mockRestore();
+			app.init();
+			app.destroy();
+		}
+	} );
+
+	test( 'ignores errors of other scripts while the API loads', async () => {
+		const form = document.getElementById( 'loginform' );
+		const button = document.createElement( 'button' );
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		const script = document.createElement( 'script' );
+		button.type = 'submit';
+		form.append( button );
+		form.addEventListener( 'submit', submit );
+		script.src = 'https://example.com/other.js';
+		document.head.append( script );
+		app.init();
+
+		button.dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+		button.click();
+		script.dispatchEvent( new Event( 'error' ) );
+		await Promise.resolve();
+
+		expect( submit ).not.toHaveBeenCalled();
+	} );
+
+	test( 'loads when the page itself is shown in a same-origin iframe', () => {
+		const parentFrame = document.implementation.createHTMLDocument( 'parent' ).createElement( 'iframe' );
+
+		Object.defineProperty( window, 'frameElement', { value: parentFrame, configurable: true } );
+
+		try {
+			app.init();
+
+			document.querySelector( '#loginform input' ).dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+
+			expect( listener ).toHaveBeenCalledTimes( 1 );
+		} finally {
+			delete window.frameElement;
+		}
+	} );
+
+	test( 'ignores a form with only a widget identity field', () => {
+		app.init();
+		document.body.innerHTML = '<form><input name="email"><input type="hidden" class="h-captcha hcaptcha-widget-id"></form>';
+
+		document.querySelector( 'input' ).dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+
+		expect( listener ).not.toHaveBeenCalled();
 	} );
 
 	test( 'dispatches the event when Tab moves focus into a protected form', () => {
@@ -252,7 +525,7 @@ describe( 'FormInteraction', () => {
 
 	test( 'ignores a target that is not an element', () => {
 		app.init();
-		app.loadForTarget( document );
+		app.loadForEvent( { target: document } );
 
 		expect( listener ).not.toHaveBeenCalled();
 		expect( wp.hooks.applyFilters ).not.toHaveBeenCalled();
