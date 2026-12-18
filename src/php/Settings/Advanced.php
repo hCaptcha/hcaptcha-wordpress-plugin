@@ -7,6 +7,7 @@
 
 namespace HCaptcha\Settings;
 
+use HCaptcha\Helpers\Request;
 use KAGG\Settings\Abstracts\SettingsBase;
 
 /**
@@ -17,6 +18,55 @@ class Advanced extends PluginSettingsBase {
 	 * Admin style handle.
 	 */
 	public const HANDLE = 'hcaptcha-advanced';
+
+	/**
+	 * Protect the shared option even when no settings tab is active.
+	 */
+	public function init(): void {
+		parent::init();
+
+		add_filter( 'pre_update_option_' . self::OPTION_NAME, [ $this, 'protect_enterprise_hosts' ], 9, 2 );
+
+		if ( is_multisite() ) {
+			add_filter( 'pre_update_site_option_' . self::OPTION_NAME, [ $this, 'protect_enterprise_hosts' ], 9, 2 );
+		}
+	}
+
+	/**
+	 * Keep the stored origins unless the caller may configure executable scripts.
+	 *
+	 * @param mixed $value     Submitted settings.
+	 * @param mixed $old_value Stored settings.
+	 *
+	 * @return mixed
+	 */
+	public function protect_enterprise_hosts( $value, $old_value ) {
+		if ( ! is_array( $value ) || Request::is_cli() || SettingsStorage::is_internal_write( self::OPTION_NAME, $value ) || $this->can_edit_enterprise_hosts() ) {
+			return $value;
+		}
+
+		foreach ( $this->form_fields as $key => $field ) {
+			if ( General::SECTION_ENTERPRISE !== $field['section'] ) {
+				continue;
+			}
+
+			unset( $value[ $key ] );
+			if ( isset( $old_value[ $key ] ) ) {
+				$value[ $key ] = $old_value[ $key ];
+			}
+		}
+
+		return $value;
+	}
+
+	/**
+	 * Use the active license and capabilities, independent of submitted settings.
+	 */
+	private function can_edit_enterprise_hosts(): bool {
+		$settings = hcaptcha()->settings();
+
+		return $settings && 'enterprise' === $settings->get_license() && current_user_can( 'unfiltered_html' );
+	}
 
 	/**
 	 * Get page title.
@@ -78,10 +128,7 @@ class Advanced extends PluginSettingsBase {
 			return;
 		}
 
-		$settings = hcaptcha()->settings();
-		$license  = $settings ? $settings->get_license() : 'free';
-
-		if ( 'enterprise' !== $license ) {
+		if ( ! $this->can_edit_enterprise_hosts() ) {
 			foreach ( $this->form_fields as $field_name => $field ) {
 				if ( General::SECTION_ENTERPRISE === $field['section'] ) {
 					$this->form_fields[ $field_name ]['disabled'] = true;

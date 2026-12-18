@@ -44,7 +44,7 @@ class Login extends LoginBase {
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
 	public function add_hcaptcha_to_shortcode( $output, string $module_slug ) {
-		if ( ! is_string( $output ) || et_core_is_fb_enabled() ) {
+		if ( ! is_string( $output ) || $this->is_frontend_builder() ) {
 			// Do not add captcha in the frontend builder.
 
 			return $output;
@@ -127,5 +127,10 @@ class Login extends LoginBase {
 			'source'  => $this->get_active_divi_source( __CLASS__ ),
 			'form_id' => 'login',
 		];
+	}
+
+	/** Check whether Divi is rendering the frontend builder. */
+	protected function is_frontend_builder(): bool {
+		return et_core_is_fb_enabled();
 	}
 }

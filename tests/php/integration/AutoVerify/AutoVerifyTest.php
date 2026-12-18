@@ -132,6 +132,57 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Rendered content cannot take over core login, even with a pre-upgrade registration.
+	 */
+	public function test_content_cannot_own_login(): void {
+		$id = $this->factory()->post->create( [ 'post_status' => 'publish' ] );
+		$this->go_to( get_permalink( $id ) );
+		$subject = new AutoVerify();
+		$subject->init();
+		$content = str_replace( '<form method="post">', '<form method="post" action="/wp-login.php">', $this->get_test_content() );
+		apply_filters( 'the_content', $content );
+		self::assertSame( [], $this->get_registered_action_forms( '/wp-login.php' ) );
+
+		$old = [
+			'source' => 'post:' . $id,
+			'args'   => [ 'auto' => true ],
+		];
+		update_option( 'hcaptcha_auto_verify_form_' . hash( 'sha256', '/wp-login.php' ), [ $old ] );
+		$_SERVER['REQUEST_URI']    = '/wp-login.php';
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_POST                     = [ 'log' => 'member' ];
+		$subject->verify();
+		self::assertSame( [ 'log' => 'member' ], $_POST ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+	}
+
+	/** Removing the source form or post retires its previous registration. */
+	public function test_registration_follows_source_content(): void {
+		$content = $this->get_test_content();
+		$id      = $this->factory()->post->create(
+			[
+				'post_status'  => 'publish',
+				'post_content' => $content,
+			]
+		);
+		$this->go_to( get_permalink( $id ) );
+		$subject = new AutoVerify();
+		$subject->init();
+		$key = $this->set_method_accessibility( $subject, 'get_target_key' )->invoke( $subject, get_permalink( $id ) );
+		$get = $this->set_method_accessibility( $subject, 'get_registered_form' );
+		apply_filters( 'the_content', $content );
+		self::assertSame( [], $get->invoke( $subject, $key ) );
+		wp_update_post(
+			[
+				'ID'           => $id,
+				'post_content' => 'Removed.',
+			]
+		);
+		self::assertNull( $get->invoke( $subject, $key ) );
+		wp_delete_post( $id, true );
+		self::assertNull( $get->invoke( $subject, $key ) );
+	}
+
+	/**
 	 * Test content_filter().
 	 */
 	public function test_content_filter(): void {
@@ -171,7 +222,7 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 			[ $opening, '</FORM >' ],
 			$this->get_test_content()
 		);
-		$subject->content_filter( do_shortcode( $content ) );
+		do_action( 'hcap_auto_verify_register', do_shortcode( $content ) );
 		$forms = $this->get_registered_action_forms( $target );
 
 		self::assertCount( 1, $forms );
@@ -275,7 +326,7 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 				'<form action="/wp-login.php?action=lostpassword" method="post">',
 				$this->get_test_content()
 			);
-			$subject->content_filter( do_shortcode( $content ) );
+			do_action( 'hcap_auto_verify_register', do_shortcode( $content ) );
 			$forms = $this->get_registered_action_forms( '/wp-login.php' );
 			self::assertCount( 1, $forms );
 
@@ -348,7 +399,7 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 			$content
 		);
 		$content                = '<form action="/wrong" method="post"><input name="unrelated"></form>' . $content;
-		$subject->content_filter( $content );
+		do_action( 'hcap_auto_verify_register', $content );
 
 		self::assertCount( 1, $this->get_registered_action_forms( '/submit' ) );
 		self::assertSame( [], $this->get_registered_action_forms( '/wrong' ) );
@@ -430,7 +481,7 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 		$content = str_replace( '<form method="post">', '<form method="post" action="' . esc_url( $action ) . '">', $this->get_test_content() );
 		$subject = new AutoVerify();
 		$subject->init();
-		apply_filters( 'the_content', $content );
+		do_action( 'hcap_auto_verify_register', do_shortcode( $content ) );
 
 		self::assertCount( 1, $this->get_registered_action_forms( 'post:' . $page_id . ':/' ) );
 	}
@@ -656,7 +707,7 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 		$content                = str_replace( '<form method="post">', '<form method="post" action="/">', $this->get_test_content() );
 		apply_filters( 'the_content', $content );
 
-		self::assertCount( 1, $this->get_registered_action_forms( '/' ) );
+		self::assertSame( [], $this->get_registered_action_forms( '/' ) );
 		self::assertSame( [], $this->get_registered_action_forms( 'post:' . $page_id . ':/' ) );
 	}
 
@@ -670,6 +721,7 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 		$forms   = $this->get_test_registered_forms();
 		$form    = $forms[ array_key_first( $forms ) ][0];
 
+		$form['trusted'] = true;
 		update_option( 'hcaptcha_auto_verify_form_' . hash( 'sha256', '/' ), [ $form ], false );
 
 		$_SERVER['REQUEST_METHOD'] = 'POST';
@@ -771,10 +823,9 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 			$content
 		);
 
-		$_SERVER['REQUEST_URI'] = 'some-uri';
+		$_SERVER['REQUEST_URI'] = $request_uri;
 
 		$expected = $this->get_test_registered_forms();
-		$expected[ array_key_first( $expected ) ][0]['source'] = 'some-uri';
 
 		$subject = new AutoVerify();
 
@@ -1329,14 +1380,14 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 
 		$query_value = 'page_id' === $query_var ? (string) $page_id : 'hcaptcha-arbitrary-form';
 
-		$permalink      = get_permalink( $page_id );
-		$canonical_path = (string) wp_parse_url( $permalink, PHP_URL_PATH );
-		$canonical_path = '/' === $canonical_path ? $canonical_path : untrailingslashit( $canonical_path );
+		$subject        = new AutoVerify();
+		$canonical_path = $this->set_method_accessibility( $subject, 'get_target_key' )->invoke( $subject, get_permalink( $page_id ) );
 
 		$registered_forms = $this->get_test_registered_forms();
 		$action_forms     = $registered_forms[ array_key_first( $registered_forms ) ];
 
-		$_GET[ $query_var ] = $query_value;
+		$action_forms[0]['source'] = 'post:' . $page_id;
+		$_GET[ $query_var ]        = $query_value;
 
 		$this->assert_missing_widget_id_is_rejected(
 			'/index.php?' . $query_var . '=' . $query_value,

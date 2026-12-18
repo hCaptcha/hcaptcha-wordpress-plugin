@@ -512,8 +512,8 @@ class RegisterTest extends HCaptchaWPTestCase {
 	 */
 	private function register_colliding_auto_form(): void {
 		$id         = [
-			'source'  => [ 'bbpress/bbpress.php' ],
-			'form_id' => 'lost_password',
+			'source'  => [ AutoVerify::class ],
+			'form_id' => 42,
 		];
 		$login_path = untrailingslashit( (string) wp_parse_url( wp_login_url(), PHP_URL_PATH ) );
 

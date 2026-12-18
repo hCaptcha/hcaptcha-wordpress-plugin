@@ -86,6 +86,25 @@ describe( 'kagg-dialog.js', () => {
 		expect( onAction ).toHaveBeenCalledWith( false );
 	} );
 
+	test.each( [ '.btn-cancel', '.kagg-dialog-bg' ] )( 'cancelling the second dialog via %s leaves the first action intact', async ( cancel ) => {
+		require( '../../../assets/js/kagg-dialog.js' );
+		const activate = jest.fn();
+		const deactivate = jest.fn();
+		window.kaggDialog.confirm( { title: 'Activate Modern Events Calendar', onAction: activate } );
+		window.kaggDialog.confirm( { title: 'Deactivate wpForo', onAction: deactivate } );
+
+		const [ first, second ] = document.querySelectorAll( '.kagg-dialog' );
+		second.querySelector( cancel ).click();
+		await new Promise( ( resolve ) => setTimeout( resolve, 0 ) );
+		expect( first.isConnected ).toBe( true );
+		expect( second.isConnected ).toBe( false );
+		first.querySelector( '.btn-ok' ).click();
+		await new Promise( ( resolve ) => setTimeout( resolve, 0 ) );
+
+		expect( activate.mock.calls ).toEqual( [ [ true ] ] );
+		expect( deactivate.mock.calls ).toEqual( [ [ false ] ] );
+	} );
+
 	test( 'custom buttons override default text/classes', () => {
 		jest.isolateModules( () => {
 			require( '../../../assets/js/kagg-dialog.js' );

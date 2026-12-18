@@ -71,6 +71,32 @@ class LoginCheckoutTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Checkout alone must stop login before EDD can issue an auth cookie.
+	 *
+	 * @dataProvider dp_checkout_login_routes
+	 *
+	 * @param string $hook Native route action.
+	 * @param array  $post Native login markers.
+	 */
+	public function test_checkout_only_login( string $hook, array $post ): void {
+		hcaptcha()->settings()->set( 'easy_digital_downloads_status', [ 'checkout' ] );
+		$_POST   = $post;
+		$subject = new Checkout();
+		self::assertSame( 9, has_action( $hook, [ $subject, 'verify_checkout_login' ] ) );
+		$blocked = $this->verify_on_hook( $subject, $hook );
+		self::assertTrue( $blocked['blocked'] ?? false );
+
+		$this->prepare_verify_post( 'hcaptcha_easy_digital_downloads_register_nonce', 'hcaptcha_easy_digital_downloads_register' );
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+			[
+				'source'  => [ 'easy-digital-downloads/easy-digital-downloads.php' ],
+				'form_id' => 'checkout',
+			]
+		);
+		self::assertFalse( $this->verify_on_hook( $subject, $hook )['blocked'] ?? false );
+	}
+
+	/**
 	 * A valid checkout login challenge reaches native password authentication.
 	 */
 	public function test_checkout_login_accepts_valid_hcaptcha(): void {
@@ -108,10 +134,12 @@ class LoginCheckoutTest extends HCaptchaWPTestCase {
 		do_action( 'edd_checkout_login_fields_after' );
 		$login_output = (string) ob_get_clean();
 		ob_start();
-		( new Checkout() )->add_captcha();
+		$checkout = new Checkout();
+		$checkout->add_captcha();
+		self::assertFalse( has_action( 'edd_purchase', [ $subject, 'verify_checkout_login' ] ) );
 		$checkout_output    = (string) ob_get_clean();
 		$verification_count = did_filter( 'hcap_verify_request' );
-		$result             = $this->verify_on_hook( $subject, 'wp_ajax_nopriv_edd_process_checkout_login' );
+		$result             = $this->verify_on_hook( $checkout, 'wp_ajax_nopriv_edd_process_checkout_login' );
 
 		self::assertStringNotContainsString( 'hcaptcha-widget-id', $login_output );
 		self::assertStringContainsString( 'hcaptcha-widget-id', $checkout_output );
@@ -134,7 +162,7 @@ class LoginCheckoutTest extends HCaptchaWPTestCase {
 				'form_id' => 'login',
 			]
 		);
-		$result                                = $this->verify_on_hook( new Login(), 'wp_ajax_nopriv_edd_process_checkout_login' );
+		$result                                = $this->verify_on_hook( new Checkout(), 'wp_ajax_nopriv_edd_process_checkout_login' );
 
 		self::assertTrue( $result['blocked'] ?? false );
 		self::assertStringContainsString( hcap_get_error_messages()['bad-signature'], $result['message'] ?? '' );
@@ -169,14 +197,14 @@ class LoginCheckoutTest extends HCaptchaWPTestCase {
 	/**
 	 * Verify under a native EDD action while capturing a rejected request.
 	 *
-	 * @param Login  $subject Login integration.
-	 * @param string $hook    Native route action.
+	 * @param Login|Checkout $subject Login or checkout integration.
+	 * @param string         $hook    Native route action.
 	 *
 	 * @return array
 	 * @throws RuntimeException When another callback fails.
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
-	private function verify_on_hook( Login $subject, string $hook ): array {
+	private function verify_on_hook( $subject, string $hook ): array {
 		$result        = [];
 		$die_handler   = static function () use ( &$result ): callable {
 			return static function ( $message, $title, $args ) use ( &$result ): void {

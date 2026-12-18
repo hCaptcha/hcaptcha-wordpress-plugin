@@ -318,16 +318,30 @@ describe( 'settings-list-page-base.js', () => {
 
 	// ── onResetDatepicker ─────────────────────────────────────────────────────
 
-	test( 'onResetDatepicker: checks default radio and triggers onUpdateDatepicker', () => {
-		bootModule();
-		const radios = document.querySelectorAll( 'input[type="radio"]' );
-		radios[ 1 ].checked = true;
+	test.each( [ 'cancel', 'outside', 'toggle' ] )( 'restores the applied choice, dates and label on %s', ( close ) => {
+		jest.resetModules();
+		document.body.innerHTML = getDom( { customChecked: true } );
+		const picker = document.getElementById( 'hcaptcha-datepicker' );
+		const applied = '2024-01-02 to 2024-01-03';
+		picker.value = applied;
+		require( '../../../assets/js/settings-list-page-base.js' );
+		window.hCaptchaSettingsListPagePage();
+		const toggle = document.getElementById( 'hcaptcha-datepicker-popover-button' );
+		const label = toggle.textContent;
+		toggle.click();
+		picker.value = '2024-01-01 to 2024-01-31';
+		const preset = document.querySelector( '[data-default]' );
+		preset.checked = true;
+		preset.dispatchEvent( new Event( 'change', { bubbles: true } ) );
+		flatpickrInstance.setDate.mockClear();
+		const target = { cancel: document.querySelector( '[type="reset"]' ), outside: document.body, toggle };
+		target[ close ].click();
 
-		const resetBtn = document.querySelector( '[type="reset"]' );
-		resetBtn.dispatchEvent( new MouseEvent( 'click', { bubbles: true } ) );
-
-		expect( radios[ 0 ].checked ).toBe( true );
-		expect( flatpickrInstance.clear ).toHaveBeenCalled();
+		expect( picker.dataset.appliedDate ).toBe( applied );
+		expect( flatpickrInstance.setDate ).toHaveBeenCalledWith( applied );
+		expect( document.querySelector( 'input[value="custom"]' ).checked ).toBe( true );
+		expect( toggle.textContent ).toBe( label );
+		expect( toggle.nextElementSibling.style.display ).toBe( 'none' );
 	} );
 
 	// ── onUpdateDatepicker ────────────────────────────────────────────────────
@@ -395,6 +409,24 @@ describe( 'settings-list-page-base.js', () => {
 		expect( flatpickrMock ).toHaveBeenCalledTimes( 1 );
 		const opts = flatpickrMock.mock.calls[ 0 ][ 1 ];
 		expect( opts.locale.rangeSeparator ).toBe( defaultListPageBaseObject.delimiter );
+	} );
+
+	test( 'keeps a past custom day when Flatpickr collapses identical endpoints', () => {
+		jest.resetModules();
+		document.body.innerHTML = getDom( { customChecked: true } );
+		const picker = document.getElementById( 'hcaptcha-datepicker' );
+		picker.value = '2024-01-02 to 2024-01-02';
+		global.flatpickr = require( '../../../assets/lib/flatpickr/flatpickr.min.js' );
+
+		try {
+			require( '../../../assets/js/settings-list-page-base.js' );
+			window.hCaptchaSettingsListPagePage();
+			expect( picker.value ).toBe( '2024-01-02' );
+			expect( picker.dataset.appliedDate ).toBe( '2024-01-02' );
+		} finally {
+			picker._flatpickr?.destroy();
+			global.flatpickr = flatpickrMock;
+		}
 	} );
 
 	test( 'initFlatPicker: calls onUpdateDatepicker with isCustomDates=true when custom radio is checked', () => {

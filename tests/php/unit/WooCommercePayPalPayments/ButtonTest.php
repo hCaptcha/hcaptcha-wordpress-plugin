@@ -451,47 +451,14 @@ class ButtonTest extends HCaptchaTestCase {
 		self::assertSame( $expected, $subject->add_checkout_block_captcha( 'content' ) );
 	}
 
-	/**
-	 * Test disable_recaptcha().
-	 *
-	 * @param mixed $settings Settings.
-	 * @param array $expected Expected.
-	 *
-	 * @return void
-	 * @dataProvider dp_test_disable_recaptcha
-	 * @throws ReflectionException Reflection exception.
-	 */
-	public function test_disable_recaptcha( $settings, array $expected ): void {
-		$subject = ( new ReflectionClass( Button::class ) )->newInstanceWithoutConstructor();
-
-		self::assertSame( $expected, $subject->disable_recaptcha( $settings ) );
-	}
-
-	/**
-	 * Data provider for test_disable_recaptcha().
-	 *
-	 * @return array
-	 */
-	public function dp_test_disable_recaptcha(): array {
-		return [
-			'not array'       => [
-				false,
-				[
-					'enabled' => 'no',
-				],
-			],
-			'enabled setting' => [
-				[
-					'enabled'     => 'yes',
-					'site_key_v3' => 'v3-key',
-					'site_key_v2' => 'v2-key',
-				],
-				[
-					'enabled'     => 'no',
-					'site_key_v3' => 'v3-key',
-					'site_key_v2' => 'v2-key',
-				],
-			],
-		];
+	/** A verified button request cannot disable CAPTCHA on other payment routes. */
+	public function test_disable_recaptcha(): void {
+		$subject  = $this->create_subject();
+		$settings = [ 'enabled' => 'yes' ];
+		self::assertSame( $settings, $subject->disable_recaptcha( $settings ) );
+		$this->set_protected_property( $subject, 'order_verified', true );
+		WP_Mock::userFunction( 'doing_action' )->with( 'wc_ajax_ppc-create-order' )->andReturn( false, true );
+		self::assertSame( $settings, $subject->disable_recaptcha( $settings ) );
+		self::assertSame( [ 'enabled' => 'no' ], $subject->disable_recaptcha( $settings ) );
 	}
 }

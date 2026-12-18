@@ -222,7 +222,7 @@ class OrderPayTest extends WooCommerceTestCase {
 		$subject->register_stripe_script();
 
 		self::assertTrue( wp_script_is( 'hcaptcha-wc-order-pay', 'registered' ) );
-		self::assertSame( [ 'wp-api-fetch' ], wp_scripts()->registered['hcaptcha-wc-order-pay']->deps );
+		self::assertSame( [ 'wp-api-fetch', 'wp-hooks' ], wp_scripts()->registered['hcaptcha-wc-order-pay']->deps );
 		self::assertSame( [ 'jquery', 'hcaptcha-wc-order-pay' ], $subject->add_stripe_script_dependency( [ 'jquery' ], 'wc-stripe-controllers' ) );
 		self::assertSame(
 			[ 'jquery', 'hcaptcha-wc-order-pay' ],

@@ -69,8 +69,46 @@ class OptionFilterTest extends HCaptchaWPTestCase {
 		self::assertSame( '0', get_option( 'cfturnstile_cf7_all' ) );
 	}
 
+	/** Load real verifier callbacks for the surfaces under test. */
+	private function load_verifiers(): void {
+		$load = $this->set_method_accessibility( hcaptcha(), 'load' );
+
+		foreach ( [ \HCaptcha\WC\Checkout::class, \HCaptcha\WC\OrderPay::class, \HCaptcha\DownloadManager\Login::class, \HCaptcha\DownloadManager\Register::class ] as $class ) {
+			$load->invoke( hcaptcha(), $class );
+		}
+	}
+
+	/** The Button setting alone never suppresses native card checkout protection. */
+	public function test_paypal_checkout_preserves_native_captcha(): void {
+		$option = 'woocommerce_ppcp-recaptcha_settings';
+		$native = [ 'enabled' => 'yes' ];
+		update_option( $option, $native );
+		hcaptcha()->settings()->set( 'paypal_payments_status', [ 'button' ] );
+		new OptionFilter();
+		self::assertSame( $native, get_option( $option ) );
+
+		$class = \HCaptcha\WooCommercePayPalPayments\Button::class;
+		$this->set_method_accessibility( hcaptcha(), 'load' )->invoke( hcaptcha(), $class );
+		$module = hcaptcha()->get( $class );
+		self::assertSame( $native, get_option( $option ) );
+		hcaptcha()->settings()->set( 'woocommerce_status', [ 'checkout' ] );
+		self::assertSame( $native, get_option( $option ) );
+
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		$GLOBALS['wp_current_filter'][] = 'wc_ajax_ppc-create-order';
+		try {
+			self::assertSame( $native, get_option( $option ) );
+			$this->set_protected_property( $module, 'order_verified', true );
+			self::assertSame( [ 'enabled' => 'no' ], get_option( $option ) );
+		} finally {
+			array_pop( $GLOBALS['wp_current_filter'] );
+		}
+		self::assertSame( $native, get_option( $option ) );
+	}
+
 	/** Order payment keeps native Turnstile when hCaptcha covers only checkout. */
 	public function test_order_pay_toggle_is_not_masked_by_checkout(): void {
+		$this->load_verifiers();
 		update_option( 'cfturnstile_woo_checkout_pay', '1' );
 		update_option( 'cfturnstile_woo_checkout', '1' );
 		add_action( 'woocommerce_pay_order_before_submit', 'cfturnstile_field_checkout' );
@@ -84,7 +122,7 @@ class OptionFilterTest extends HCaptchaWPTestCase {
 		self::assertSame( 10, has_action( 'woocommerce_before_pay_action', 'cfturnstile_woo_checkout_pay_check' ) );
 
 		hcaptcha()->settings()->set( 'woocommerce_status', [ 'order_pay' ] );
-		new OptionFilter();
+		( new OptionFilter() )->remove_turnstile_order_pay_hooks();
 
 		self::assertSame( '0', get_option( 'cfturnstile_woo_checkout_pay' ) );
 		self::assertSame( '1', get_option( 'cfturnstile_woo_checkout' ) );
@@ -158,6 +196,8 @@ class OptionFilterTest extends HCaptchaWPTestCase {
 		hcaptcha()->settings()->set( 'woocommerce_status', [ 'login', 'lost_pass', 'checkout', 'order_pay' ] );
 		hcaptcha()->settings()->set( 'easy_digital_downloads_status', [ 'login' ] );
 
+		self::assertSame( 1, get_option( 'wpcaptcha_options' )['captcha_show_woo_checkout'] );
+		$this->load_verifiers();
 		$options = get_option( 'wpcaptcha_options' );
 
 		self::assertSame( 0, $options['captcha_show_login'] );
@@ -235,6 +275,7 @@ class OptionFilterTest extends HCaptchaWPTestCase {
 	 * Download Manager checks its login and registration reCAPTCHA on every WordPress form.
 	 */
 	public function test_download_manager_switches_need_wordpress_forms(): void {
+		$this->load_verifiers();
 		update_option( '__wpdm_recaptcha_loginform', '1' );
 		update_option( '__wpdm_recaptcha_regform', '1' );
 		hcaptcha()->settings()->set( 'download_manager_status', [ 'login', 'register' ] );
@@ -249,6 +290,87 @@ class OptionFilterTest extends HCaptchaWPTestCase {
 
 		self::assertSame( '', get_option( '__wpdm_recaptcha_loginform' ) );
 		self::assertSame( '', get_option( '__wpdm_recaptcha_regform' ) );
+	}
+
+	/** Download Manager's own frontend hooks must not add a second challenge. */
+	public function test_download_manager_frontend_forms_mask_their_native_captcha(): void {
+		update_option( '__wpdm_recaptcha_loginform', '1' );
+		update_option( '__wpdm_recaptcha_regform', '1' );
+		hcaptcha()->settings()->set( 'download_manager_status', [ 'login', 'register' ] );
+		hcaptcha()->settings()->set( 'login_limit', '0' );
+		$GLOBALS['pagenow']  = 'index.php'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		$_POST['wpdm_login'] = [];
+		new OptionFilter();
+		self::assertTrue( apply_filters( 'signin_form_captcha', true ) );
+		unset( $_POST['wpdm_login'] );
+		$this->load_verifiers();
+		$login_native    = null;
+		$register_native = null;
+		add_action(
+			'login_form',
+			static function () use ( &$login_native ) {
+				$login_native = apply_filters( 'signin_form_captcha', true );
+			},
+			20
+		);
+		add_action(
+			'register_form',
+			static function () use ( &$register_native ) {
+				$register_native = apply_filters( 'signup_form_captcha', true );
+			},
+			20
+		);
+
+		new OptionFilter();
+
+		self::assertSame( '1', get_option( '__wpdm_recaptcha_loginform' ) );
+		self::assertSame( '1', get_option( '__wpdm_recaptcha_regform' ) );
+		ob_start();
+		do_action( 'wpdm_login_form' );
+		do_action( 'login_form' );
+		do_action( 'wpdm_register_form' );
+		do_action( 'register_form' );
+		ob_end_clean();
+
+		self::assertFalse( $login_native );
+		self::assertFalse( $register_native );
+		self::assertTrue( apply_filters( 'signin_form_captcha', true ) );
+		self::assertTrue( apply_filters( 'signup_form_captcha', true ) );
+
+		$_POST['wpdm_login'] = [];
+		$_POST['wpdm_reg']   = [];
+		self::assertFalse( apply_filters( 'signin_form_captcha', true ) );
+		self::assertFalse( apply_filters( 'signup_form_captcha', true ) );
+		unset( $_POST['wpdm_login'], $_POST['wpdm_reg'] );
+
+		$this->on_wp_login_page();
+		self::assertTrue( apply_filters( 'signin_form_captcha', true ) );
+		self::assertTrue( apply_filters( 'signup_form_captcha', true ) );
+
+		hcaptcha()->settings()->set( 'wp_status', [ 'login', 'register' ] );
+		self::assertFalse( apply_filters( 'signin_form_captcha', true ) );
+		self::assertFalse( apply_filters( 'signup_form_captcha', true ) );
+	}
+
+	/** SupportCandy upload needs protection only when its native provider checks uploads. */
+	public function test_supportcandy_shared_provider_matches_migration_surfaces(): void {
+		update_option( 'wpsc-recaptcha-settings', [ 'captcha-provider' => 'cloudflare-turnstile' ] );
+		hcaptcha()->settings()->set( 'supportcandy_status', [ 'form', 'login', 'register', 'profile' ] );
+		new OptionFilter();
+
+		self::assertSame( '', get_option( 'wpsc-recaptcha-settings' )['captcha-provider'] );
+
+		update_option(
+			'wpsc-recaptcha-settings',
+			[
+				'captcha-provider'  => 'google-recaptcha',
+				'recaptcha-version' => 3,
+			]
+		);
+		self::assertSame( 'google-recaptcha', get_option( 'wpsc-recaptcha-settings' )['captcha-provider'] );
+
+		hcaptcha()->settings()->set( 'supportcandy_status', [ 'form', 'login', 'register', 'profile', 'upload' ] );
+		self::assertSame( '', get_option( 'wpsc-recaptcha-settings' )['captcha-provider'] );
 	}
 
 	/**
@@ -287,6 +409,35 @@ class OptionFilterTest extends HCaptchaWPTestCase {
 				get_option( 'gglcptch_options' )
 			);
 			self::assertSame( '1', get_option( 'cfturnstile_comment' ) );
+		} finally {
+			unset( $GLOBALS['current_screen'] );
+		}
+	}
+
+	/** A sibling edit must not persist a masked nested CAPTCHA setting. */
+	public function test_nested_native_settings_restore_masked_leaves(): void {
+		update_option(
+			'ivole_review_forms',
+			[
+				[
+					'title'   => 'old',
+					'captcha' => [ 'type' => 'recaptcha' ],
+				],
+			]
+		);
+		hcaptcha()->settings()->set( 'customer_reviews_status', [ 'review' ] );
+		new OptionFilter();
+
+		$forms = get_option( 'ivole_review_forms' );
+		self::assertSame( '', $forms[0]['captcha']['type'] );
+		$forms[0]['title'] = 'new';
+		update_option( 'ivole_review_forms', $forms );
+
+		set_current_screen( 'options-general' );
+		try {
+			$saved = get_option( 'ivole_review_forms' );
+			self::assertSame( 'new', $saved[0]['title'] );
+			self::assertSame( 'recaptcha', $saved[0]['captcha']['type'] );
 		} finally {
 			unset( $GLOBALS['current_screen'] );
 		}

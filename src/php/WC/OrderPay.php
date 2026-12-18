@@ -62,11 +62,18 @@ class OrderPay {
 		wp_register_script(
 			self::SCRIPT_HANDLE,
 			HCAPTCHA_URL . '/assets/js/hcaptcha-wc-order-pay' . hcap_min_suffix() . '.js',
-			[ 'wp-api-fetch' ],
+			[ 'wp-api-fetch', 'wp-hooks' ],
 			HCAPTCHA_VERSION,
 			true
 		);
-		wp_localize_script( self::SCRIPT_HANDLE, 'HCaptchaWCOrderPayObject', [ 'nonceName' => self::NONCE ] );
+		wp_localize_script(
+			self::SCRIPT_HANDLE,
+			'HCaptchaWCOrderPayObject',
+			[
+				'nonceName' => self::NONCE,
+				'retry'     => __( 'Please complete the hCaptcha challenge and try again.', 'hcaptcha-for-forms-and-more' ),
+			]
+		);
 	}
 
 	/**

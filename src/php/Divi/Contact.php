@@ -106,7 +106,7 @@ class Contact {
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
 	public function add_hcaptcha( $output, string $module_slug ) {
-		if ( ! is_string( $output ) || et_core_is_fb_enabled() ) {
+		if ( ! is_string( $output ) || $this->is_frontend_builder() ) {
 			// Do not add captcha in the frontend builder.
 
 			return $output;
@@ -748,5 +748,10 @@ class Contact {
 				unset( $_POST['token'] );
 			}
 		}
+	}
+
+	/** Check whether Divi is rendering the frontend builder. */
+	protected function is_frontend_builder(): bool {
+		return et_core_is_fb_enabled();
 	}
 }

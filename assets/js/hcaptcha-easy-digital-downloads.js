@@ -23,9 +23,7 @@ const easyDigitalDownloads = window.hCaptchaEasyDigitalDownloads || ( function( 
 			}
 
 			const loginFields = document.getElementById( 'edd_login_fields' );
-			const proofForm = loginFields?.querySelector( '[name="hcaptcha-widget-id"]' )
-				? loginFields
-				: document.getElementById( 'edd_purchase_form' );
+			const proofForm = loginFields?.closest( 'form' ) || document.getElementById( 'edd_purchase_form' );
 			const proof = $( proofForm ).find(
 				'input[name^="hcap_"], input[name^="hcaptcha_"], input[name="hcaptcha-widget-id"], ' +
 				'textarea[name="h-captcha-response"], textarea[name="g-recaptcha-response"]',

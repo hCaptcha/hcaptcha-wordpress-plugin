@@ -14,6 +14,8 @@ namespace HCaptcha\Tests\Integration\FluentForm;
 
 use FluentForm\App\Models\Form as FluentForm;
 use FluentForm\App\Models\FormMeta;
+use FluentForm\App\Modules\Acl\Acl;
+use FluentForm\App\Services\GlobalSettings\GlobalSettingsService;
 use HCaptcha\FluentForm\Form;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\NativeCaptcha\OptionFilter;
@@ -296,16 +298,41 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		// Some option.
 		self::assertSame( $pre_option, $subject->pre_option( $pre_option, 'some_option', $default_value ) );
 
-		$expected = [
-			'siteKey'   => $site_key,
-			'secretKey' => $secret_key,
-		];
+		$expected = [ 'siteKey' => $site_key ];
 
 		// Details option.
 		self::assertSame( $expected, $subject->pre_option( $pre_option, '_fluentform_hCaptcha_details', $default_value ) );
 
 		// Status option.
 		self::assertSame( '1', $subject->pre_option( $pre_option, '_fluentform_hCaptcha_keys_status', $default_value ) );
+	}
+
+	/**
+	 * Both shapes of Fluent Forms' global settings response expose only the public key.
+	 */
+	public function test_delegated_settings_manager_receives_only_site_key(): void {
+		$settings = hcaptcha()->settings();
+		$settings->set( 'fluent_status', [ 'form' ] );
+		$settings->set( 'mode', General::MODE_LIVE );
+		$settings->set( 'site_key', 'public-site-key' );
+		$settings->set( 'secret_key', 'private-site-key' );
+		new Form();
+
+		$user = wp_set_current_user( $this->factory()->user->create( [ 'role' => 'subscriber' ] ) );
+		$user->add_cap( 'fluentform_settings_manager' );
+		self::assertTrue( Acl::hasPermission( 'fluentform_settings_manager' ) );
+		self::assertFalse( current_user_can( 'manage_options' ) );
+
+		$key     = '_fluentform_hCaptcha_details';
+		$service = new GlobalSettingsService();
+		foreach ( [ $key, [ $key ] ] as $query ) {
+			$response = $service->get( [ 'key' => $query ] );
+			self::assertSame( [ 'siteKey' => 'public-site-key' ], $response[ $key ] );
+		}
+
+		wp_set_current_user( $this->factory()->user->create( [ 'role' => 'administrator' ] ) );
+		self::assertTrue( current_user_can( 'manage_options' ) );
+		self::assertSame( 'private-site-key', $settings->get_secret_key() );
 	}
 
 	/**

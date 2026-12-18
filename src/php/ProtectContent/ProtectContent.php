@@ -55,15 +55,14 @@ class ProtectContent {
 	 */
 	private const TOKEN_BYTES = 32;
 
-	/**
-	 * Number of candidate posts inspected per REST query batch.
-	 */
-	private const REST_QUERY_BATCH_SIZE = 500;
+	/** Maximum permalink checks before the visibility index is ready. */
+	private const REST_LIMIT = 100;
 
-	/**
-	 * Maximum candidate posts inspected for one public REST collection.
-	 */
-	private const REST_QUERY_MAX_CANDIDATES = 5000;
+	/** Background indexing parameters. */
+	private const INDEX_BATCH = 250;
+	private const INDEX_HOOK  = 'hcap_index_protected_content';
+	private const INDEX_STATE = 'hcap_rest_index_state';
+	private const INDEX_META  = '_hcap_rest_scope';
 
 	/**
 	 * Error message.
@@ -98,7 +97,7 @@ class ProtectContent {
 	private array $protected_urls = [];
 
 	/**
-	 * REST requests denied by content protection or the candidate limit.
+	 * REST requests denied by content protection.
 	 *
 	 * @var array<int, int>
 	 */
@@ -112,6 +111,146 @@ class ProtectContent {
 	private array $protected_posts = [];
 
 	/**
+	 * Maintain visibility independently of the visitor's cookies and activation rules.
+	 * Cron and editor requests can change permalinks even when challenges are disabled for them.
+	 */
+	public function init_index(): void {
+		if ( ! $this->load_rules() ) {
+			return;
+		}
+
+		add_action( self::INDEX_HOOK, [ $this, 'build_index' ] );
+		add_action( 'wp_after_insert_post', [ $this, 'index_post' ] );
+		add_action( 'set_object_terms', [ $this, 'index_post' ] );
+		add_action( 'edited_term', [ $this, 'invalidate_index' ] );
+		add_action( 'delete_term', [ $this, 'invalidate_index' ] );
+		add_action( 'profile_update', [ $this, 'invalidate_index' ] );
+		add_action( 'post_updated', [ $this, 'check_parent_url' ], 10, 3 );
+		add_action( 'init', [ $this, 'schedule_index' ] );
+	}
+
+	/** Read configured scopes without evaluating visitor clearance. */
+	private function load_rules(): bool {
+		$settings = hcaptcha()->settings();
+
+		if ( ! $settings || ! $settings->is_on( 'protect_content' ) ) {
+			return false;
+		}
+
+		$urls                 = array_map( 'trim', explode( "\n", $settings->get( 'protected_urls' ) ) );
+		$this->protected_urls = array_filter( $urls ) ?: [ '/' ];
+
+		return true;
+	}
+
+	/** Scope metadata must never be reused across different URL policies. */
+	private function index_version(): string {
+		return hash( 'sha256', wp_json_encode( [ home_url(), get_option( 'permalink_structure' ), $this->protected_urls ] ) );
+	}
+
+	/** Schedule bounded background work only while a rebuild is needed. */
+	public function schedule_index(): void {
+		$state = get_option( self::INDEX_STATE, [] );
+
+		if ( ( $state['ready'] ?? '' ) !== $this->index_version() && ! wp_next_scheduled( self::INDEX_HOOK ) ) {
+			wp_schedule_single_event( time() + 1, self::INDEX_HOOK );
+		}
+	}
+
+	/** Changes to shared permalink components can affect multiple posts. */
+	public function invalidate_index(): void {
+		delete_option( self::INDEX_STATE );
+		$this->schedule_index();
+	}
+
+	/**
+	 * Rebuild descendant URLs after a parent moves.
+	 *
+	 * @param int     $id     Post ID.
+	 * @param WP_Post $after  Updated post.
+	 * @param WP_Post $before Original post.
+	 */
+	public function check_parent_url( int $id, WP_Post $after, WP_Post $before ): void {
+		if ( is_post_type_hierarchical( $after->post_type ) && ( $after->post_name !== $before->post_name || $after->post_parent !== $before->post_parent ) ) {
+			$this->invalidate_index();
+		}
+	}
+
+	/** Index one batch by primary key, outside the REST request. */
+	public function build_index(): void {
+		global $wpdb;
+
+		$state   = get_option( self::INDEX_STATE, [] );
+		$version = $this->index_version();
+		$after   = ( $state['version'] ?? '' ) === $version ? (int) $state['after'] : 0;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Seek by ID without an unbounded offset or a count query.
+		$ids = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT ID FROM $wpdb->posts WHERE ID > %d AND post_type <> 'revision' ORDER BY ID LIMIT %d",
+				$after,
+				self::INDEX_BATCH
+			)
+		);
+
+		if ( $ids ) {
+			_prime_post_caches( $ids, true, true );
+			foreach ( $ids as $id ) {
+				$this->index_post( (int) $id );
+			}
+		}
+
+		$next = count( $ids ) < self::INDEX_BATCH
+			? [ 'ready' => $version ]
+			: [
+				'version' => $version,
+				'after'   => (int) end( $ids ),
+			];
+
+		update_option( self::INDEX_STATE, $next, false );
+		$this->schedule_index();
+	}
+
+	/**
+	 * Record the most specific rule for a permalink, never a user's clearance.
+	 *
+	 * @param int $id Post ID.
+	 */
+	public function index_post( int $id ): void {
+		$post = get_post( $id );
+
+		if ( ! $post || ! in_array( $post->post_type, get_post_types( [ 'show_in_rest' => true ] ), true ) ) {
+			return;
+		}
+
+		$permalink = get_permalink( $post );
+
+		if ( ! $permalink ) {
+			delete_post_meta( $id, self::INDEX_META );
+			return;
+		}
+
+		$scope = $this->match_resource_scope( $this->normalize_url( $permalink, true ) );
+		update_post_meta( $id, self::INDEX_META, $this->scope_value( $scope ) );
+	}
+
+	/**
+	 * Derive a site-local visibility value for a rule.
+	 *
+	 * @param string $scope URL rule, or an empty string for public content.
+	 */
+	private function scope_value( string $scope ): string {
+		return hash( 'sha256', $this->index_version() . $scope );
+	}
+
+	/** Remove the visibility index on uninstall. */
+	public static function delete_index(): void {
+		wp_clear_scheduled_hook( self::INDEX_HOOK );
+		delete_option( self::INDEX_STATE );
+		delete_post_meta_by_key( self::INDEX_META );
+	}
+
+	/**
 	 * Init class.
 	 *
 	 * @return void
@@ -122,15 +261,9 @@ class ProtectContent {
 		$this->denied_rest_requests = [];
 		$this->protected_posts      = [];
 
-		$settings = hcaptcha()->settings();
-
-		if ( ! $settings || ! $settings->is_on( 'protect_content' ) ) {
+		if ( ! $this->load_rules() ) {
 			return;
 		}
-
-		$protected_urls       = explode( "\n", $settings->get( 'protected_urls' ) );
-		$protected_urls       = array_filter( array_map( 'trim', $protected_urls ) );
-		$this->protected_urls = $protected_urls ?: [ '/' ]; // Protect all URLs by default.
 
 		add_action( 'rest_api_init', [ $this, 'init_rest_hooks' ], PHP_INT_MAX );
 		add_filter( 'rest_request_after_callbacks', [ $this, 'protect_rest_response' ], PHP_INT_MAX, 3 );
@@ -265,111 +398,86 @@ class ProtectContent {
 			return $query_args;
 		}
 
-		if ( ! empty( $query_args['post__in'] ) ) {
-			if ( count( $query_args['post__in'] ) > self::REST_QUERY_MAX_CANDIDATES ) {
-				return $this->reject_large_rest_query( $query_args, $request );
-			}
+		$state = get_option( self::INDEX_STATE, [] );
 
-			$this->prime_post_caches( $query_args['post__in'] );
-
-			$visible_ids = array_filter(
-				$query_args['post__in'],
-				function ( $post_id ) use ( $request ) {
-					return ! $this->is_rest_post_protected( get_post( $post_id ), $request );
-				}
-			);
-
-			// WP_Query ignores post__not_in whenever post__in is present.
-			$query_args['post__in'] = $visible_ids ?: [ 0 ];
-
-			return $query_args;
+		if ( ( $state['ready'] ?? '' ) !== $this->index_version() ) {
+			return $this->filter_unindexed_query( $query_args, $request );
 		}
 
-		return $this->filter_rest_query_candidates( $query_args, $request );
-	}
+		$visible  = [ $this->scope_value( '' ) ];
+		$previous = $this->resource_scope;
 
-	/**
-	 * Find uncleared post IDs while enforcing the scan budget.
-	 *
-	 * @param array           $query_args Native query arguments.
-	 * @param WP_REST_Request $request    REST request.
-	 *
-	 * @return array
-	 */
-	private function filter_rest_query_candidates( array $query_args, WP_REST_Request $request ): array {
-
-		$candidate_args                   = $query_args;
-		$candidate_args['fields']         = 'ids';
-		$candidate_args['posts_per_page'] = self::REST_QUERY_BATCH_SIZE;
-		$candidate_args['paged']          = 1;
-		$candidate_args['nopaging']       = false;
-		$candidate_args['no_found_rows']  = true;
-		$protected_ids                    = [];
-
-		for ( $offset = 0; $offset < self::REST_QUERY_MAX_CANDIDATES; $offset += self::REST_QUERY_BATCH_SIZE ) {
-			$candidate_args['offset'] = $offset;
-			$candidates               = new WP_Query( $candidate_args );
-
-			$this->prime_post_caches( $candidates->posts );
-
-			foreach ( $candidates->posts as $post_id ) {
-				if ( $this->is_rest_post_protected( get_post( $post_id ), $request ) ) {
-					$protected_ids[] = $post_id;
-				}
-			}
-
-			if ( count( $candidates->posts ) < self::REST_QUERY_BATCH_SIZE ) {
+		foreach ( $this->protected_urls as $scope ) {
+			$this->resource_scope = $scope;
+			if ( $this->is_valid_cookie() ) {
+				$visible[] = $this->scope_value( $scope );
 				break;
 			}
+		}
 
-			if ( self::REST_QUERY_MAX_CANDIDATES === $offset + self::REST_QUERY_BATCH_SIZE ) {
-				$candidate_args['offset']         = self::REST_QUERY_MAX_CANDIDATES;
-				$candidate_args['posts_per_page'] = 1;
+		$this->resource_scope = $previous;
+		$condition            = [
+			'key'     => self::INDEX_META,
+			'value'   => $visible,
+			'compare' => 'IN',
+		];
 
-				if ( ( new WP_Query( $candidate_args ) )->posts ) {
-					return $this->reject_large_rest_query( $query_args, $request );
-				}
+		// Preserve existing OR groups and apply visibility before SQL pagination and counts.
+		// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- A single private meta key avoids materializing the entire result set in PHP.
+		$query_args['meta_query']           = empty( $query_args['meta_query'] )
+			? [ $condition ]
+			: [
+				'relation' => 'AND',
+				$query_args['meta_query'],
+				$condition,
+			];
+		$query_args['hcap_rest_collection'] = true;
+
+		return $query_args;
+	}
+
+	/**
+	 * While the background index builds, expose only a bounded, checked prefix.
+	 * Never return unchecked IDs, including on REST search and explicit include lists.
+	 *
+	 * @param array           $args    Original REST query.
+	 * @param WP_REST_Request $request REST request.
+	 */
+	private function filter_unindexed_query( array $args, WP_REST_Request $request ): array {
+		$this->schedule_index();
+		$size   = max( 1, (int) ( $args['posts_per_page'] ?? 10 ) );
+		$offset = $args['offset'] ?? ( max( 1, (int) ( $args['paged'] ?? 1 ) ) - 1 ) * $size;
+		$limit  = min( self::REST_LIMIT, max( 16, (int) $offset + 2 * $size ) );
+		$probe  = array_merge(
+			$args,
+			[
+				'fields'              => 'ids',
+				'posts_per_page'      => $limit,
+				'paged'               => 1,
+				'offset'              => 0,
+				'nopaging'            => false,
+				'no_found_rows'       => true,
+				'ignore_sticky_posts' => true,
+			]
+		);
+		$ids    = array_unique( array_slice( ( new WP_Query( $probe ) )->posts, 0, $limit ) );
+
+		if ( $ids ) {
+			_prime_post_caches( $ids, true, false );
+		}
+
+		$visible = [];
+
+		foreach ( $ids as $id ) {
+			$post = get_post( $id );
+			if ( $post && ! $this->is_rest_post_protected( $post, $request ) ) {
+				$visible[] = $post->ID;
 			}
 		}
 
-		if ( $protected_ids ) {
-			$query_args['post__not_in'] = array_merge( $query_args['post__not_in'] ?? [], $protected_ids );
-		}
+		$args['post__in'] = $visible ?: [ 0 ];
 
-		return $query_args;
-	}
-
-	/**
-	 * Load candidate posts and their terms in batches before permalinks are built.
-	 *
-	 * ID-only queries do not fill the post cache, so each permalink would otherwise query the database.
-	 *
-	 * @param array $post_ids Post IDs.
-	 *
-	 * @return void
-	 */
-	private function prime_post_caches( array $post_ids ): void {
-		$post_ids = array_filter( array_map( 'absint', $post_ids ) );
-
-		if ( $post_ids ) {
-			_prime_post_caches( array_unique( $post_ids ), true, false );
-		}
-	}
-
-	/**
-	 * Fail closed when exact REST totals would require an unbounded scan.
-	 *
-	 * @param array           $query_args Original query arguments.
-	 * @param WP_REST_Request $request    REST request.
-	 *
-	 * @return array
-	 */
-	private function reject_large_rest_query( array $query_args, WP_REST_Request $request ): array {
-		$this->denied_rest_requests[ spl_object_id( $request ) ] = 503;
-
-		$query_args['post__in'] = [ 0 ];
-
-		return $query_args;
+		return $args;
 	}
 
 	/**
@@ -467,7 +575,7 @@ class ProtectContent {
 	 * @return bool
 	 */
 	private function is_listing_query( WP_Query $query ): bool {
-		if ( $query->is_feed() ) {
+		if ( $query->is_feed() || $query->get( 'hcap_rest_collection' ) ) {
 			return true;
 		}
 
@@ -600,19 +708,10 @@ class ProtectContent {
 			return $response;
 		}
 
-		$status = $this->denied_rest_requests[ $request_id ];
 		unset( $this->denied_rest_requests[ $request_id ] );
 
 		if ( is_wp_error( $response ) ) {
 			return $response;
-		}
-
-		if ( 503 === $status ) {
-			return new WP_Error(
-				'hcaptcha_content_query_limit',
-				__( 'Content protection cannot safely filter this request.', 'hcaptcha-for-forms-and-more' ),
-				[ 'status' => 503 ]
-			);
 		}
 
 		return new WP_Error(

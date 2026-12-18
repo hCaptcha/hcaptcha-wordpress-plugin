@@ -65,13 +65,17 @@ describe( 'hCaptcha Easy Digital Downloads', () => {
 
 	test( 'adds checkout login proof to the EDD AJAX request', () => {
 		window.edd_global_vars = { ajaxurl: '/wp-admin/admin-ajax.php' };
-		document.body.innerHTML += `
-			<fieldset id="edd_login_fields">
-				<input name="hcaptcha-widget-id" value="signed-id">
-				<input name="hcaptcha_easy_digital_downloads_login_nonce" value="nonce">
-				<input name="hcap_hp_sig" value="honeypot-signature">
-				<textarea name="h-captcha-response">captcha-token</textarea>
-			</fieldset>
+		document.body.innerHTML = `
+			<form id="edd_purchase_form">
+				<input name="hcap_fst_token" value="timing-token">
+				<input name="hcap_hp_abc" value="">
+				<fieldset id="edd_login_fields">
+					<input name="hcaptcha-widget-id" value="signed-id">
+					<input name="hcaptcha_easy_digital_downloads_login_nonce" value="nonce">
+					<input name="hcap_hp_sig" value="honeypot-signature">
+					<textarea name="h-captcha-response">captcha-token</textarea>
+				</fieldset>
+			</form>
 		`;
 		const options = {
 			url: '/wp-admin/admin-ajax.php',
@@ -85,13 +89,15 @@ describe( 'hCaptcha Easy Digital Downloads', () => {
 		expect( data.get( 'hcaptcha-widget-id' ) ).toBe( 'signed-id' );
 		expect( data.get( 'hcaptcha_easy_digital_downloads_login_nonce' ) ).toBe( 'nonce' );
 		expect( data.get( 'hcap_hp_sig' ) ).toBe( 'honeypot-signature' );
+		expect( data.get( 'hcap_hp_abc' ) ).toBe( '' );
+		expect( data.get( 'hcap_fst_token' ) ).toBe( 'timing-token' );
 		expect( data.get( 'h-captcha-response' ) ).toBe( 'captcha-token' );
 		expect( jqXHR.done ).toHaveBeenCalledTimes( 1 );
 	} );
 
 	test( 'resets the checkout login challenge after a rejected attempt', () => {
 		window.edd_global_vars = { ajaxurl: '/wp-admin/admin-ajax.php' };
-		document.body.innerHTML += '<fieldset id="edd_login_fields"><input name="hcaptcha-widget-id" value="signed-id"><textarea name="h-captcha-response">captcha-token</textarea></fieldset>';
+		document.body.innerHTML = '<form id="edd_purchase_form"><fieldset id="edd_login_fields"><input name="hcaptcha-widget-id" value="signed-id"><textarea name="h-captcha-response">captcha-token</textarea></fieldset></form>';
 		const options = {
 			url: '/wp-admin/admin-ajax.php',
 			data: 'action=edd_process_checkout_login',
@@ -104,7 +110,7 @@ describe( 'hCaptcha Easy Digital Downloads', () => {
 		window.hCaptchaEasyDigitalDownloads.checkoutLoginPrefilter( options, {}, jqXHR );
 		callback( '<div class="edd_errors">Rejected</div>' );
 
-		const form = document.getElementById( 'edd_login_fields' );
+		const form = document.getElementById( 'edd_purchase_form' );
 		expect( window.hCaptchaReset ).toHaveBeenCalledWith( form );
 		expect( form.querySelector( 'textarea[name="h-captcha-response"]' ).value ).toBe( '' );
 		expect( window.hCaptchaFST.getToken ).toHaveBeenCalledTimes( 1 );

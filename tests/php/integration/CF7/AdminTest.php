@@ -274,9 +274,8 @@ HTML;
 
 		$cf7_shortcode         = '[contact-form-7 id="4315f34" title="Contact form 2"]';
 		$live_container        = '<div id="postbox-container-live" class="postbox-container"><div id="form-live"><h3>Live Form</h3>' . $cf7_shortcode . '</div></div>';
-		$stripe_message        = '<h4><em>The Stripe payment element already contains an invisible hCaptcha. No need to add it to the form.</em></h4>';
 		$stripe_form           = '<div class="wpcf7-stripe">Some Stripe content</div>';
-		$live_stripe_container = '<div id="postbox-container-live" class="postbox-container"><div id="form-live"><h3>Live Form</h3>' . $stripe_message . $stripe_form . '</div></div>';
+		$live_stripe_container = '<div id="postbox-container-live" class="postbox-container"><div id="form-live"><h3>Live Form</h3>' . $stripe_form . '</div></div>';
 
 		$expected = <<<HTML
 <div class="wrap" id="wpcf7-contact-form-editor">

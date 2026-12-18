@@ -118,13 +118,14 @@ class CommentTest extends HCaptchaPluginWPTestCase {
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
 	public function test_add_captcha_in_frontend_builder(): void {
-		$output = 'some string';
+		$output  = 'some string';
+		$subject = new class() extends Comment {
+			/** Simulate the frontend builder without changing Divi's static state. */
+			protected function is_frontend_builder(): bool {
+				return true;
+			}
+		};
 
-		add_filter( 'et_fb_is_enabled', '__return_true' );
-
-		$subject = new Comment();
-
-		self::assertTrue( et_core_is_fb_enabled() );
 		self::assertSame( $output, $subject->add_captcha( $output, Comment::TAG ) );
 	}
 }

@@ -120,12 +120,18 @@ class BeaverBuilderDetectorTest extends HCaptchaTestCase {
 			}
 		);
 
-		$wpdb->shouldReceive( 'prepare' )->once()->andReturn( 'prepared_query' );
+		$values  = null === $meta_value ? [] : (array) $meta_value;
+		$batches = array_chunk( $values, 100 );
+		if ( ! $batches || 0 === count( $values ) % 100 ) {
+			$batches[] = [];
+		}
+
+		$wpdb->shouldReceive( 'prepare' )->times( count( $batches ) )->andReturn( 'prepared_query' );
 
 		$wpdb->shouldReceive( 'get_col' )
-			->once()
+			->times( count( $batches ) )
 			->with( 'prepared_query' )
-			->andReturn( null === $meta_value ? [] : (array) $meta_value );
+			->andReturn( ...$batches );
 
 		WP_Mock::userFunction( 'maybe_unserialize' )
 			->andReturnUsing(
@@ -169,6 +175,22 @@ class BeaverBuilderDetectorTest extends HCaptchaTestCase {
 		$results  = $detector->detect();
 
 		self::assertSame( [], $results );
+	}
+
+	/**
+	 * Scan large layout collections in batches and find modules beyond the first batch.
+	 */
+	public function test_detect_modules_in_second_batch(): void {
+		$values   = array_fill( 0, 100, 'invalid' );
+		$values[] = $this->build_meta_value( 'contact-site', 'contact-secret' );
+		$values[] = $this->build_meta_value( 'subscribe-site', 'subscribe-secret', 'subscribe-form' );
+		$this->setup_wpdb( $values );
+
+		$results = ( new BeaverBuilderDetector() )->detect();
+
+		self::assertCount( 2, $results );
+		self::assertSame( 'beaver_builder_contact', $results[0]->get_surface() );
+		self::assertSame( 'beaver_builder_subscribe', $results[1]->get_surface() );
 	}
 
 	/**

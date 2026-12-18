@@ -257,13 +257,14 @@ class ContactTest extends HCaptchaPluginWPTestCase {
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
 	public function test_add_hcaptcha_in_frontend_builder(): void {
-		$output = '<form><div class="et_contact_bottom_container"></div></form>';
+		$output  = '<form><div class="et_contact_bottom_container"></div></form>';
+		$subject = new class() extends Contact {
+			/** Simulate the frontend builder without changing Divi's static state. */
+			protected function is_frontend_builder(): bool {
+				return true;
+			}
+		};
 
-		add_filter( 'et_fb_is_enabled', '__return_true' );
-
-		$subject = new Contact();
-
-		self::assertTrue( et_core_is_fb_enabled() );
 		self::assertSame( 0, $this->get_protected_property( $subject, 'render_count' ) );
 		self::assertSame( $output, $subject->add_hcaptcha( $output, 'et_pb_contact_form' ) );
 		self::assertSame( 0, $this->get_protected_property( $subject, 'render_count' ) );

@@ -102,6 +102,23 @@ class FormTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Brizy passes no post when rendering popup content in the footer.
+	 */
+	public function test_popup_content_without_post(): void {
+		new Form();
+
+		$project = Mockery::mock( Brizy_Editor_Project::class );
+		$button  = '<div class="brz-forms2 brz-forms2__item brz-forms2__item-button">Submit</div>';
+
+		self::assertSame( '<p>Popup</p>', apply_filters( 'brizy_content', '<p>Popup</p>', $project, null, 'body' ) );
+
+		$html = apply_filters( 'brizy_content', $button, $project, null, 'body' );
+
+		self::assertSame( 1, substr_count( $html, '<h-captcha' ) );
+		self::assertStringEndsWith( $button, $html );
+	}
+
+	/**
 	 * Hidden reCAPTCHA accounts stay in a project that is saved in the same request.
 	 */
 	public function test_hidden_recaptcha_accounts_are_kept_on_save(): void {

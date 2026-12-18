@@ -55,6 +55,7 @@ class MigrationsTest extends HCaptchaWPTestCase {
 		}
 		delete_option( Migrations::LEGACY_OPTIONS_CHECKED );
 		delete_option( Migrations::LEGACY_IMPORT_FIELDS );
+		delete_option( Migrations::LEGACY_IMPORT_COMPLETE );
 
 		// Disable temporary tables creating.
 		remove_all_filters( 'query', 10 );
@@ -319,6 +320,32 @@ class MigrationsTest extends HCaptchaWPTestCase {
 		self::assertGreaterThan( 0, get_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME )['2.0.0'] );
 		self::assertSame( [ 'form' ], get_option( PluginSettingsBase::OPTION_NAME )['wpforms_status'] );
 		self::assertFalse( get_option( 'hcaptcha_wpforms_status' ) );
+	}
+
+	/**
+	 * A retry after partial legacy cleanup must not import missing options as empty values.
+	 */
+	public function test_legacy_import_retry_after_partial_cleanup(): void {
+		$settings = [
+			'site_key'   => 'imported-site-key',
+			'secret_key' => 'imported-secret-key',
+			'wp_status'  => [ 'login' ],
+		];
+		update_option( PluginSettingsBase::OPTION_NAME, $settings );
+		update_option( 'hcaptcha_secret_key', 'imported-secret-key' );
+		update_option( 'hcaptcha_lf_status', 'on' );
+		update_option( Migrations::LEGACY_IMPORT_FIELDS, array_keys( $settings ) );
+		update_option( Migrations::LEGACY_IMPORT_COMPLETE, true );
+
+		$subject = new Migrations();
+		$method  = $this->set_method_accessibility( $subject, 'migrate_200' );
+
+		self::assertTrue( $method->invoke( $subject ) );
+		self::assertSame( $settings, get_option( PluginSettingsBase::OPTION_NAME ) );
+		self::assertFalse( get_option( 'hcaptcha_secret_key' ) );
+		self::assertFalse( get_option( 'hcaptcha_lf_status' ) );
+		self::assertFalse( get_option( Migrations::LEGACY_IMPORT_FIELDS ) );
+		self::assertFalse( get_option( Migrations::LEGACY_IMPORT_COMPLETE ) );
 	}
 
 	/**

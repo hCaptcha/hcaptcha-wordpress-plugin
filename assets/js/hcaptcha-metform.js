@@ -9,10 +9,9 @@ const hCaptchaMetForm = window.hCaptchaMetForm || ( function( window, $ ) {
 	const app = {
 		init() {
 			helper.installFetchEvents();
-			$( document ).on( 'metform/after_form_load.hcaptchaMetForm', '.mf-form-wrapper', app.bindEvents );
+			// The custom element binds itself each time React mounts a widget.
 			$( document ).on( 'metform/before_submit.hcaptchaMetForm', '.mf-form-wrapper', app.beforeSubmit );
 			window.addEventListener( 'hCaptchaFetch:complete', app.fetchComplete );
-			app.bindEvents();
 		},
 
 		bindEvents() {

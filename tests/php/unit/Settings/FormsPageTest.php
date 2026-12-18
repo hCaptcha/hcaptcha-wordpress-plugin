@@ -287,6 +287,7 @@ class FormsPageTest extends HCaptchaTestCase {
 					'bulkAction'  => FormsPage::BULK_ACTION,
 					'bulkNonce'   => $nonce,
 					'bulkMessage' => $transient,
+					'missingDate' => 'Please apply a date filter before performing a bulk action.',
 					'served'      => $served,
 					'servedLabel' => __( 'Served', 'hcaptcha-for-forms-and-more' ),
 					'unit'        => $unit,

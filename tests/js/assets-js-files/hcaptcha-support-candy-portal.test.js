@@ -5,11 +5,20 @@ import $ from 'jquery';
 global.jQuery = $;
 
 describe( 'SupportCandy portal', () => {
-	test( 'mounts portal challenges and carries a token into uploads', async () => {
+	let observer;
+
+	afterEach( () => {
+		observer?.disconnect();
+		jest.useRealTimers();
+		jest.restoreAllMocks();
+		delete window.hcaptcha;
+		delete window.hCaptchaGetWidgetId;
+	} );
+
+	test( 'mounts portal challenges and handles protected and exempt uploads', async () => {
 		const ajaxPrefilter = jest.spyOn( $, 'ajaxPrefilter' );
 		const NativeMutationObserver = window.MutationObserver;
-		let observer;
-		const mutationObserver = jest.spyOn( window, 'MutationObserver' ).mockImplementation( function( callback ) {
+		jest.spyOn( window, 'MutationObserver' ).mockImplementation( function( callback ) {
 			observer = new NativeMutationObserver( callback );
 			return observer;
 		} );
@@ -23,7 +32,9 @@ describe( 'SupportCandy portal', () => {
 				login: '<div class="h-captcha">Login</div>',
 				register: '<div class="h-captcha">Register</div>',
 				profile: '<div class="h-captcha">Profile</div>',
-				upload: '<div class="h-captcha"><input name="hcaptcha_support_candy_upload_nonce" value="signed-nonce"><input id="hcap_hp_demo" name="hcap_hp_demo" value=""></div>',
+				upload: '<input type="hidden" class="hcaptcha-widget-id" name="hcaptcha-widget-id" value="widget-id">' +
+					'<h-captcha class="h-captcha" data-size="normal"></h-captcha>' +
+					'<input name="hcaptcha_support_candy_upload_nonce" value="signed-nonce"><input id="hcap_hp_demo" name="hcap_hp_demo" value="">',
 			},
 		};
 		document.body.innerHTML = `
@@ -83,16 +94,61 @@ describe( 'SupportCandy portal', () => {
 
 		const response = document.createElement( 'textarea' );
 		response.name = 'h-captcha-response';
-		response.value = 'solved-token';
-		document.querySelector( '.hcaptcha-support-candy-upload' ).append( response );
+		upload.querySelector( '.h-captcha' ).append( response );
+		window.hCaptchaReset.mockImplementation( () => {
+			response.value = '';
+		} );
+		window.hcaptcha = { execute: jest.fn().mockResolvedValue( {} ) };
+		window.hCaptchaGetWidgetId = jest.fn().mockReturnValue( '' );
+		const requests = [];
+		nativeUpload.mockImplementation( () => {
+			const request = $.Deferred();
+			requests.push( request );
+			prefilter( { data }, {}, request );
+		} );
+		jest.useFakeTimers();
 		window.wpsc_file_upload( 'file', 'id', 'attachment' );
-		await new Promise( ( resolve ) => window.setTimeout( resolve, 350 ) );
+		window.wpsc_file_upload( 'second', 'id', 'attachment' );
+		await jest.advanceTimersByTimeAsync( 500 );
+		expect( nativeUpload ).not.toHaveBeenCalled();
+		expect( window.hcaptcha.execute ).not.toHaveBeenCalled();
 
+		response.value = 'solved-token';
+		await jest.advanceTimersByTimeAsync( 500 );
+		expect( nativeUpload ).toHaveBeenCalledTimes( 1 );
 		expect( nativeUpload ).toHaveBeenCalledWith( 'file', 'id', 'attachment' );
-		jqXHR.always.mock.calls[ 0 ][ 0 ]();
+		expect( data.get( response.name ) ).toBe( 'solved-token' );
+		requests[ 0 ].resolve();
 		expect( window.hCaptchaReset ).toHaveBeenCalled();
-		observer.disconnect();
-		mutationObserver.mockRestore();
-		ajaxPrefilter.mockRestore();
+
+		upload.querySelector( '.h-captcha' ).dataset.size = 'invisible';
+		await jest.advanceTimersByTimeAsync( 250 );
+		expect( window.hcaptcha.execute ).not.toHaveBeenCalled();
+		window.hCaptchaGetWidgetId.mockReturnValue( 'upload-widget' );
+		await jest.advanceTimersByTimeAsync( 500 );
+		expect( window.hcaptcha.execute ).toHaveBeenCalledTimes( 1 );
+		expect( nativeUpload ).toHaveBeenCalledTimes( 1 );
+		response.value = 'second-token';
+		await jest.advanceTimersByTimeAsync( 250 );
+		expect( data.get( response.name ) ).toBe( 'second-token' );
+		expect( nativeUpload ).toHaveBeenNthCalledWith( 2, 'second', 'id', 'attachment' );
+		requests[ 1 ].reject();
+
+		window.wpsc_file_upload( 'second', 'id', 'attachment' );
+		await jest.advanceTimersByTimeAsync( 250 );
+		expect( window.hcaptcha.execute ).toHaveBeenCalledTimes( 2 );
+		expect( nativeUpload ).toHaveBeenCalledTimes( 2 );
+		response.value = 'retry-token';
+		await jest.advanceTimersByTimeAsync( 250 );
+		expect( data.get( response.name ) ).toBe( 'retry-token' );
+		expect( nativeUpload ).toHaveBeenNthCalledWith( 3, 'second', 'id', 'attachment' );
+		requests[ 2 ].resolve();
+
+		upload.querySelector( '.h-captcha' ).remove();
+		window.wpsc_file_upload( 'exempt-file', 'id', 'attachment' );
+		await jest.advanceTimersByTimeAsync( 250 );
+		expect( nativeUpload ).toHaveBeenCalledTimes( 4 );
+		expect( nativeUpload ).toHaveBeenCalledWith( 'exempt-file', 'id', 'attachment' );
+		requests[ 3 ].resolve();
 	} );
 } );

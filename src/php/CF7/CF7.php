@@ -94,8 +94,8 @@ class CF7 extends Base {
 			return $output;
 		}
 
-		if ( $this->has_stripe_element( $output ) || false !== strpos( $output, ' ' . CF7Apps::WIDGET_ATTRIBUTE . '>' ) ) {
-			// Stripe and CF7 Apps provide their own hCaptcha.
+		if ( false !== strpos( $output, ' ' . CF7Apps::WIDGET_ATTRIBUTE . '>' ) ) {
+			// CF7 Apps provides its own hCaptcha.
 			return preg_replace( '/\[cf7-hcaptcha.*?]/', '', $output );
 		}
 
@@ -228,14 +228,6 @@ class CF7 extends Base {
 
 		if ( null === $submission ) {
 			return $this->get_invalidated_result( $result );
-		}
-
-		if ( $this->has_field( $submission, 'stripe' ) ) {
-			/**
-			 * Do not verify CF7 form having Stripe field.
-			 * Stripe payment form has its own hidden hCaptcha field.
-			 */
-			return $result;
 		}
 
 		$cf7_apps = hcaptcha()->get( CF7Apps::class );

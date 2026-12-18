@@ -14,6 +14,23 @@
 	const storeApiRoute = /^\/wc\/store(?:\/v1)?\/checkout\/\d+\/?$/i;
 	const settings = window.HCaptchaWCOrderPayObject || {};
 	const nonceName = settings.nonceName || 'hcaptcha_wc_order_pay_nonce';
+	let pendingPayment;
+
+	// An async express challenge must not also resume a previous native submit.
+	wp.hooks.addFilter( 'hcaptcha.renderParams', 'hcaptcha/wc-order-pay', ( params, widget ) => {
+		if ( ! widget.closest( '#order_review' ) ) {
+			return params;
+		}
+
+		return {
+			...params,
+			callback( ...args ) {
+				if ( widget !== pendingPayment?.widget ) {
+					params.callback?.( ...args );
+				}
+			},
+		};
+	} );
 
 	/**
 	 * Get the REST route of an apiFetch request on this site.
@@ -99,6 +116,82 @@
 	}
 
 	/**
+	 * Express buttons outside the form may not trigger deferred API loading.
+	 *
+	 * @param {HTMLElement} widget Order payment widget.
+	 * @return {Promise<string>} Rendered widget ID.
+	 */
+	function waitForWidget( widget ) {
+		return new Promise( ( resolve, reject ) => {
+			const timeout = setTimeout( () => {
+				document.removeEventListener( 'hCaptchaAfterBindEvents', onBind );
+				reject( new Error( settings.retry ) );
+			}, 10000 );
+
+			function onBind() {
+				const id = window.hCaptchaGetWidgetId?.( widget );
+
+				if ( id ) {
+					clearTimeout( timeout );
+					document.removeEventListener( 'hCaptchaAfterBindEvents', onBind );
+					resolve( id );
+				}
+			}
+
+			document.addEventListener( 'hCaptchaAfterBindEvents', onBind );
+			const interaction = window.HCaptchaMainObject?.formInteractionEvent;
+
+			if ( interaction ) {
+				document.dispatchEvent( new CustomEvent( interaction ) );
+			}
+		} );
+	}
+
+	/**
+	 * Finish the challenge and collect the current form fields before sending the payment.
+	 *
+	 * @param {Object}                    options Store API request.
+	 * @param {function(Object): Promise} next    Next apiFetch middleware.
+	 * @param {HTMLFormElement}           form    Payment form.
+	 * @param {HTMLElement|null}          widget  Challenge, if required.
+	 * @return {Promise} Payment result.
+	 */
+	async function payOrder( options, next, form, widget ) {
+		const automatic = widget && ( widget.dataset.size === 'invisible' || widget.dataset.force === 'true' );
+		let response;
+
+		if ( automatic && ! form.querySelector( '[name="h-captcha-response"]' )?.value ) {
+			const id = window.hCaptchaGetWidgetId?.( widget ) || await waitForWidget( widget );
+			const result = await window.hcaptcha.execute( id, { async: true } );
+			response = result?.response || widget.querySelector( '[name="h-captcha-response"]' )?.value;
+		}
+
+		if ( window.hCaptchaFST?.runWhenReady && form.querySelector( '[name="hcap_fst_token"]' ) ) {
+			const ready = await window.hCaptchaFST.runWhenReady( form, () => {} );
+
+			if ( ! ready ) {
+				throw new Error( settings.retry );
+			}
+		}
+
+		if ( form !== getForm() || ( widget && ! form.contains( widget ) ) ) {
+			throw new Error( settings.retry );
+		}
+
+		const fields = getProofFields();
+
+		if ( response ) {
+			fields[ 'h-captcha-response' ] = response;
+		}
+
+		if ( widget && ! fields[ 'h-captcha-response' ] ) {
+			throw new Error( settings.retry );
+		}
+
+		return next( { ...options, data: { ...options.data, ...fields } } );
+	}
+
+	/**
 	 * Reset the widget of the order payment form.
 	 */
 	function resetWidget() {
@@ -107,6 +200,8 @@
 		if ( widget && typeof window.hCaptchaReset === 'function' ) {
 			window.hCaptchaReset( widget );
 		}
+
+		window.hCaptchaFST?.getToken?.();
 	}
 
 	/**
@@ -140,12 +235,25 @@
 		}
 
 		const data = options.data;
+		const form = getForm();
 
-		if ( ! data || Array.isArray( data ) || 'object' !== typeof data ) {
+		if ( ! form || ! data || Array.isArray( data ) || 'object' !== typeof data ) {
 			return next( options );
 		}
 
+		if ( pendingPayment ) {
+			return pendingPayment.route === route && pendingPayment.form === form && pendingPayment.data === data
+				? pendingPayment.promise
+				: Promise.reject( new Error( settings.retry ) );
+		}
+
 		// The token is spent by this request, so a new one is needed after a failure.
-		return resetOnFailure( next( { ...options, data: { ...data, ...getProofFields() } } ) );
+		const widget = form.querySelector( 'h-captcha.h-captcha' );
+		pendingPayment = { route, form, widget, data };
+		pendingPayment.promise = resetOnFailure( payOrder( options, next, form, widget ) ).finally( () => {
+			pendingPayment = null;
+		} );
+
+		return pendingPayment.promise;
 	} );
 }() );

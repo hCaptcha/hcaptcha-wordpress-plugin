@@ -158,6 +158,19 @@
 		return 'confidence-' + confidence;
 	};
 
+	const showIncompleteWarning = ( container, incomplete ) => {
+		container.querySelector( '.hcaptcha-scan-incomplete' )?.remove();
+
+		if ( ! incomplete?.length ) {
+			return;
+		}
+
+		const warning = document.createElement( 'p' );
+		warning.className = 'notice notice-warning inline hcaptcha-scan-incomplete';
+		warning.textContent = i18n.scanIncomplete + ' ' + incomplete.join( ', ' );
+		container.append( warning );
+	};
+
 	/**
 	 * Build results UI from scan data.
 	 *
@@ -173,6 +186,7 @@
 		if ( results.length === 0 ) {
 			noResults.style.display = '';
 			hasResults.style.display = 'none';
+			showIncompleteWarning( noResults, data.incomplete );
 
 			const applySection = document.getElementById( 'wizard-apply-section' );
 
@@ -201,6 +215,8 @@
 		summaryMessage.innerHTML =
 			'<p><strong>' + escapeHtml( totalMsg ) + '</strong></p>' +
 			'<p>' + escapeHtml( migratableMsg ) + '</p>';
+
+		showIncompleteWarning( summaryMessage, data.incomplete );
 
 		// Supported results.
 		const supported = results.filter( ( r ) => r.is_migratable );

@@ -196,6 +196,37 @@ describe( 'Elementor Frontend hCaptcha', () => {
 		expect( paragraph.querySelector( 'strong' ) ).toBe( originalStrong );
 	} );
 
+	test( 'uses the submitted widget ID when Atomic Form instances share a form ID', async () => {
+		for ( const [ widgetId, proof ] of [ [ 'first-widget', 'first-proof' ], [ 'second-widget', 'second-proof' ] ] ) {
+			const form = document.createElement( 'form' );
+			form.dataset.eType = 'e-form';
+			form.dataset.id = 'shared-form';
+			form.innerHTML = '<div data-hcaptcha-atomic-widget="true"><div class="h-captcha"></div>' +
+				`<input name="hcaptcha-widget-id" value="${ widgetId }">` +
+				`<textarea name="h-captcha-response">${ proof }</textarea></div>`;
+			document.body.appendChild( form );
+		}
+		const forms = document.querySelectorAll( 'form[data-e-type="e-form"]' );
+		const originalFetch = window.fetch;
+		window.hCaptchaElementorPro();
+
+		const payload = new FormData();
+		payload.set( 'action', 'elementor_pro_atomic_forms_send_form' );
+		payload.set( 'form_id', 'shared-form' );
+		payload.set( 'hcaptcha-widget-id', 'second-widget' );
+		await window.fetch( '/admin-ajax.php', { method: 'POST', body: payload } );
+
+		expect( originalFetch ).toHaveBeenCalledTimes( 1 );
+		expect( payload.get( 'h-captcha-response' ) ).toBe( 'second-proof' );
+		expect( window.hCaptchaReset ).toHaveBeenCalledWith( forms[ 1 ].querySelector( '.h-captcha' ) );
+
+		const ambiguousPayload = new FormData();
+		ambiguousPayload.set( 'action', 'elementor_pro_atomic_forms_send_form' );
+		ambiguousPayload.set( 'form_id', 'shared-form' );
+		await window.fetch( '/admin-ajax.php', { method: 'POST', body: ambiguousPayload } );
+		expect( ambiguousPayload.has( 'h-captcha-response' ) ).toBe( false );
+	} );
+
 	test( 'triggers hCaptchaBindEvents on ajaxSuccess for Elementor Pro form submission', () => {
 		// Fire jQuery ajaxSuccess with matching action
 		const fakeXhr = {};

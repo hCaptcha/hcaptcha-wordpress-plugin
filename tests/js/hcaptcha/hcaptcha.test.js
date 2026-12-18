@@ -1972,6 +1972,33 @@ describe( 'bindEvents', () => {
 		global.hcaptcha = backup;
 	} );
 
+	test( 'binds an implicit submit button for invisible challenges', () => {
+		const inst = new HCaptcha();
+		global.wp = {
+			hooks: {
+				applyFilters: jest.fn( ( hook, content ) => content ),
+			},
+		};
+		const backup = global.hcaptcha;
+		global.hcaptcha = { render: jest.fn( () => 'implicit-widget' ), execute: jest.fn() };
+		const form = document.createElement( 'form' );
+		const widget = document.createElement( 'div' );
+		widget.className = 'h-captcha';
+		widget.dataset.size = 'invisible';
+		const button = document.createElement( 'button' );
+		form.append( widget, button );
+		document.body.append( form );
+
+		inst.bindEvents();
+
+		expect( inst.foundForms[ 0 ].submitButtonElement ).toBe( button );
+		button.click();
+		expect( global.hcaptcha.execute ).toHaveBeenCalledWith( 'implicit-widget', { async: false } );
+
+		form.remove();
+		global.hcaptcha = backup;
+	} );
+
 	test( 're-enables submit button when dataset.hCaptchaDisabled is 1', () => {
 		const inst = new HCaptcha();
 
@@ -2032,7 +2059,7 @@ describe( 'submit', () => {
 		expect( clickSpy ).not.toHaveBeenCalled();
 	} );
 
-	test( 'removes listener and clicks for ajax button or non-form element without toggling disabled state', () => {
+	test( 'rebinds validation after replaying an Ajax button click so a retry needs a challenge', () => {
 		// Build a non-form container with a button (simulates a non-form path)
 		const container = document.createElement( 'div' );
 		const btn = document.createElement( 'button' );
@@ -2040,9 +2067,10 @@ describe( 'submit', () => {
 		container.appendChild( btn );
 		document.body.appendChild( container );
 
+		inst.validate = jest.fn();
+		btn.addEventListener( 'click', inst.validate, true );
 		const remSpy = jest.spyOn( btn, 'removeEventListener' );
-		const clickSpy = jest.spyOn( btn, 'click' ).mockImplementation( () => {
-		} );
+		const clickSpy = jest.spyOn( btn, 'click' );
 
 		inst.currentForm = { formElement: container, submitButtonElement: btn };
 
@@ -2052,6 +2080,10 @@ describe( 'submit', () => {
 		expect( btn.dataset.hCaptchaDisabled ).toBeUndefined();
 		expect( remSpy ).toHaveBeenCalledWith( 'click', inst.validate, true );
 		expect( clickSpy ).toHaveBeenCalled();
+		expect( inst.validate ).not.toHaveBeenCalled();
+
+		btn.click();
+		expect( inst.validate ).toHaveBeenCalledTimes( 1 );
 
 		// Cleanup
 		document.body.removeChild( container );

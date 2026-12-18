@@ -7,9 +7,11 @@
 
 namespace HCaptcha\Tests\Integration\BBPress;
 
+use HCaptcha\AutoVerify\AutoVerify;
 use HCaptcha\BBPress\LostPassword;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
+use HCaptcha\WP\Login;
 use ReflectionMethod;
 
 /**
@@ -196,6 +198,162 @@ HTML;
 		self::assertStringContainsString( 'class="bbp-login-form"', $html );
 		self::assertStringContainsString( 'name="user_login"', $html );
 		self::assertStringContainsString( 'name="hcaptcha_nonce"', $html );
+	}
+
+	/**
+	 * A public recovery form must not intercept authentication on the same script.
+	 *
+	 * @dataProvider dp_native_login
+	 *
+	 * @param bool $enabled Whether native login protection is enabled.
+	 * @param int  $limit   Failed login threshold.
+	 */
+	public function test_recovery_registration_leaves_native_login_to_its_owner( bool $enabled, int $limit ): void {
+		hcaptcha()->settings()->set( 'wp_status', $enabled ? [ 'login' ] : [] );
+		hcaptcha()->settings()->set( 'login_limit', $limit );
+		$auto = $this->register_recovery_form();
+		$user = $this->factory()->user->create_and_get( [ 'user_pass' => 'test-password' ] );
+
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_SERVER['REQUEST_URI']    = '/wp-login.php';
+		$_POST                     = [
+			'log' => $user->user_login,
+			'pwd' => 'test-password',
+		];
+		unset( $_GET['action'] );
+		if ( $enabled ) {
+			$login = new Login();
+			self::assertSame( 0 === $limit, $login->will_show_hcaptcha() );
+			// A below-threshold form has a signature but no challenge widget.
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
+			$name           = HCaptcha::HCAPTCHA_SIGNATURE . '-' . base64_encode( Login::class );
+			$_POST[ $name ] = $this->get_encoded_signature( Login::class, [ 'WordPress' ], 'wp-login', 0 === $limit );
+		}
+
+		$auto->verify();
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		self::assertArrayHasKey( 'log', $_POST );
+		// phpcs:disable WordPress.WP.GlobalVariablesOverride.Prohibited
+		$GLOBALS['wp_actions']['login_init']           = 1;
+		$GLOBALS['wp_actions']['login_form_login']     = 1;
+		$GLOBALS['wp_filters']['login_link_separator'] = 1;
+		// phpcs:enable WordPress.WP.GlobalVariablesOverride.Prohibited
+		$result = wp_authenticate( $user->user_login, 'test-password' );
+
+		if ( $enabled && 0 === $limit ) {
+			$this->assertWPError( $result );
+			self::assertSame( 'bad-signature', $result->get_error_code() );
+		} else {
+			self::assertInstanceOf( \WP_User::class, $result );
+			self::assertSame( $user->ID, $result->ID );
+		}
+	}
+
+	/**
+	 * Native login protection settings.
+	 *
+	 * @return array
+	 */
+	public function dp_native_login(): array {
+		return [
+			'disabled'        => [ false, 0 ],
+			'below threshold' => [ true, 1 ],
+			'required'        => [ true, 0 ],
+		];
+	}
+
+	/**
+	 * Both recovery actions must reject a missing widget and accept a verified form.
+	 *
+	 * @dataProvider dp_recovery_action
+	 *
+	 * @param string $get_action  URL action.
+	 * @param string $post_action Optional posted action.
+	 * @param bool   $valid       Whether the challenge is complete.
+	 */
+	public function test_recovery_registration_checks_the_challenge( string $get_action, string $post_action, bool $valid ): void {
+		$auto                      = $this->register_recovery_form();
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_SERVER['REQUEST_URI']    = '/./wp-login.php?action=' . $get_action;
+		$_GET['action']            = $get_action;
+		$_POST                     = [ 'user_login' => 'member' ];
+		if ( $post_action ) {
+			$_POST['action'] = $post_action;
+		}
+		if ( $valid ) {
+			$this->prepare_verify_post( HCAPTCHA_NONCE, HCAPTCHA_ACTION );
+			hcaptcha()->settings()->set( 'bbp_status', [ 'lost_pass' ] );
+			$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+				[
+					'source'  => [ static::$plugin ],
+					'form_id' => 'lost_password',
+				]
+			);
+		}
+
+		$status = null;
+		add_filter(
+			'wp_die_handler',
+			static function () use ( &$status ) {
+				return static function ( $message, $title, $args ) use ( &$status ) {
+					$status = $args['response'];
+				};
+			}
+		);
+		$before = did_filter( 'hcap_auto_verify_entry' );
+		$auto->verify();
+		self::assertSame( $before + (int) $valid, did_filter( 'hcap_auto_verify_entry' ) );
+		self::assertSame( $valid ? null : 403, $status );
+		self::assertSame( $valid, isset( $_POST['user_login'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+	}
+
+	/**
+	 * Recovery request variants.
+	 *
+	 * @return array
+	 */
+	public function dp_recovery_action(): array {
+		return [
+			'query action'   => [ 'lostpassword', '', false ],
+			'posted action'  => [ 'login', 'retrievepassword', false ],
+			'verified reset' => [ 'lostpassword', '', true ],
+		];
+	}
+
+	/**
+	 * Ignore a path-wide transient left behind by a disabled integration.
+	 */
+	public function test_disabled_recovery_ignores_legacy_registration(): void {
+		hcaptcha()->settings()->set( 'bbp_status', [] );
+		$id = [
+			'source'  => [ static::$plugin ],
+			'form_id' => 'lost_password',
+		];
+		set_transient( AutoVerify::TRANSIENT, [ '/wp-login.php' => [ [ 'args' => [ 'id' => $id ] ] ] ] );
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_SERVER['REQUEST_URI']    = '/wp-login.php?action=lostpassword';
+		$_GET['action']            = 'lostpassword';
+		$_POST                     = [ 'user_login' => 'member' ];
+		( new AutoVerify() )->verify();
+		self::assertArrayHasKey( 'user_login', $_POST ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+	}
+
+	/**
+	 * Register the installed bbPress shortcode as a guest.
+	 */
+	private function register_recovery_form(): AutoVerify {
+		wp_set_current_user( 0 );
+		hcaptcha()->settings()->set( 'bbp_status', [ 'lost_pass' ] );
+		$auto = new AutoVerify();
+		$auto->init();
+		new LostPassword();
+		$this->load_bbp_templates();
+		$html = do_shortcode( '[bbp-lost-pass]' );
+		self::assertStringContainsString( 'wp-login.php?action=lostpassword', $html );
+		self::assertStringContainsString( 'name="hcaptcha-widget-id"', $html );
+
+		return $auto;
 	}
 
 	/**

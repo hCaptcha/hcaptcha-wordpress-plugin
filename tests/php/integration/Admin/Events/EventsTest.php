@@ -17,6 +17,7 @@ use HCaptcha\Admin\Events\Events;
 use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Migrations\Migrations;
+use HCaptcha\Settings\FormsPage;
 use HCaptcha\Settings\General;
 use HCaptcha\Settings\PluginSettingsBase;
 use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
@@ -65,6 +66,65 @@ class EventsTest extends HCaptchaWPTestCase {
 		wp_cache_delete( Migrations::MIGRATED_VERSIONS_OPTION_NAME, 'options' );
 
 		parent::tearDown();
+	}
+
+	/**
+	 * Bulk actions must not fall back to the full report when a date is lost.
+	 *
+	 * @throws ReflectionException Reflection exception.
+	 */
+	public function test_form_bulk_actions_stay_within_applied_dates(): void {
+		global $wpdb;
+
+		$this->drop_table();
+		Events::create_table( true );
+		$this->set_trash_schema_ready( true );
+		$today = current_datetime()->format( 'Y-m-d' );
+		$day   = current_datetime()->modify( '-2 days' )->format( 'Y-m-d' );
+		foreach ( [ $day, $today ] as $date ) {
+			$this->insert_event( [ 'date_gmt' => get_gmt_from_date( $date . ' 12:00:00' ) ] );
+		}
+
+		$page = ( new \ReflectionClass( FormsPage::class ) )->newInstanceWithoutConstructor();
+		$args = [
+			'ids'   => [
+				[
+					'source' => '[]',
+					'formId' => '0',
+				],
+			],
+			'dates' => [ $day ],
+		];
+
+		$statuses = static function () use ( $wpdb ): array {
+			$table = $wpdb->prefix . Events::TABLE_NAME;
+
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			return $wpdb->get_col( "SELECT status FROM $table ORDER BY date_gmt" );
+		};
+
+		$trash   = $this->set_method_accessibility( $page, 'trash_events' );
+		$restore = $this->set_method_accessibility( $page, 'restore_events' );
+		$delete  = $this->set_method_accessibility( $page, 'delete_events' );
+
+		foreach ( [ [], [ '' ], [ '2026-02-31' ], [ $today, $day ], [ $day, $today, $today ] ] as $dates ) {
+			self::assertFalse( $trash->invoke( $page, [ 'dates' => $dates ] + $args ) );
+		}
+
+		self::assertTrue( $trash->invoke( $page, $args ) );
+		self::assertSame( [ Events::STATUS_TRASH, Events::STATUS_ACTIVE ], $statuses() );
+		self::assertTrue( $trash->invoke( $page, [ 'dates' => [ $today ] ] + $args ) );
+		self::assertFalse( $restore->invoke( $page, [ 'ids' => $args['ids'] ] ) );
+		self::assertTrue( $restore->invoke( $page, $args ) );
+		self::assertSame( [ Events::STATUS_ACTIVE, Events::STATUS_TRASH ], $statuses() );
+		self::assertTrue( $trash->invoke( $page, $args ) );
+		self::assertFalse( $delete->invoke( $page, [ 'dates' => [] ] + $args ) );
+		self::assertTrue( $delete->invoke( $page, $args ) );
+		self::assertSame( [ Events::STATUS_TRASH ], $statuses() );
+
+		$table = $wpdb->prefix . Events::TABLE_NAME;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		self::assertSame( get_gmt_from_date( $today . ' 12:00:00' ), $wpdb->get_var( "SELECT date_gmt FROM $table" ) );
 	}
 
 	/**

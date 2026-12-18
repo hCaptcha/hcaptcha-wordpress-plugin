@@ -1,14 +1,17 @@
 // noinspection JSUnresolvedReference
 
+import { createHooks } from '@wordpress/hooks';
+
 describe( 'hCaptcha WooCommerce Pay for Order gateway payments', () => {
 	let middleware;
 
 	beforeEach( () => {
 		jest.resetModules();
 		document.body.innerHTML = '<form id="order_review"><h-captcha class="h-captcha"></h-captcha></form>';
-		window.wp = { apiFetch: { use: jest.fn() } };
+		window.wp = { apiFetch: { use: jest.fn() }, hooks: createHooks() };
 		global.wp = window.wp;
 		window.hCaptchaReset = jest.fn();
+		window.hCaptchaFST = { getToken: jest.fn() };
 
 		require( '../../../assets/js/hcaptcha-wc-order-pay.js' );
 		middleware = window.wp.apiFetch.use.mock.calls[ 0 ][ 0 ];
@@ -16,6 +19,11 @@ describe( 'hCaptcha WooCommerce Pay for Order gateway payments', () => {
 
 	afterEach( () => {
 		delete window.hCaptchaReset;
+		delete window.hCaptchaFST;
+		delete window.hCaptchaGetWidgetId;
+		delete window.hcaptcha;
+		delete window.HCaptchaMainObject;
+		jest.useRealTimers();
 		delete global.wp;
 		delete window.wp;
 	} );
@@ -31,6 +39,7 @@ describe( 'hCaptcha WooCommerce Pay for Order gateway payments', () => {
 		await expect( middleware( options, () => Promise.reject( failure ) ) ).rejects.toBe( failure );
 
 		expect( window.hCaptchaReset ).toHaveBeenCalledWith( document.querySelector( 'h-captcha' ) );
+		expect( window.hCaptchaFST.getToken ).toHaveBeenCalledTimes( 1 );
 	} );
 
 	test( 'keeps the token after a successful payment for the native submission', async () => {
@@ -39,6 +48,7 @@ describe( 'hCaptcha WooCommerce Pay for Order gateway payments', () => {
 		await expect( middleware( { method: 'POST', path: '/wc-stripe/v1/order/pay' }, () => Promise.resolve( response ) ) ).resolves.toBe( response );
 
 		expect( window.hCaptchaReset ).not.toHaveBeenCalled();
+		expect( window.hCaptchaFST.getToken ).not.toHaveBeenCalled();
 	} );
 
 	test.each( [
@@ -74,7 +84,135 @@ describe( 'hCaptcha WooCommerce Pay for Order gateway payments', () => {
 		expect( window.hCaptchaReset ).not.toHaveBeenCalled();
 	} );
 
+	test.each( [
+		[ 'WooPayments', '/wc/store/v1/checkout/42' ],
+		[ 'WooCommerce Stripe', '/wc/store/v1/checkout/42?key=wc_order_key' ],
+	] )( 'waits for Invisible and gets a fresh response after a decline (%s)', async ( gateway, path ) => {
+		const widget = document.querySelector( 'h-captcha' );
+		widget.dataset.size = 'invisible';
+		widget.innerHTML = '<textarea name="h-captcha-response"></textarea>';
+		const nativeSubmit = jest.fn();
+		const params = window.wp.hooks.applyFilters( 'hcaptcha.renderParams', { callback: nativeSubmit }, widget );
+		const options = { method: 'POST', path, data: { gateway } };
+		const decline = new Error( 'Declined' );
+		const next = jest.fn().mockRejectedValueOnce( decline ).mockResolvedValueOnce( 'paid' );
+		let solve;
+		window.hCaptchaGetWidgetId = jest.fn().mockReturnValue( 'payment-widget' );
+		window.hcaptcha = {
+			execute: jest.fn( () => new Promise( ( resolve ) => {
+				solve = ( response ) => {
+					widget.querySelector( 'textarea' ).value = response;
+					params.callback( response );
+					resolve( { response } );
+				};
+			} ) ),
+		};
+		window.hCaptchaReset.mockImplementation( () => {
+			widget.querySelector( 'textarea' ).value = '';
+		} );
+
+		const first = middleware( options, next );
+		const declined = expect( first ).rejects.toBe( decline );
+		expect( middleware( options, next ) ).toBe( first );
+		await Promise.resolve();
+		expect( next ).not.toHaveBeenCalled();
+		expect( window.hcaptcha.execute ).toHaveBeenCalledTimes( 1 );
+		expect( window.hcaptcha.execute ).toHaveBeenCalledWith( 'payment-widget', { async: true } );
+		solve( 'first-token' );
+		await declined;
+		expect( window.hCaptchaReset ).toHaveBeenCalledTimes( 1 );
+
+		const retry = middleware( options, next );
+		await Promise.resolve();
+		expect( next ).toHaveBeenCalledTimes( 1 );
+		solve( 'retry-token' );
+		await expect( retry ).resolves.toBe( 'paid' );
+		expect( next.mock.calls.map( ( [ request ] ) => request.data ) ).toEqual( [
+			{ gateway, 'h-captcha-response': 'first-token' },
+			{ gateway, 'h-captcha-response': 'retry-token' },
+		] );
+		expect( nativeSubmit ).not.toHaveBeenCalled();
+		params.callback( 'native-token' );
+		expect( nativeSubmit ).toHaveBeenCalledWith( 'native-token' );
+	} );
+
+	test( 'loads a delayed widget and waits for the form timing token before sending', async () => {
+		const widget = document.querySelector( 'h-captcha' );
+		widget.dataset.size = 'invisible';
+		widget.insertAdjacentHTML( 'afterend', '<input name="hcap_fst_token">' );
+		const next = jest.fn().mockResolvedValue( 'paid' );
+		const load = jest.fn();
+		window.HCaptchaMainObject = { formInteractionEvent: 'load-payment-widget' };
+		document.addEventListener( 'load-payment-widget', load, { once: true } );
+		window.hCaptchaFST.runWhenReady = jest.fn( async ( form, callback ) => {
+			form.querySelector( 'input' ).value = 'timing';
+			callback();
+			return true;
+		} );
+
+		const payment = middleware( { method: 'POST', path: '/wc/store/v1/checkout/42', data: {} }, next );
+		expect( next ).not.toHaveBeenCalled();
+		expect( load ).toHaveBeenCalledTimes( 1 );
+		window.hCaptchaGetWidgetId = () => 'widget';
+		window.hcaptcha = { execute: jest.fn().mockResolvedValue( { response: 'solved' } ) };
+		document.dispatchEvent( new CustomEvent( 'hCaptchaAfterBindEvents' ) );
+
+		await expect( payment ).resolves.toBe( 'paid' );
+		expect( next ).toHaveBeenCalledTimes( 1 );
+		expect( next.mock.calls[ 0 ][ 0 ].data ).toEqual( { 'h-captcha-response': 'solved', hcap_fst_token: 'timing' } );
+	} );
+
+	test( 'a stalled SDK never sends an empty payment and a later attempt can proceed', async () => {
+		jest.useFakeTimers();
+		document.querySelector( 'h-captcha' ).dataset.size = 'invisible';
+		const next = jest.fn().mockResolvedValue( 'paid' );
+		const options = { method: 'POST', path: '/wc/store/v1/checkout/42', data: {} };
+		const failed = expect( middleware( options, next ) ).rejects.toThrow();
+		await jest.advanceTimersByTimeAsync( 10000 );
+		await failed;
+
+		window.hCaptchaGetWidgetId = () => 'widget';
+		window.hcaptcha = { execute: jest.fn().mockResolvedValue( { response: 'solved' } ) };
+		document.dispatchEvent( new CustomEvent( 'hCaptchaAfterBindEvents' ) );
+		expect( next ).not.toHaveBeenCalled();
+		await expect( middleware( options, next ) ).resolves.toBe( 'paid' );
+		expect( next ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'does not pay on a dismissed challenge or an empty result and allows retry', async () => {
+		document.querySelector( 'h-captcha' ).dataset.size = 'invisible';
+		const next = jest.fn().mockResolvedValue( 'paid' );
+		const options = { method: 'POST', path: '/wc/store/v1/checkout/42', data: {} };
+		window.hCaptchaGetWidgetId = () => 'widget';
+		window.hcaptcha = {
+			execute: jest.fn()
+				.mockRejectedValueOnce( new Error( 'dismissed' ) )
+				.mockResolvedValueOnce( {} )
+				.mockResolvedValueOnce( { response: 'solved' } ),
+		};
+
+		await expect( middleware( options, next ) ).rejects.toThrow( 'dismissed' );
+		await expect( middleware( options, next ) ).rejects.toThrow();
+		expect( next ).not.toHaveBeenCalled();
+		await expect( middleware( options, next ) ).resolves.toBe( 'paid' );
+		expect( next ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'keeps visible challenges manual and does not send an empty response', async () => {
+		const widget = document.querySelector( 'h-captcha' );
+		widget.dataset.size = 'normal';
+		const next = jest.fn().mockResolvedValue( 'paid' );
+		const options = { method: 'POST', path: '/wc/store/v1/checkout/42', data: {} };
+
+		await expect( middleware( options, next ) ).rejects.toThrow();
+		expect( next ).not.toHaveBeenCalled();
+		widget.innerHTML = '<textarea name="h-captcha-response">visible-token</textarea>';
+		await expect( middleware( options, next ) ).resolves.toBe( 'paid' );
+		expect( next.mock.calls[ 0 ][ 0 ].data[ 'h-captcha-response' ] ).toBe( 'visible-token' );
+	} );
+
 	test( 'resets the widget when a Store API order payment fails', async () => {
+		document.querySelector( 'h-captcha' ).innerHTML = '<textarea name="h-captcha-response">solved</textarea>';
 		const failure = new Error( 'Payment failed' );
 
 		await expect(
@@ -82,6 +220,7 @@ describe( 'hCaptcha WooCommerce Pay for Order gateway payments', () => {
 		).rejects.toBe( failure );
 
 		expect( window.hCaptchaReset ).toHaveBeenCalledWith( document.querySelector( 'h-captcha' ) );
+		expect( window.hCaptchaFST.getToken ).toHaveBeenCalledTimes( 1 );
 	} );
 
 	test.each( [

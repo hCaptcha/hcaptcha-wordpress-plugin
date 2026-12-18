@@ -5,6 +5,7 @@
  * @param HCaptchaFormsObject.bulkAction
  * @param HCaptchaFormsObject.bulkNonce
  * @param HCaptchaFormsObject.bulkMessage
+ * @param HCaptchaFormsObject.missingDate
  * @param HCaptchaFormsObject.served
  * @param HCaptchaFormsObject.servedLabel
  * @param HCaptchaFormsObject.unit
@@ -86,7 +87,7 @@ const forms = function( $ ) {
 		const ids = formData.getAll( 'bulk-checkbox[]' ).map(
 			( id ) => {
 				const row = form.querySelector( `input[name="bulk-checkbox[]"][value="${ id }"]` ).closest( 'tr' );
-				const source = row.querySelector( 'td.name .hcaptcha-excerpt' ).dataset.source;
+				const source = row.querySelector( '.name .hcaptcha-excerpt' ).dataset.source;
 				const formId = row.querySelector( 'td.form_id' ).textContent;
 
 				return { source, formId };
@@ -99,13 +100,20 @@ const forms = function( $ ) {
 			return;
 		}
 
-		const datepicker = document.getElementById( 'hcaptcha-datepicker' );
+		const date = document.getElementById( 'hcaptcha-datepicker' )?.dataset.appliedDate;
+
+		if ( ! date ) {
+			hCaptchaSettingsBase.showErrorMessage( HCaptchaFormsObject.missingDate );
+
+			return;
+		}
+
 		const data = {
 			action: HCaptchaFormsObject.bulkAction,
 			nonce: HCaptchaFormsObject.bulkNonce,
 			bulk,
 			ids: JSON.stringify( ids ),
-			date: datepicker?.value ?? '',
+			date,
 		};
 
 		$.post( {

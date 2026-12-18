@@ -37,6 +37,8 @@ const patchUpload = () => {
 			const waitForToken = window.setInterval( () => {
 				const wrapper = document.querySelector( uploadSelector );
 				const widget = wrapper?.querySelector( '.h-captcha' );
+				// The hidden ID also accompanies a challenge that has not rendered yet.
+				const exempt = ! widget && wrapper?.querySelector( '.hcaptcha-widget-id' );
 				const widgetId = wrapper && window.hCaptchaGetWidgetId?.( wrapper );
 				const response = wrapper?.querySelector( 'textarea[name="h-captcha-response"]' )?.value;
 
@@ -46,8 +48,8 @@ const patchUpload = () => {
 					return;
 				}
 
-				if ( ! response ) {
-					if ( widgetId && ! executing && ( widget.dataset.size === 'invisible' || widget.dataset.force === 'true' ) ) {
+				if ( ! response && ! exempt ) {
+					if ( widgetId && widget && ! executing && ( widget.dataset.size === 'invisible' || widget.dataset.force === 'true' ) ) {
 						executing = true;
 						hcaptcha.execute( widgetId, { async: true } ).catch( () => {
 							window.clearInterval( waitForToken );

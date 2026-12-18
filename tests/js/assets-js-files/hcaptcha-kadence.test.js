@@ -62,13 +62,33 @@ describe( 'hCaptcha Kadence frontend', () => {
 		expect( ajaxFilter( true, otherButton ) ).toBe( true );
 	} );
 
-	test( 'ignores XHR sends without hCaptcha response payload', () => {
+	test( 'forwards unrelated requests unchanged, including FormData and empty bodies', () => {
 		const xhr = new XMLHttpRequest();
+		const data = new FormData();
+		const callback = jest.fn();
+		xhr.onreadystatechange = callback;
 
 		xhr.send( 'field=value' );
-		xhr.send( new FormData() );
+		xhr.send( data );
+		xhr.send();
 
-		expect( originalSendMock ).not.toHaveBeenCalled();
+		expect( originalSendMock.mock.calls ).toEqual( [ [ 'field=value' ], [ data ], [] ] );
+		expect( originalSendMock.mock.contexts ).toEqual( [ xhr, xhr, xhr ] );
+		expect( xhr.onreadystatechange ).toBe( callback );
+	} );
+
+	test( 'keeps callbacks separate for overlapping form requests', () => {
+		const first = new XMLHttpRequest();
+		const second = new XMLHttpRequest();
+		const callback = jest.fn();
+
+		first.onreadystatechange = callback;
+		first.send( 'h-captcha-response=one' );
+		second.send( 'h-captcha-response=two' );
+		first.onreadystatechange( 'first' );
+		second.onreadystatechange( 'second' );
+
+		expect( callback.mock.calls ).toEqual( [ [ 'first' ] ] );
 	} );
 
 	test( 'wraps matching XHR state changes and calls original callback', () => {

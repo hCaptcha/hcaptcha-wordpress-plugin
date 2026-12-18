@@ -53,11 +53,16 @@ class ScannerTest extends HCaptchaTestCase {
 		$detector->shouldReceive( 'is_applicable' )->andReturn( false );
 		$detector->shouldReceive( 'get_source_name' )->andReturn( 'Mock Plugin' );
 
-		$this->set_protected_property( $scanner, 'detectors', [ $detector ] );
+		$failed = Mockery::mock( SourceDetectorInterface::class );
+		$failed->shouldReceive( 'get_source_name' )->andReturn( 'Unavailable' );
+		$failed->shouldReceive( 'is_applicable' )->andReturn( true );
+		$failed->shouldReceive( 'detect' )->andThrow( new \RuntimeException() );
+		$this->set_protected_property( $scanner, 'detectors', [ $failed, $detector ] );
 
 		$result = $scanner->scan();
 
 		self::assertFalse( $result->has_results() );
+		self::assertSame( [ 'Unavailable' ], $result->to_array()['incomplete'] );
 		self::assertSame( [ 'Mock Plugin' ], $result->get_skipped_sources() );
 		self::assertSame( [], $result->get_scanned_sources() );
 	}

@@ -1,6 +1,10 @@
 // noinspection JSUnresolvedReference
 
 describe( 'GiveWP donor dashboard', () => {
+	beforeEach( () => {
+		jest.resetModules();
+	} );
+
 	test( 'adds signed hCaptcha fields to the email access request', async () => {
 		window.wp = { apiFetch: { use: jest.fn() } };
 		window.giveDonorDashboardData = { emailAccessEnabled: true };
@@ -30,5 +34,22 @@ describe( 'GiveWP donor dashboard', () => {
 			} ),
 		} ) );
 		expect( window.hCaptchaReset ).toHaveBeenCalledWith( form );
+	} );
+
+	test( 'mounts an exempt widget only once', async () => {
+		window.wp = { apiFetch: { use: jest.fn() } };
+		window.giveDonorDashboardData = { emailAccessEnabled: true };
+		window.HCaptchaGiveWPDonorDashboard = {
+			widget: '<input name="hcaptcha-widget-id" value="exempt-id">',
+		};
+		window.hCaptchaBindEvents = jest.fn();
+		document.body.innerHTML = '<div id="give-donor-dashboard"><form class="give-donor-dashboard__auth-modal-form"><div class="give-donor-dashboard__auth-modal-row"></div></form></div>';
+
+		require( '../../../assets/js/hcaptcha-givewp-donor-dashboard.js' );
+		await Promise.resolve();
+
+		const form = document.querySelector( 'form.give-donor-dashboard__auth-modal-form' );
+		expect( form.querySelectorAll( '.hcaptcha-givewp-donor-dashboard' ) ).toHaveLength( 1 );
+		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
 	} );
 } );

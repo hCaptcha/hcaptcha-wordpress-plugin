@@ -48,6 +48,7 @@ const i18n = {
 	alreadyEnabled: 'Already enabled',
 	enabledFailed: 'Failed',
 	scanError: 'Scan error',
+	scanIncomplete: 'Some checks were incomplete.',
 	applyError: 'Apply error',
 	noSurfacesSelected: 'No surfaces selected',
 	okBtnText: 'OK',
@@ -564,6 +565,20 @@ describe( 'migration-wizard.js', () => {
 		const summary = document.getElementById( 'wizard-summary-message' );
 		expect( summary.innerHTML ).toContain( 'Found 1 surface' );
 		expect( summary.innerHTML ).toContain( '1 migratable' );
+	} );
+
+	test( 'warns about an incomplete scan even when no surfaces were found', async () => {
+		buildDOM();
+		const scanData = { results: [], already_enabled: [], migratable: 0, incomplete: [ 'Divi' ] };
+		global.fetch = jest.fn( () =>
+			Promise.resolve( { json: () => Promise.resolve( { success: true, data: scanData } ) } ),
+		);
+		loadModule();
+		document.getElementById( 'wizard-scan-btn' ).click();
+		await flushPromises();
+
+		expect( document.querySelector( '#wizard-no-results .hcaptcha-scan-incomplete' ).textContent )
+			.toBe( 'Some checks were incomplete. Divi' );
 	} );
 
 	test( 'escapeAttr: special chars escaped in surface checkbox attrs', async () => {

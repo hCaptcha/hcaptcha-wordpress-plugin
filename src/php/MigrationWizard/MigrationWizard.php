@@ -717,6 +717,7 @@ class MigrationWizard {
 	private function get_i18n_strings(): array {
 		return [
 			'scanError'          => __( 'An error occurred during scanning. Please try again.', 'hcaptcha-for-forms-and-more' ),
+			'scanIncomplete'     => __( 'Some checks failed or reached the limit of 5,000 recent posts. Review these integrations manually.', 'hcaptcha-for-forms-and-more' ),
 			'applyError'         => __( 'An error occurred while applying migration. Please try again.', 'hcaptcha-for-forms-and-more' ),
 			'noSurfacesSelected' => __( 'Please select at least one surface to migrate.', 'hcaptcha-for-forms-and-more' ),
 			'okBtnText'          => __( 'OK', 'hcaptcha-for-forms-and-more' ),

@@ -6,11 +6,14 @@
  */
 
 use HCaptcha\AutoVerify\AutoVerify;
+use HCaptcha\Forminator\PaymentGrant;
 use HCaptcha\GiveWP\PayPalGrant;
 use HCaptcha\Helpers\FormSubmitTimeStore;
 use HCaptcha\Helpers\LoginAttempts;
 use HCaptcha\Migrations\Migrations;
+use HCaptcha\ProtectContent\ProtectContent;
 use HCaptcha\Settings\PluginSettingsBase;
+use HCaptcha\Settings\SettingsStorage;
 use HCaptcha\WC\OrderPayGrant;
 use HCaptcha\Wordfence\LoginGrant;
 use KAGG\Settings\Abstracts\SettingsBase;
@@ -76,9 +79,11 @@ function hcap_delete_events_table(): void {
 function hcap_cleanup_site_data( array $options ): void {
 	hcap_delete_options( $options );
 	AutoVerify::delete_all();
+	ProtectContent::delete_index();
 	FormSubmitTimeStore::delete_all();
 	LoginAttempts::delete_all();
 	LoginGrant::delete_all();
+	PaymentGrant::delete_all();
 	PayPalGrant::delete_all();
 	OrderPayGrant::delete_all();
 	hcap_delete_events_table();
@@ -91,7 +96,7 @@ function hcap_cleanup_site_data( array $options ): void {
  * @noinspection DisconnectedForeachInstructionInspection
  */
 function hcap_cleanup_data(): void {
-	$options              = get_option( PluginSettingsBase::OPTION_NAME, [] );
+	$options              = SettingsStorage::get();
 	$cleanup_on_uninstall = $options['cleanup_on_uninstall'] ?? '';
 
 	if ( [ 'on' ] !== $cleanup_on_uninstall ) {

@@ -14,7 +14,7 @@ if ( dashboard && window.wp?.apiFetch ) {
 	const mount = () => {
 		const form = getForm();
 
-		if ( ! form || form.querySelector( '.h-captcha' ) ) {
+		if ( ! form || form.querySelector( '.hcaptcha-givewp-donor-dashboard' ) ) {
 			return;
 		}
 

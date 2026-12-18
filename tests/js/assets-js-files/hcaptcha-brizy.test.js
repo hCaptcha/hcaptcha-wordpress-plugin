@@ -234,6 +234,33 @@ describe( 'hCaptcha Brizy', () => {
 		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
 	} );
 
+	test( 'selects the submitted widget when Brizy instances share a form ID', () => {
+		document.body.innerHTML = `
+			<form class="brz-form" data-brz-form-id="shared"><div class="h-captcha"></div><input name="hcaptcha-widget-id" value="first-widget"><button>Send</button></form>
+			<form class="brz-form" data-brz-form-id="shared"><div class="h-captcha"></div><input name="hcaptcha-widget-id" value="second-widget"><button>Send</button></form>
+		`;
+		const forms = document.querySelectorAll( '.brz-form' );
+		const body = new FormData();
+		body.set( 'form_id', 'shared' );
+		body.set( 'data', JSON.stringify( [ { name: 'hcaptcha-widget-id', value: 'second-widget' } ] ) );
+
+		ajaxPrefilterCallback( {
+			url: 'https://test.test/wp-admin/admin-ajax.php?action=brizy_submit_form',
+			data: body,
+		} );
+
+		expect( helperMock.getHCaptchaData ).toHaveBeenCalledWith( forms[ 1 ], 'hcaptcha_brizy_nonce' );
+
+		helperMock.getHCaptchaData.mockClear();
+		forms[ 1 ].querySelector( 'button' ).focus();
+		body.set( 'data', '[]' );
+		ajaxPrefilterCallback( {
+			url: 'https://test.test/wp-admin/admin-ajax.php?action=brizy_submit_form',
+			data: body,
+		} );
+		expect( helperMock.getHCaptchaData ).toHaveBeenCalledWith( forms[ 1 ], 'hcaptcha_brizy_nonce' );
+	} );
+
 	test( 'ignores unrelated AJAX requests', () => {
 		$( document ).trigger( 'ajaxComplete', [ {}, {
 			url: 'https://test.test/wp-admin/admin-ajax.php?action=other_action',

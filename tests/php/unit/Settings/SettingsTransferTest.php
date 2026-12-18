@@ -7,8 +7,10 @@
 
 namespace HCaptcha\Tests\Unit\Settings;
 
+use HCaptcha\Admin\MaxMindDb;
 use HCaptcha\Helpers\Request;
 use HCaptcha\Main;
+use HCaptcha\Settings\AntiSpamPage;
 use HCaptcha\Settings\General;
 use HCaptcha\Settings\PluginSettingsBase;
 use HCaptcha\Settings\Settings;
@@ -118,6 +120,24 @@ class SettingsTransferTest extends HCaptchaTestCase {
 				'theme'      => 'dark',
 				'site_key'   => 'site',
 				'secret_key' => 'secret',
+			],
+			$method->invoke( $transfer, $payload, true )
+		);
+	}
+
+	/**
+	 * A MaxMind-only keys block must preserve existing hCaptcha credentials.
+	 */
+	public function test_import_maxmind_only_keys_block(): void {
+		$payload         = $this->get_payload( [ 'theme' => 'dark' ] );
+		$payload['keys'] = [ 'maxmind_key' => 'maxmind-license' ];
+		$transfer        = new SettingsTransfer();
+		$method          = $this->set_method_accessibility( $transfer, 'get_import_settings' );
+
+		self::assertSame(
+			[
+				'theme'       => 'dark',
+				'maxmind_key' => 'maxmind-license',
 			],
 			$method->invoke( $transfer, $payload, true )
 		);
@@ -454,7 +474,7 @@ class SettingsTransferTest extends HCaptchaTestCase {
 
 		if ( $network_wide ) {
 			WP_Mock::userFunction( 'get_site_option' )
-				->with( PluginSettingsBase::OPTION_NAME, [] )->once()->andReturn( $old_settings );
+				->with( PluginSettingsBase::OPTION_NAME, [] )->twice()->andReturn( $old_settings, $prepared_settings );
 		}
 
 		if ( $network_wide && ! $is_cli ) {
@@ -546,6 +566,48 @@ class SettingsTransferTest extends HCaptchaTestCase {
 		$result = ( new SettingsTransfer() )->apply_import_payload( $payload );
 
 		self::assertSame( 'Current and imported hCaptcha settings are the same.', $result );
+	}
+
+	/** A network write must synchronize MaxMind using the saved site option. */
+	public function test_network_import_syncs_saved_maxmind_key(): void {
+		$old_settings    = [
+			'maxmind_key'   => 'old-key',
+			'_network_wide' => [ 'on' ],
+		];
+		$new_settings    = [
+			'maxmind_key'   => 'new-key',
+			'_network_wide' => [ 'on' ],
+		];
+		$payload         = $this->get_payload( [] );
+		$payload['keys'] = [ 'maxmind_key' => 'new-key' ];
+		$general         = Mockery::mock( General::class );
+		$general->shouldReceive( 'is_network_wide' )->once()->andReturn( true );
+		$general->shouldReceive( 'pre_update_option_filter' )->with( $new_settings, $old_settings )
+			->once()->andReturn( $old_settings );
+		$anti_spam = Mockery::mock( AntiSpamPage::class );
+		$anti_spam->shouldReceive( 'maybe_load_maxmind_db' )->with( $new_settings, $old_settings )->once();
+		$settings = Mockery::mock( Settings::class );
+		$settings->shouldReceive( 'get_plugin_name' )->once()->andReturn( 'hCaptcha for WP' );
+		$settings->shouldReceive( 'get_tab' )->with( General::class )->once()->andReturn( $general );
+		$settings->shouldReceive( 'get_tab' )->with( AntiSpamPage::class )->once()->andReturn( $anti_spam );
+		$settings->shouldReceive( 'get_raw_settings' )->once()->andReturn( $old_settings );
+		$settings->shouldReceive( 'get_tabs' )->once()->andReturn( [] );
+		$settings->shouldReceive( 'init' )->once();
+		$main = Mockery::mock( Main::class );
+		$main->shouldReceive( 'settings' )->twice()->andReturn( $settings );
+		$main->shouldReceive( 'get' )->with( MaxMindDb::class )->once()->andReturn( new \stdClass() );
+		WP_Mock::userFunction( 'hcaptcha' )->times( 3 )->andReturn( $main );
+		WP_Mock::userFunction( 'is_wp_error' )->with( null )->once()->andReturn( false );
+		WP_Mock::userFunction( 'get_site_option' )->with( PluginSettingsBase::OPTION_NAME, [] )
+			->times( 3 )->andReturn( $old_settings, $new_settings, $new_settings );
+		WP_Mock::userFunction( 'has_filter' )
+			->with( 'pre_update_option_' . PluginSettingsBase::OPTION_NAME, [ $anti_spam, 'maybe_load_maxmind_db' ] )
+			->once()->andReturn( false );
+		WP_Mock::userFunction( 'update_option' )->never();
+		FunctionMocker::replace( '\\' . Request::class . '::is_cli', true );
+		FunctionMocker::replace( '\\HCaptcha\\Helpers\\HCaptcha::save_license_level' );
+
+		self::assertNull( ( new SettingsTransfer() )->apply_import_payload( $payload, true ) );
 	}
 
 	/**

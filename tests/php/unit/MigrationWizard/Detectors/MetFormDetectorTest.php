@@ -27,7 +27,7 @@ class MetFormDetectorTest extends HCaptchaTestCase {
 		'post_status'            => 'any',
 		'posts_per_page'         => 100,
 		'orderby'                => 'ID',
-		'order'                  => 'ASC',
+		'order'                  => 'DESC',
 		'no_found_rows'          => true,
 		'update_post_term_cache' => false,
 		'update_post_meta_cache' => true,

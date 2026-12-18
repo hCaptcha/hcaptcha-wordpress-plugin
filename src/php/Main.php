@@ -39,6 +39,7 @@ use HCaptcha\DownloadManager\Login;
 use HCaptcha\DownloadManager\Register;
 use HCaptcha\ElementorPro\HCaptchaHandler;
 use HCaptcha\EventsManager\Booking;
+use HCaptcha\Forminator\PaymentGrant;
 use HCaptcha\GiveWP\PayPalGrant;
 use HCaptcha\Helpers\FormSubmitTime;
 use HCaptcha\Helpers\HCaptcha;
@@ -188,6 +189,7 @@ class Main {
 	 */
 	public function init(): void {
 		add_action( LoginGrant::CLEANUP_HOOK, [ LoginGrant::class, 'cleanup' ] );
+		add_action( PaymentGrant::CLEANUP_HOOK, [ PaymentGrant::class, 'cleanup' ] );
 		add_action( PayPalGrant::CLEANUP_HOOK, [ PayPalGrant::class, 'cleanup' ] );
 		add_action( OrderPayGrant::CLEANUP_HOOK, [ OrderPayGrant::class, 'cleanup' ] );
 
@@ -246,6 +248,9 @@ class Main {
 				],
 			]
 		);
+
+		$this->protect_content = new ProtectContent();
+		$this->protect_content->init_index();
 
 		if ( Request::is_xml_rpc() ) {
 			// The XML-RPC server applies this filter after plugins_loaded.
@@ -322,7 +327,6 @@ class Main {
 		$this->auto_verify = new AutoVerify();
 		$this->auto_verify->init();
 
-		$this->protect_content = new ProtectContent();
 		$this->protect_content->init();
 	}
 
@@ -1757,7 +1761,10 @@ class Main {
 			],
 			'Essential Addons Lost Password'       => [
 				[ 'essential_addons_status', 'lost_pass' ],
-				'essential-addons-for-elementor-lite/essential_adons_elementor.php',
+				[
+					'essential-addons-elementor/essential_adons_elementor.php',
+					'essential-addons-for-elementor-lite/essential_adons_elementor.php',
+				],
 				EssentialAddons\LostPassword::class,
 			],
 			'Essential Addons Register'            => [
@@ -2285,20 +2292,13 @@ class Main {
 	}
 
 	/**
-	 * Check if the plugin is active.
-	 * When the network is widely activated, check if the plugin is network active.
+	 * Check site and network activation independently of where settings are stored.
 	 *
 	 * @param string $plugin_name Plugin name.
 	 *
 	 * @return bool
 	 */
 	public function is_plugin_active( string $plugin_name ): bool {
-		if ( $this->is_network_wide() ) {
-			// @codeCoverageIgnoreStart
-			return is_plugin_active_for_network( $plugin_name );
-			// @codeCoverageIgnoreEnd
-		}
-
 		return is_plugin_active( $plugin_name );
 	}
 
@@ -2316,22 +2316,5 @@ class Main {
 			false,
 			dirname( plugin_basename( HCAPTCHA_FILE ) ) . '/languages/'
 		);
-	}
-
-	/**
-	 * Determines if hCaptcha settings are defined network-wide.
-	 *
-	 * @return bool
-	 */
-	protected function is_network_wide(): bool {
-		// @codeCoverageIgnoreStart
-		if ( ! is_multisite() ) {
-			return false;
-		}
-
-		$tab = $this->settings->get_tab( Integrations::class );
-
-		return $tab && $tab->is_network_wide();
-		// @codeCoverageIgnoreEnd
 	}
 }

@@ -325,6 +325,23 @@ class AAAMainTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Lost-password protection supports both Essential Addons plugin variants.
+	 */
+	public function test_essential_addons_lost_password_supports_pro(): void {
+		$subject = new Main();
+		$this->set_protected_property( $subject, 'active', false );
+		$subject->load_modules();
+
+		self::assertSame(
+			[
+				'essential-addons-elementor/essential_adons_elementor.php',
+				'essential-addons-for-elementor-lite/essential_adons_elementor.php',
+			],
+			$subject->modules['Essential Addons Lost Password'][1]
+		);
+	}
+
+	/**
 	 * Test init_hooks() registers WP-CLI commands.
 	 *
 	 * @return void
@@ -1313,8 +1330,8 @@ CSS;
 	 * @dataProvider dp_test_get_api_url
 	 */
 	public function test_get_api_url( string $api_host, string $expected ): void {
-		update_option(
-			'hcaptcha_settings',
+		// Seed previously approved hosts independently of the current user's permissions.
+		\HCaptcha\Settings\SettingsStorage::update(
 			[
 				'api_host' => $api_host,
 			]
@@ -1353,8 +1370,8 @@ CSS;
 	 * @return void
 	 */
 	public function test_get_api_src(): void {
-		update_option(
-			'hcaptcha_settings',
+		// Seed previously approved hosts independently of the current user's permissions.
+		\HCaptcha\Settings\SettingsStorage::update(
 			[
 				'recaptcha_compat_off' => [ 'on' ],
 				'custom_themes'        => [ 'on' ],

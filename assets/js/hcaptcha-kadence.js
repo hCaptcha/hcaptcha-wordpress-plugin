@@ -22,27 +22,21 @@ wp.hooks.addFilter(
 	},
 );
 
-let originalStateChange;
-
-function modifyResponse() {
-	if ( this.readyState === XMLHttpRequest.DONE ) {
-		hCaptchaBindEvents();
-	}
-
-	if ( originalStateChange ) {
-		originalStateChange.apply( this, arguments );
-	}
-}
-
 const originalSend = XMLHttpRequest.prototype.send;
 
 XMLHttpRequest.prototype.send = function( body ) {
-	if ( ! ( typeof body === 'string' && body.includes( 'h-captcha-response' ) ) ) {
-		return;
+	if ( typeof body === 'string' && body.includes( 'h-captcha-response' ) ) {
+		const originalStateChange = this.onreadystatechange;
+
+		this.onreadystatechange = function( ...args ) {
+			if ( this.readyState === XMLHttpRequest.DONE ) {
+				this.onreadystatechange = originalStateChange;
+				hCaptchaBindEvents();
+			}
+
+			originalStateChange?.apply( this, args );
+		};
 	}
 
-	originalStateChange = this.onreadystatechange;
-	this.onreadystatechange = modifyResponse;
-
-	originalSend.apply( this, arguments );
+	return originalSend.apply( this, arguments );
 };

@@ -81,6 +81,70 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * Poll and quiz answers use the same render filters as custom form fields.
+	 *
+	 * @param string $type Module type.
+	 * @dataProvider dp_non_form_modules
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	public function test_non_form_modules( string $type ): void {
+		$answers = [
+			[
+				'element_id' => 'answer-1',
+				'title'      => 'Red',
+				'value'      => 'red',
+				'correct'    => true,
+			],
+			[
+				'element_id' => 'answer-2',
+				'title'      => 'Blue',
+				'value'      => 'blue',
+				'correct'    => false,
+			],
+		];
+		$config  = [
+			'formName'      => 'Colours',
+			'poll-question' => 'Colour?',
+			'enable-ajax'   => false,
+			'use_ajax_load' => false,
+			'form-type'     => 'knowledge',
+		];
+
+		if ( 'poll' === $type ) {
+			$id = Forminator_API::add_poll( 'Colours', $answers, $config );
+		} else {
+			$question = [
+				'title'   => 'Colour?',
+				'slug'    => 'one',
+				'type'    => 'knowledge',
+				'answers' => $answers,
+			];
+			$id       = Forminator_API::add_quiz( 'Colours', 'knowledge', [ $question ], [], $config );
+		}
+
+		self::assertIsInt( $id );
+		new Form();
+
+		$html = 'poll' === $type ? forminator_poll( $id ) : forminator_quiz( $id );
+
+		self::assertStringContainsString( 'Red', $html );
+		self::assertStringContainsString( 'Blue', $html );
+		self::assertStringNotContainsString( '<h-captcha', $html );
+	}
+
+	/**
+	 * Modules that have no contact form fields.
+	 *
+	 * @return array
+	 */
+	public function dp_non_form_modules(): array {
+		return [
+			'poll' => [ 'poll' ],
+			'quiz' => [ 'quiz' ],
+		];
+	}
+
+	/**
 	 * Tear down the test.
 	 *
 	 * @return void
@@ -118,7 +182,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	 */
 	public function test_before_form_render(): void {
 		$id            = 5;
-		$form_type     = 'some form type';
+		$form_type     = 'custom-form';
 		$post_id       = 123;
 		$form_fields   = [
 			[
@@ -541,6 +605,37 @@ class FormTest extends HCaptchaPluginWPTestCase {
 
 		self::assertSame( $html, $subject->replace_hcaptcha_field( $html, $some_field, $front_instance ) );
 		self::assertSame( $hcap_form, $subject->replace_hcaptcha_field( $html, $hcaptcha_field, $front_instance ) );
+	}
+
+	/**
+	 * Payment preparation checks the submitted widget before removing native protection.
+	 */
+	public function test_payment_preparation(): void {
+		$subject = new Form();
+		$verify  = $this->set_method_accessibility( $subject, 'verify_payment' );
+		self::assertNotNull( $verify->invoke( $subject, [], 5 ) );
+
+		$this->prepare_verify_post( 'hcaptcha_forminator_nonce', 'hcaptcha_forminator' );
+		$this->prepare_widget_id( 5 );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Reuse the simulated form fields as JSON payment data.
+		$data = $_POST;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		$GLOBALS['wp_current_filter'][]                    = 'wp_ajax_nopriv_forminator_pp_create_order';
+		Forminator_Front_Action::$module_id                = 5;
+		Forminator_Front_Action::$info['captcha_settings'] = [ 'type' => 'captcha' ];
+
+		try {
+			self::assertSame( $data, $subject->remove_other_captcha_fields( $data, null ) );
+			self::assertSame( [], Forminator_Front_Action::$info['captcha_settings'] );
+		} finally {
+			array_pop( $GLOBALS['wp_current_filter'] );
+		}
+
+		$_POST                                  = $data;
+		Forminator_Front_Action::$module_object = (object) [ 'fields' => [] ];
+		self::assertTrue( $subject->verify( true, 5, [] ) );
+		$binding = $this->set_method_accessibility( $subject, 'payment_binding' )->invoke( $subject, 5 );
+		self::assertNull( \HCaptcha\Forminator\PaymentGrant::redeem( $data['h-captcha-response'], $binding ) );
 	}
 
 	/**

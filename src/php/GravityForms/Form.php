@@ -12,8 +12,8 @@ namespace HCaptcha\GravityForms;
 
 use GF_Field;
 use GFCommon;
+use GFFormDisplay;
 use GFFormsModel;
-use GP_Field_Nested_Form;
 use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
@@ -74,6 +74,7 @@ class Form extends Base {
 
 		if ( $this->mode_auto ) {
 			add_filter( 'gform_submit_button', [ $this, 'add_hcaptcha' ], 20, 2 );
+			add_filter( 'gform_next_button', [ $this, 'add_hcaptcha' ], 20, 2 );
 		}
 
 		add_filter( 'gform_form_after_open', [ $this, 'gform_open' ], 10, 2 );
@@ -142,7 +143,49 @@ class Form extends Base {
 			return $button_input;
 		}
 
+		// If all remaining pages are conditional, this page may submit the form.
+		$next_button = $this->get_possible_submit_button( $form );
+
+		if ( $next_button && false === strpos( $button_input, $next_button ) ) {
+			return $button_input;
+		}
+
+		if ( ! $next_button && 'gform_next_button' === current_filter() ) {
+			return $button_input;
+		}
+
 		return HCaptcha::form() . $button_input;
+	}
+
+	/**
+	 * Locate the active Next button when all later pages can be hidden.
+	 *
+	 * @param array $form Gravity Forms form.
+	 */
+	private function get_possible_submit_button( array $form ): string {
+		$id      = (int) $form['id'];
+		$current = GFFormDisplay::get_current_page( $id );
+		$button  = '';
+
+		foreach ( $form['fields'] ?? [] as $field ) {
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
+			$page = (int) ( $field->pageNumber ?? 0 );
+
+			if ( 'page' !== $field->type || $page <= $current ) {
+				continue;
+			}
+
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
+			if ( empty( $field->conditionalLogic ) ) {
+				return '';
+			}
+
+			if ( $page === $current + 1 ) {
+				$button = "gform_next_button_{$id}_{$field->id}";
+			}
+		}
+
+		return $button;
 	}
 
 	/**
@@ -225,7 +268,7 @@ class Form extends Base {
 	public function verify( $validation_result, string $context ) {
 		$form_id = $this->get_form_id( (array) $validation_result );
 
-		if ( ! $this->should_verify( $form_id ) ) {
+		if ( ! $this->should_verify( $form_id, $validation_result['form'] ?? [] ) ) {
 			return $validation_result;
 		}
 
@@ -368,36 +411,21 @@ class Form extends Base {
 	/**
 	 * Whether we should verify the hCaptcha.
 	 *
-	 * @param int $form_id ID of the form being validated by Gravity Forms.
+	 * @param int   $form_id ID of the form being validated by Gravity Forms.
+	 * @param array $form    Form being validated.
 	 *
 	 * @return bool
 	 */
-	private function should_verify( int $form_id ): bool {
+	private function should_verify( int $form_id, array $form = [] ): bool {
 		// Nonce is checked in the \HCaptcha\Helpers\API::verify_post().
-		// phpcs:disable WordPress.Security.NonceVerification.Missing
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
 		if ( ! isset( $_POST['gform_submit'] ) ) {
 			// We are not in the Gravity Form submit process.
 			return false;
 		}
 
-		// Nested form.
-		$parent_form_id = isset( $_POST['gpnf_parent_form_id'] ) ? (int) $_POST['gpnf_parent_form_id'] : 0;
-		// phpcs:enable WordPress.Security.NonceVerification.Missing
-
-		if ( $parent_form_id ) {
-			$fields = (array) GFFormsModel::get_form_meta( $parent_form_id )['fields'];
-
-			foreach ( $fields as $field ) {
-				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
-				if ( $field instanceof GP_Field_Nested_Form && (int) $field->gpnfForm === $form_id ) {
-
-					// Do not verify nested form.
-					return false;
-				}
-			}
-		}
-
-		if ( ! $this->should_verify_multipage( $form_id ) ) {
+		// Nested children may authorize payments before their parent is submitted.
+		if ( ! $this->should_verify_multipage( $form_id, $form ) ) {
 			return false;
 		}
 
@@ -417,11 +445,12 @@ class Form extends Base {
 	/**
 	 * Should verify hCaptcha for multipage form.
 	 *
-	 * @param int $form_id Form ID.
+	 * @param int   $form_id Form ID.
+	 * @param array $form    Form being validated.
 	 *
 	 * @return bool
 	 */
-	private function should_verify_multipage( int $form_id ): bool {
+	private function should_verify_multipage( int $form_id, array $form ): bool {
 		$target_page_name = "gform_target_page_number_$form_id";
 		$source_page_name = "gform_source_page_number_$form_id";
 
@@ -430,12 +459,13 @@ class Form extends Base {
 
 		$target_page = isset( $_POST[ $target_page_name ] ) ? (int) $_POST[ $target_page_name ] : 0;
 		$source_page = isset( $_POST[ $source_page_name ] ) ? (int) $_POST[ $source_page_name ] : 0;
-		$form_meta   = (array) GFFormsModel::get_form_meta( $form_id );
+		$form_meta   = $form ?: (array) GFFormsModel::get_form_meta( $form_id );
 
 		// Return false and do not verify hCaptcha when switching between form pages.
 		return (
 			0 === $target_page ||
 			$target_page === $source_page ||
+			GFFormDisplay::is_last_page( $form_meta ) ||
 			! isset(
 				$form_meta['pagination']['pages'][ $target_page - 1 ],
 				$form_meta['pagination']['pages'][ $source_page - 1 ]

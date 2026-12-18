@@ -658,7 +658,13 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	 */
 	public function test_verify_when_should_not_be_verified(): void {
 		$form              = $this->create_gravity_form(
-			[],
+			[
+				[
+					'id'         => 1,
+					'type'       => 'page',
+					'pageNumber' => 2,
+				],
+			],
 			[
 				'pagination' => [
 					'pages' => [
@@ -694,6 +700,14 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		$_POST[ $target_page_name ] = 2;
 
 		self::assertSame( $validation_result, $subject->verify( $validation_result, $context ) );
+
+		// Gravity Forms can resolve the same posted transition to a final submission.
+		add_filter( "gform_target_page_$form_id", '__return_zero' );
+		try {
+			self::assertFalse( $subject->verify( $validation_result, $context )['is_valid'] );
+		} finally {
+			remove_filter( "gform_target_page_$form_id", '__return_zero' );
+		}
 
 		// Submitting the last page verifies hCaptcha through the live form metadata.
 		$_POST[ $source_page_name ] = 2;
@@ -788,7 +802,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
-	 * A nested form is verified by its parent and must not be checked twice.
+	 * A linked nested form must supply its own proof before payment validation.
 	 *
 	 * @runInSeparateProcess
 	 * @preserveGlobalState disabled
@@ -796,7 +810,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	 * @noinspection PhpMissingFieldTypeInspection
 	 * @noinspection PhpUnused
 	 */
-	public function test_should_verify_skips_nested_form(): void {
+	public function test_should_verify_nested_form(): void {
 		if ( ! class_exists( 'GP_Field_Nested_Form', false ) ) {
 			$native_field = new class() {
 				// phpcs:disable WordPress.NamingConventions.ValidVariableName.PropertyNotSnakeCase -- Native nested form property.
@@ -830,9 +844,16 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		$_POST['gpnf_parent_form_id'] = $parent_id;
 
 		try {
+			hcaptcha()->settings()->set( 'gravity_status', [ 'form' ] );
 			$subject = new Form();
-			$method  = $this->set_method_accessibility( $subject, 'should_verify' );
-			self::assertFalse( $method->invoke( $subject, (int) $child['id'] ) );
+			$result  = [
+				'is_valid' => true,
+				'form'     => $child,
+			];
+			self::assertFalse( $subject->verify( $result, 'form-submit' )['is_valid'] );
+			$this->prepare_verify_post( Base::NONCE, Base::ACTION );
+			$this->prepare_widget_id( (int) $child['id'] );
+			self::assertTrue( $subject->verify( $result, 'form-submit' )['is_valid'] );
 		} finally {
 			remove_filter( 'gform_form_post_get_meta', $filter, PHP_INT_MAX );
 		}

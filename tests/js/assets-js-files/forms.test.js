@@ -26,6 +26,7 @@ const defaultFormsObject = {
 	bulkAction: 'hcap_forms_bulk',
 	bulkNonce: 'nonce-forms',
 	bulkMessage: 'You can perform bulk actions on forms',
+	missingDate: 'Please apply a date filter before performing a bulk action.',
 	servedLabel: 'Served',
 	served: [ { x: Date.now(), y: 5 } ],
 	unit: 'day',
@@ -67,13 +68,13 @@ function getDom( { withButton = true, withDatepicker = true } = {} ) {
 							<input type="checkbox" name="bulk-checkbox[]" value="202" />
 						</label>
 					</th>
-					<td class="name"><span class="hcaptcha-excerpt" data-source="wpforms"></span></td>
+					<th class="name"><span class="hcaptcha-excerpt" data-source="wpforms"></span></th>
 					<td class="form_id">34</td>
 				</tr>
 			</tbody>
 		</table>
 		${ withButton ? '<button id="doaction" type="button">Apply</button>' : '' }
-		${ withDatepicker ? '<input type="date" id="hcaptcha-datepicker" value="2025-11-01" />' : '' }
+		${ withDatepicker ? '<input type="text" id="hcaptcha-datepicker" data-applied-date="2025-11-01" value="2025-11-01" />' : '' }
 	</form>
 	<div id="hcaptcha-message"></div>
 </div>
@@ -202,22 +203,30 @@ describe( 'forms.js', () => {
 		consoleSpy.mockRestore();
 	} );
 
-	test( 'when datepicker is absent, data.date is empty string', async () => {
-		bootForms( { withDatepicker: false } );
-		$( 'select[name="action"]' ).val( 'export' );
-		const $checks = $( 'input[name="bulk-checkbox[]"]' );
-		$checks.eq( 0 ).prop( 'checked', true );
+	test.each( [ 'trash', 'restore', 'delete' ] )( '%s uses the applied period even while editing dates', ( action ) => {
+		bootForms();
+		document.querySelector( 'select[name="action"]' ).add( new Option( action, action, true, true ) );
+		document.querySelector( 'input[type="checkbox"]' ).checked = true;
+		document.getElementById( 'hcaptcha-datepicker' ).value = '2025-10-01 - 2025-11-01';
+		postSpy.mockImplementation( () => $.Deferred() );
 
-		let captured;
-		const d = $.Deferred();
-		postSpy.mockImplementation( ( opts ) => {
-			captured = opts;
-			return d;
-		} );
+		document.getElementById( 'doaction' ).click();
+
+		expect( postSpy ).toHaveBeenCalledTimes( 1 );
+		expect( postSpy.mock.calls[ 0 ][ 0 ].data ).toMatchObject( { bulk: action, date: '2025-11-01' } );
+	} );
+
+	test.each( [ true, false ] )( 'does not post without an applied period (picker present: %s)', ( withDatepicker ) => {
+		bootForms( { withDatepicker } );
+		$( '#hcaptcha-datepicker' ).removeAttr( 'data-applied-date' );
+		$( 'select[name="action"]' ).val( 'export' );
+		$( 'input[name="bulk-checkbox[]"]' ).first().prop( 'checked', true );
+		postSpy.mockImplementation( () => $.Deferred() );
 
 		$( '#doaction' ).trigger( 'click' );
-		// do not need to resolve; just check the payload prepared
-		expect( captured.data.date ).toBe( '' );
+
+		expect( postSpy ).not.toHaveBeenCalled();
+		expect( baseMock.showErrorMessage ).toHaveBeenCalledWith( defaultFormsObject.missingDate );
 	} );
 
 	test( 'beforeSend shows DoingBulk; success:false shows error and no reload', async () => {

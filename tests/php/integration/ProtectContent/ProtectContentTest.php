@@ -374,6 +374,7 @@ class ProtectContentTest extends HCaptchaWPTestCase {
 		$GLOBALS['wp_rest_server'] = null;
 
 		try {
+			$subject->build_index();
 			$server = rest_get_server();
 			$search = new WP_REST_Request( 'GET', '/wp/v2/search' );
 			$search->set_query_params(
@@ -486,56 +487,32 @@ class ProtectContentTest extends HCaptchaWPTestCase {
 		}
 	}
 
-	/**
-	 * Broad REST searches inspect every batch without rejecting the request.
-	 *
-	 * @return void
-	 */
-	public function test_rest_search_filters_candidates_beyond_first_batch(): void {
-		$protected_post = $this->factory()->post->create( [ 'post_status' => 'publish' ] );
-		$public_post    = $this->factory()->post->create( [ 'post_status' => 'publish' ] );
-		$this->configure_protected_urls( get_permalink( $protected_post ) );
-		$_SERVER['REQUEST_URI'] = '/wp-json/wp/v2/search';
-		$subject                = new ProtectContent();
+	/** The visibility index filters SQL totals and pages without a candidate scan. */
+	public function test_indexed_rest_pagination(): void {
+		$hidden = $this->factory()->post->create( [ 'post_status' => 'publish' ] );
+		$public = $this->factory()->post->create_many( 3, [ 'post_status' => 'publish' ] );
+		$this->configure_protected_urls( get_permalink( $hidden ) );
+		$subject = new ProtectContent();
 		$subject->init();
+		$subject->build_index();
 		$request = new WP_REST_Request( 'GET', '/wp/v2/search' );
 		$args    = [
 			'post_type'      => 'post',
 			'post_status'    => 'publish',
-			'posts_per_page' => 10,
+			'posts_per_page' => 1,
+			'orderby'        => 'ID',
+			'order'          => 'ASC',
+			'paged'          => 2,
+			'post__in'       => array_merge( [ $hidden ], $public ),
 		];
-		$offsets = [];
-		$pretend = static function ( $posts, WP_Query $query ) use ( &$offsets, $protected_post, $public_post ) {
-			if ( 'ids' === $query->get( 'fields' ) ) {
-				self::assertSame( 500, $query->get( 'posts_per_page' ) );
-				$offset    = (int) $query->get( 'offset' );
-				$offsets[] = $offset;
-
-				return 1000 === $offset ? [ $protected_post ] : array_fill( 0, 500, $public_post );
-			}
-
-			return $posts;
-		};
-
-		add_filter( 'posts_pre_query', $pretend, 10, 2 );
-
-		try {
-			$result = $subject->protect_rest_query( $args, $request );
-
-			self::assertSame( [ 0, 500, 1000 ], $offsets );
-			self::assertSame( [ $protected_post ], $result['post__not_in'] );
-			self::assertSame( 10, $result['posts_per_page'] );
-			$response = new WP_REST_Response( [] );
-			self::assertSame( $response, $subject->protect_rest_response( $response, [], $request ) );
-		} finally {
-			remove_filter( 'posts_pre_query', $pretend );
-		}
-
-		$included     = new WP_REST_Request( 'GET', '/wp/v2/search' );
-		$included_ids = array_merge( array_fill( 0, 1000, $public_post ), [ $protected_post ] );
-		$result       = $subject->protect_rest_query( [ 'post__in' => $included_ids ], $included );
-
-		self::assertSame( array_fill( 0, 1000, $public_post ), array_values( $result['post__in'] ) );
+		$indexed = $subject->protect_rest_query( $args, $request );
+		self::assertArrayHasKey( 'meta_query', $indexed );
+		$query = new WP_Query( $indexed );
+		self::assertSame( 3, (int) $query->found_posts );
+		self::assertSame( $public[1], $query->posts[0]->ID );
+		$this->configure_protected_urls( get_permalink( $public[1] ) );
+		$subject->init();
+		self::assertArrayNotHasKey( 'meta_query', $subject->protect_rest_query( $args, $request ) );
 	}
 
 	/**
@@ -555,7 +532,7 @@ class ProtectContentTest extends HCaptchaWPTestCase {
 		$queries = $wpdb->num_queries;
 		$result  = $subject->protect_rest_query( [ 'post_type' => 'post' ], new WP_REST_Request( 'GET', '/wp/v2/posts' ) );
 
-		self::assertContains( $post_ids[0], $result['post__not_in'] );
+		self::assertNotContains( $post_ids[0], $result['post__in'] );
 		self::assertLessThan( 10, $wpdb->num_queries - $queries );
 	}
 
@@ -606,49 +583,38 @@ class ProtectContentTest extends HCaptchaWPTestCase {
 		}
 	}
 
-	/**
-	 * A very broad REST collection must stop scanning and fail closed.
-	 */
+	/** One-item requests do bounded work even when thousands of candidates match. */
 	public function test_rest_collection_candidate_scan_is_bounded(): void {
-		$post_id = $this->factory()->post->create( [ 'post_status' => 'publish' ] );
-		$this->configure_protected_urls( get_permalink( $post_id ) );
-		$_SERVER['REQUEST_URI'] = '/wp-json/wp/v2/posts';
-		$subject                = new ProtectContent();
+		$hidden = $this->factory()->post->create( [ 'post_status' => 'publish' ] );
+		$public = $this->factory()->post->create( [ 'post_status' => 'publish' ] );
+		$this->configure_protected_urls( get_permalink( $hidden ) );
+		$subject = new ProtectContent();
 		$subject->init();
 		$request = new WP_REST_Request( 'GET', '/wp/v2/posts' );
-		$offsets = [];
-		$pretend = static function ( $posts, WP_Query $query ) use ( &$offsets, $post_id ) {
+		$limits  = [];
+		$pretend = static function ( $posts, WP_Query $query ) use ( &$limits, $hidden, $public ) {
 			if ( 'ids' !== $query->get( 'fields' ) ) {
 				return $posts;
 			}
 
-			$offset    = (int) $query->get( 'offset' );
-			$offsets[] = $offset;
+			$limits[] = $query->get( 'posts_per_page' );
 
-			return 5000 === $offset ? [ $post_id ] : array_fill( 0, 500, $post_id );
+			return array_merge( [ $hidden, $public ], range( 10000, 15000 ) );
 		};
-
 		add_filter( 'posts_pre_query', $pretend, 10, 2 );
 
 		try {
-			$result   = $subject->protect_rest_query( [ 'post_type' => 'post' ], $request );
-			$response = $subject->protect_rest_response( new WP_REST_Response( [] ), [], $request );
-
-			self::assertSame( range( 0, 5000, 500 ), $offsets );
-			self::assertSame( [ 0 ], $result['post__in'] );
-			self::assertInstanceOf( \WP_Error::class, $response );
-			self::assertSame( 503, $response->get_error_data()['status'] );
+			$args = [ 'posts_per_page' => 1 ];
+			foreach ( [ $args, $args + [ 'post__in' => range( 1, 5001 ) ] ] as $query ) {
+				$result = $subject->protect_rest_query( $query, $request );
+				self::assertSame( [ $public ], $result['post__in'] );
+				$response = new WP_REST_Response( [] );
+				self::assertSame( $response, $subject->protect_rest_response( $response, [], $request ) );
+			}
+			self::assertSame( [ 16, 16 ], $limits );
 		} finally {
 			remove_filter( 'posts_pre_query', $pretend );
 		}
-
-		$included = new WP_REST_Request( 'GET', '/wp/v2/posts' );
-		$result   = $subject->protect_rest_query( [ 'post__in' => array_fill( 0, 5001, $post_id ) ], $included );
-		$response = $subject->protect_rest_response( new WP_REST_Response( [] ), [], $included );
-
-		self::assertSame( [ 0 ], $result['post__in'] );
-		self::assertInstanceOf( \WP_Error::class, $response );
-		self::assertSame( 503, $response->get_error_data()['status'] );
 	}
 
 	/**

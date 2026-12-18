@@ -485,6 +485,42 @@ class AbilitiesTest extends HCaptchaWPTestCase {
 		self::assertSame( 'apply-secret', $saved['secret_key'] ?? '' );
 	}
 
+	/** A partial REST import preserves General checkboxes omitted from the payload. */
+	public function test_import_settings_preserves_omitted_general_checkboxes(): void {
+		update_option(
+			PluginSettingsBase::OPTION_NAME,
+			[
+				'theme'         => 'light',
+				'force'         => [ 'on' ],
+				'menu_position' => [ 'on' ],
+				'custom_themes' => [ 'on' ],
+			]
+		);
+		$payload             = ( new SettingsTransfer() )->build_export_payload();
+		$payload['settings'] = [ 'theme' => 'dark' ];
+
+		$result = ( new Abilities() )->import_settings( $payload );
+
+		self::assertTrue( $result['success'] );
+		$saved = get_option( PluginSettingsBase::OPTION_NAME, [] );
+		self::assertSame( 'dark', $saved['theme'] );
+		self::assertSame( [ 'on' ], $saved['force'] );
+		self::assertSame( [ 'on' ], $saved['menu_position'] );
+		self::assertSame( [ 'on' ], $saved['custom_themes'] );
+
+		$payload['settings'] = [
+			'force'         => [],
+			'menu_position' => [],
+			'custom_themes' => [],
+		];
+		$result              = ( new Abilities() )->import_settings( $payload );
+		self::assertTrue( $result['success'] );
+		$saved = get_option( PluginSettingsBase::OPTION_NAME, [] );
+		self::assertSame( [], $saved['force'] );
+		self::assertSame( [], $saved['menu_position'] );
+		self::assertSame( [], $saved['custom_themes'] );
+	}
+
 	/**
 	 * Test import_settings() with keys present but not allowed.
 	 */

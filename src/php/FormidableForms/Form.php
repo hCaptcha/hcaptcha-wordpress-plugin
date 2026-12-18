@@ -89,22 +89,20 @@ class Form {
 		$settings = hcaptcha()->settings();
 		$active   = $value->active_captcha ?? '';
 
-		if (
-			$settings &&
+		$replace = $settings &&
 			in_array( $active, [ 'recaptcha', 'turnstile' ], true ) &&
 			$settings->is( 'formidable_forms_status', 'form' ) &&
-			$this->is_protected_request()
-		) {
-			$value                 = clone $value;
-			$value->active_captcha = 'hcaptcha';
-		}
+			$this->is_protected_request();
 
-		if ( 'hcaptcha' !== $value->active_captcha ) {
+		if ( 'hcaptcha' !== $active && ! $replace ) {
 			return $value;
 		}
 
+		// Formidable displays these options to settings delegates. API::verify() owns the secret.
+		$value                   = clone $value;
+		$value->active_captcha   = 'hcaptcha';
 		$value->hcaptcha_pubkey  = $settings ? $settings->get_site_key() : '';
-		$value->hcaptcha_privkey = $settings ? $settings->get_secret_key() : '';
+		$value->hcaptcha_privkey = '';
 
 		return $value;
 	}

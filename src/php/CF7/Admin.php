@@ -158,23 +158,13 @@ class Admin extends Base {
 			$live_form = $this->new_form( html_entity_decode( $m[1] ?? '' ) );
 		}
 
-		$stripe_message = '';
-
-		if ( $this->has_stripe_element( $live_form ) ) {
-			$stripe_message = sprintf(
-				'<h4><em>%1$s</em></h4>',
-				__( 'The Stripe payment element already contains an invisible hCaptcha. No need to add it to the form.', 'hcaptcha-for-forms-and-more' )
-			);
-		}
-
 		$live_container          = sprintf(
 			"\n" .
 			'<div id="postbox-container-live" class="postbox-container">' .
-			'<div id="form-live"><h3>%1$s</h3>%2$s%3$s</div>' .
+			'<div id="form-live"><h3>%1$s</h3>%2$s</div>' .
 			'</div>' .
 			"\n",
 			__( 'Live Form', 'hcaptcha-for-forms-and-more' ),
-			$stripe_message,
 			$live_form
 		);
 		$post_body_end_with_live = str_replace( '<br class="clear" />', $live_container . '<br class="clear" />', $post_body_end );

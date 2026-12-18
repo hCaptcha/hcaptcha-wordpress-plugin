@@ -227,10 +227,8 @@ class Form extends LoginBase {
 		if ( '_fluentform_hCaptcha_details' === $option ) {
 			$settings = hcaptcha()->settings();
 
-			return [
-				'siteKey'   => $settings ? $settings->get_site_key() : '',
-				'secretKey' => $settings ? $settings->get_secret_key() : '',
-			];
+			// Fluent Forms exposes this option to settings delegates. API::verify() reads the secret itself.
+			return [ 'siteKey' => $settings ? $settings->get_site_key() : '' ];
 		}
 
 		if ( '_fluentform_hCaptcha_keys_status' === $option ) {

@@ -440,7 +440,14 @@ class PlaygroundTest extends HCaptchaWPTestCase {
 			remove_filter( 'home_url', $filter );
 		}
 
-		self::assertSame( 'divi-test', $get_divi_slug->invoke( $subject ) );
+		$original_stylesheet = get_stylesheet();
+		$this->make_theme( '4.27.4', 'Divi4' );
+		switch_theme( 'Divi4' );
+		try {
+			self::assertSame( 'divi-test', $get_divi_slug->invoke( $subject ) );
+		} finally {
+			switch_theme( $original_stylesheet );
+		}
 
 		wp_insert_post(
 			[
@@ -453,10 +460,7 @@ class PlaygroundTest extends HCaptchaWPTestCase {
 
 		self::assertSame( 'divi5-test', $get_divi_slug->invoke( $subject ) );
 
-		$original_stylesheet = get_stylesheet();
-
 		$this->make_theme( '5.0.0', 'Divi5' );
-		$this->make_theme( '4.27.4', 'Divi4' );
 		$this->make_theme( '1.0.0', 'not-divi', 'Not Divi' );
 
 		try {

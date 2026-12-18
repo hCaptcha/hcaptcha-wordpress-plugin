@@ -7,6 +7,8 @@
 
 namespace HCaptcha\NativeCaptcha;
 
+use HCaptcha\DownloadManager\Login;
+use HCaptcha\DownloadManager\Register;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Helpers\Request;
 use HCaptcha\MigrationWizard\Detectors\AdvancedGoogleRecaptchaDetector;
@@ -18,6 +20,9 @@ use HCaptcha\MigrationWizard\Detectors\SimpleTurnstileDetector;
 use HCaptcha\MigrationWizard\Detectors\TutorLMSDetector;
 use HCaptcha\MigrationWizard\Detectors\WPForoDetector;
 use HCaptcha\MigrationWizard\SurfaceMapping;
+use HCaptcha\WC\Checkout;
+use HCaptcha\WC\OrderPay;
+use HCaptcha\WooCommercePayPalPayments\Button;
 use JsonException;
 
 /**
@@ -48,6 +53,20 @@ class OptionFilter {
 	 * @var bool
 	 */
 	private static bool $reading_raw = false;
+
+	/**
+	 * Whether Download Manager is rendering its own login form.
+	 *
+	 * @var bool
+	 */
+	private bool $download_manager_login_form = false;
+
+	/**
+	 * Whether Download Manager is rendering its own registration form.
+	 *
+	 * @var bool
+	 */
+	private bool $download_manager_register_form = false;
 
 	/**
 	 * Register option filters without changing stored settings.
@@ -87,6 +106,15 @@ class OptionFilter {
 			);
 		}
 
+		// Download Manager invokes core form hooks inside its own templates. Its
+		// filters let us suppress only the native challenge on the protected form.
+		add_action( 'wpdm_login_form', [ $this, 'begin_download_manager_login_form' ], PHP_INT_MAX );
+		add_action( 'login_form', [ $this, 'end_download_manager_login_form' ], PHP_INT_MAX );
+		add_filter( 'signin_form_captcha', [ $this, 'filter_download_manager_login_captcha' ] );
+		add_action( 'wpdm_register_form', [ $this, 'begin_download_manager_register_form' ], PHP_INT_MAX );
+		add_action( 'register_form', [ $this, 'end_download_manager_register_form' ], PHP_INT_MAX );
+		add_filter( 'signup_form_captcha', [ $this, 'filter_download_manager_register_captcha' ] );
+
 		foreach ( SimpleTurnstileDetector::TOGGLE_MAP as $option => $surfaces ) {
 			$this->filter_option(
 				$option,
@@ -102,10 +130,7 @@ class OptionFilter {
 			remove_filter( 'login_form_middle', 'cfturnstile_wp_login_form_field', 20 );
 		}
 
-		if ( $this->should_filter() && $this->is_enabled( 'wc_order_pay' ) ) {
-			remove_action( 'woocommerce_pay_order_before_submit', 'cfturnstile_field_checkout' );
-			remove_action( 'woocommerce_before_pay_action', 'cfturnstile_woo_checkout_pay_check' );
-		}
+		add_action( 'init', [ $this, 'remove_turnstile_order_pay_hooks' ] );
 
 		foreach ( RecaptchaWooDetector::SURFACE_MAP as $option => $surfaces ) {
 			$this->filter_option(
@@ -151,22 +176,33 @@ class OptionFilter {
 			self::$reading_raw = false;
 		}
 
-		if ( $this->is_same_value( $old_value, $raw ) ) {
+		return $this->restore_masked_value( $value, $old_value, $raw );
+	}
+
+	/**
+	 * Restore only masked leaves while keeping deliberate sibling edits.
+	 *
+	 * @param mixed $value  New value being saved.
+	 * @param mixed $masked Value the native plugin read.
+	 * @param mixed $raw    Stored value before masking.
+	 * @return mixed
+	 */
+	private function restore_masked_value( $value, $masked, $raw ) {
+		if ( $this->is_same_value( $masked, $raw ) ) {
 			return $value;
 		}
 
-		if ( ! is_array( $value ) || ! is_array( $old_value ) || ! is_array( $raw ) ) {
-			return $this->is_same_value( $value, $old_value ) ? $raw : $value;
+		if ( $this->is_same_value( $value, $masked ) ) {
+			return $raw;
 		}
 
-		foreach ( $old_value as $key => $masked ) {
-			if (
-				array_key_exists( $key, $raw ) &&
-				array_key_exists( $key, $value ) &&
-				! $this->is_same_value( $masked, $raw[ $key ] ) &&
-				$this->is_same_value( $value[ $key ], $masked )
-			) {
-				$value[ $key ] = $raw[ $key ];
+		if ( ! is_array( $value ) || ! is_array( $masked ) || ! is_array( $raw ) ) {
+			return $value;
+		}
+
+		foreach ( $masked as $key => $member ) {
+			if ( array_key_exists( $key, $raw ) && array_key_exists( $key, $value ) ) {
+				$value[ $key ] = $this->restore_masked_value( $value[ $key ], $member, $raw[ $key ] );
 			}
 		}
 
@@ -187,6 +223,14 @@ class OptionFilter {
 		}
 
 		return $first === $second;
+	}
+
+	/** Check the order verifier after integration modules have loaded. */
+	public function remove_turnstile_order_pay_hooks(): void {
+		if ( $this->should_filter() && $this->is_enabled( 'wc_order_pay' ) ) {
+			remove_action( 'woocommerce_pay_order_before_submit', 'cfturnstile_field_checkout' );
+			remove_action( 'woocommerce_before_pay_action', 'cfturnstile_woo_checkout_pay_check' );
+		}
 	}
 
 	/** Remove Turnstile callbacks registered before the option filters were installed. */
@@ -477,11 +521,9 @@ class OptionFilter {
 	 * @return mixed
 	 */
 	public function filter_paypal_payments( $options ) {
-		if ( is_array( $options ) && $this->should_filter() && $this->is_enabled( 'paypal_payments_button' ) ) {
-			$options['enabled'] = 'no';
-		}
+		$button = hcaptcha()->get( Button::class );
 
-		return $options;
+		return $button instanceof Button && $this->should_filter() ? $button->disable_recaptcha( $options ) : $options;
 	}
 
 	/**
@@ -491,7 +533,13 @@ class OptionFilter {
 	 * @return mixed
 	 */
 	public function filter_supportcandy( $options ) {
-		$surfaces = [ 'supportcandy_form', 'supportcandy_login', 'supportcandy_register', 'supportcandy_profile', 'supportcandy_upload' ];
+		$surfaces = [ 'supportcandy_form', 'supportcandy_login', 'supportcandy_register', 'supportcandy_profile' ];
+
+		// SupportCandy validates file uploads only with reCAPTCHA v3. Match the
+		// migration wizard's surface list before hiding its shared provider.
+		if ( is_array( $options ) && 'google-recaptcha' === ( $options['captcha-provider'] ?? '' ) && 3 === (int) ( $options['recaptcha-version'] ?? 0 ) ) {
+			$surfaces[] = 'supportcandy_upload';
+		}
 
 		if ( is_array( $options ) && $this->should_filter() && $this->all_enabled( $surfaces ) ) {
 			$options['captcha-provider'] = '';
@@ -671,6 +719,68 @@ class OptionFilter {
 		return $this->should_filter() && $this->all_enabled( $surfaces ) && $this->should_mask( $surfaces ) ? $disabled : $value;
 	}
 
+	/** Mark the next core login hook as part of Download Manager's form. */
+	public function begin_download_manager_login_form(): void {
+		$this->download_manager_login_form = true;
+	}
+
+	/** Clear the Download Manager login form marker after native hooks run. */
+	public function end_download_manager_login_form(): void {
+		$this->download_manager_login_form = false;
+	}
+
+	/** Mark the next core registration hook as part of Download Manager's form. */
+	public function begin_download_manager_register_form(): void {
+		$this->download_manager_register_form = true;
+	}
+
+	/** Clear the Download Manager registration marker after native hooks run. */
+	public function end_download_manager_register_form(): void {
+		$this->download_manager_register_form = false;
+	}
+
+	/**
+	 * Disable Download Manager's native login challenge only where hCaptcha verifies.
+	 *
+	 * @param mixed $enabled Native CAPTCHA setting.
+	 * @return mixed
+	 */
+	public function filter_download_manager_login_captcha( $enabled ) {
+		if ( ! $this->should_filter() ) {
+			return $enabled;
+		}
+
+		if ( $this->is_wp_login_page() ) {
+			return $this->is_enabled( 'wp_login' ) ? false : $enabled;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form routing; the hCaptcha verifier checks this submission.
+		$dm_request = isset( $_POST['wpdm_login'] );
+
+		return ( ( $this->download_manager_login_form && doing_action( 'login_form' ) ) || $dm_request ) && $this->is_enabled( 'download_manager_login' ) ? false : $enabled;
+	}
+
+	/**
+	 * Disable Download Manager's native registration challenge only where hCaptcha verifies.
+	 *
+	 * @param mixed $enabled Native CAPTCHA setting.
+	 * @return mixed
+	 */
+	public function filter_download_manager_register_captcha( $enabled ) {
+		if ( ! $this->should_filter() ) {
+			return $enabled;
+		}
+
+		if ( $this->is_wp_login_page() ) {
+			return $this->is_enabled( 'wp_register' ) ? false : $enabled;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form routing; the hCaptcha verifier checks this submission.
+		$dm_request = isset( $_POST['wpdm_reg'] );
+
+		return ( ( $this->download_manager_register_form && doing_action( 'register_form' ) ) || $dm_request ) && $this->is_enabled( 'download_manager_register' ) ? false : $enabled;
+	}
+
 	/**
 	 * Let an integration keep the native CAPTCHA of a form that hCaptcha does not verify in this request.
 	 *
@@ -722,6 +832,10 @@ class OptionFilter {
 			return false;
 		}
 
+		if ( ! $this->has_verifier( $surface ) ) {
+			return false;
+		}
+
 		// Native login, registration and lost password switches cover every form that uses
 		// the core hooks, but hCaptcha verifies only the wp-login.php forms.
 		if ( 'wp_status' === $mapping[0] && in_array( $mapping[1], self::WP_LOGIN_FORMS, true ) && ! $this->is_wp_login_page() ) {
@@ -738,6 +852,29 @@ class OptionFilter {
 		}
 
 		return HCaptcha::get_status_source( $mapping[0] ) === $this->get_ajax_widget_source();
+	}
+
+	/**
+	 * Confirm that the selected integration actually handles the native submission.
+	 *
+	 * @param string $surface Surface identifier.
+	 */
+	private function has_verifier( string $surface ): bool {
+		$verifiers = [
+			'wc_checkout'               => [ Checkout::class, 'woocommerce_checkout_process' ],
+			'wc_order_pay'              => [ OrderPay::class, 'woocommerce_before_pay_action' ],
+			'download_manager_login'    => [ Login::class, 'wp_authenticate_user' ],
+			'download_manager_register' => [ Register::class, 'registration_errors' ],
+		];
+
+		if ( ! isset( $verifiers[ $surface ] ) ) {
+			return true;
+		}
+
+		[ $class, $hook ] = $verifiers[ $surface ];
+		$module           = hcaptcha()->get( $class );
+
+		return $module && false !== has_filter( $hook, [ $module, 'verify' ] );
 	}
 
 	/**

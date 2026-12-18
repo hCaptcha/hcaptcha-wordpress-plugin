@@ -57,11 +57,17 @@ const hcaptchaElementorPro = function() {
 				payload instanceof FormData &&
 				payload.get( 'action' ) === 'elementor_pro_atomic_forms_send_form'
 			) {
-				form = [ ...document.querySelectorAll( 'form[data-e-type="e-form"]' ) ]
-					.find( ( item ) =>
+				const candidates = [ ...document.querySelectorAll( 'form[data-e-type="e-form"]' ) ]
+					.filter( ( item ) =>
 						item.dataset.id === payload.get( 'form_id' ) &&
 						item.querySelector( '[data-hcaptcha-atomic-widget]' ),
 					);
+				const submittedWidgetId = payload.get( 'hcaptcha-widget-id' );
+				if ( submittedWidgetId ) {
+					form = candidates.find( ( item ) => item.querySelector( '[name="hcaptcha-widget-id"]' )?.value === submittedWidgetId );
+				} else if ( candidates.length === 1 ) {
+					form = candidates[ 0 ];
+				}
 
 				if ( form ) {
 					const names = [

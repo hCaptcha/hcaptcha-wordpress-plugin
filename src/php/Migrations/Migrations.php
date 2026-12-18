@@ -35,6 +35,9 @@ class Migrations {
 	/** Fields the legacy import owns across retries. */
 	public const LEGACY_IMPORT_FIELDS = 'hcaptcha_legacy_import_fields';
 
+	/** Records that imported settings were verified before legacy cleanup. */
+	public const LEGACY_IMPORT_COMPLETE = 'hcaptcha_legacy_import_complete';
+
 	/**
 	 * Plugin version.
 	 */
@@ -494,6 +497,27 @@ class Migrations {
 			}
 		}
 
+		if ( ! get_option( self::LEGACY_IMPORT_COMPLETE, false ) && ! $this->import_legacy_settings( $new_options ) ) {
+			return false;
+		}
+
+		foreach ( array_keys( $options_map ) as $old_option_name ) {
+			delete_option( $old_option_name );
+		}
+
+		delete_option( self::LEGACY_IMPORT_FIELDS );
+		delete_option( self::LEGACY_IMPORT_COMPLETE );
+
+		return true;
+	}
+
+	/**
+	 * Import and verify legacy settings before starting independently retryable cleanup.
+	 *
+	 * @param array $new_options Settings mapped from legacy options.
+	 * @return bool
+	 */
+	private function import_legacy_settings( array $new_options ): bool {
 		// Persist the intended fields before writing so partial imports can be retried.
 		$stored = SettingsStorage::get( false );
 		$fields = get_option( self::LEGACY_IMPORT_FIELDS, null );
@@ -512,13 +536,7 @@ class Migrations {
 			return false;
 		}
 
-		foreach ( array_keys( $options_map ) as $old_option_name ) {
-			delete_option( $old_option_name );
-		}
-
-		delete_option( self::LEGACY_IMPORT_FIELDS );
-
-		return true;
+		return add_option( self::LEGACY_IMPORT_COMPLETE, true, '', false );
 	}
 
 	/**

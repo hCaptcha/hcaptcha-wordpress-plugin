@@ -66,13 +66,8 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 	 * @dataProvider dp_test_init_hooks
 	 */
 	public function test_init_hooks( bool $mode_auto, bool $mode_embed ): void {
-		if ( $mode_auto ) {
-			update_option( 'hcaptcha_settings', [ 'cf7_status' => [ 'form' ] ] );
-		}
-
-		if ( $mode_embed ) {
-			update_option( 'hcaptcha_settings', [ 'cf7_status' => [ 'embed' ] ] );
-		}
+		$modes = array_filter( [ $mode_auto ? 'form' : '', $mode_embed ? 'embed' : '' ] );
+		update_option( 'hcaptcha_settings', [ 'cf7_status' => $modes ] );
 
 		hcaptcha()->init_hooks();
 
@@ -83,7 +78,7 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 		self::assertSame( 20, has_filter( 'wpcf7_validate', [ $subject, 'verify_hcaptcha' ] ) );
 		self::assertSame( 9, has_action( 'wp_print_footer_scripts', [ $subject, 'enqueue_scripts' ] ) );
 
-		if ( $mode_auto || $mode_embed ) {
+		if ( $mode_auto ) {
 			self::assertSame( 10, has_action( 'option_wpcf7', [ Base::class, 'option_wpcf7' ] ) );
 		} else {
 			self::assertFalse( has_action( 'option_wpcf7', [ Base::class, 'option_wpcf7' ] ) );
@@ -149,7 +144,6 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 			$cf7_hcaptcha .
 			'<input type="submit" value="Send">' .
 			'</form>';
-		$expected_stripe   = str_replace( $cf7_hcaptcha, '', $output_stripe );
 		$tag               = 'contact-form-7';
 		$form_id           = 177;
 		$attr              = [ 'id' => $form_id ];
@@ -243,7 +237,10 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 		$subject = new CF7();
 
 		self::assertSame( $expected1, $subject->wpcf7_shortcode( $output, $tag, $attr, $m ) );
-		self::assertSame( $expected_stripe, $subject->wpcf7_shortcode( $output_stripe, $tag, $attr, $m ) );
+		$stripe = $subject->wpcf7_shortcode( $output_stripe, $tag, $attr, $m );
+		self::assertStringContainsString( 'wpcf7-stripe', $stripe );
+		$has_widget = false !== strpos( $stripe, 'data-name="hcap-cf7"' );
+		self::assertSame( $mode_auto || $mode_embed, $has_widget );
 
 		$output = str_replace( '<input', '[cf7-hcaptcha]<input', $output );
 
@@ -689,6 +686,10 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 
 		FunctionMocker::replace( 'WPCF7_Submission::get_instance', $submission );
 
+		hcaptcha()->settings()->set( 'cf7_status', [ 'form' ] );
+		$contact_form->shouldReceive( 'id' )->andReturn( 23 );
+		$submission->shouldReceive( 'get_posted_data' )->andReturn( [] );
+		$result->shouldReceive( 'invalidate' )->once();
 		$subject = new CF7();
 
 		self::assertSame( $result, $subject->verify_hcaptcha( $result, $tag ) );

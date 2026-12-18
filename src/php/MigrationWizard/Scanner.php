@@ -7,6 +7,7 @@
 
 namespace HCaptcha\MigrationWizard;
 
+use HCaptcha\MigrationWizard\Detectors\AbstractDetector;
 use HCaptcha\MigrationWizard\Detectors\AdvancedGoogleRecaptchaDetector;
 use HCaptcha\MigrationWizard\Detectors\AdvancedNoCaptchaDetector;
 use HCaptcha\MigrationWizard\Detectors\CF7RecaptchaDetector;
@@ -177,19 +178,29 @@ class Scanner {
 		$all_results     = [];
 		$scanned_sources = [];
 		$skipped_sources = [];
+		$incomplete      = [];
 
 		foreach ( $this->detectors as $detector ) {
-			$source_name = $detector->get_source_name();
+			$source_name = is_object( $detector ) ? get_class( $detector ) : 'Unknown';
 
-			if ( ! $detector->is_applicable() ) {
-				$skipped_sources[] = $source_name;
+			try {
+				$source_name = $detector->get_source_name();
 
+				if ( ! $detector->is_applicable() ) {
+					$skipped_sources[] = $source_name;
+					continue;
+				}
+
+				$results           = $detector->detect();
+				$scanned_sources[] = $source_name;
+
+				if ( $detector instanceof AbstractDetector && $detector->take_limit_reached() ) {
+					$incomplete[] = $source_name;
+				}
+			} catch ( \Throwable $exception ) {
+				$incomplete[] = $source_name;
 				continue;
 			}
-
-			$scanned_sources[] = $source_name;
-
-			$results = $detector->detect();
 
 			foreach ( $results as $result ) {
 				if ( $result instanceof DetectionResult ) {
@@ -198,6 +209,6 @@ class Scanner {
 			}
 		}
 
-		return new ScanResult( $all_results, $scanned_sources, $skipped_sources );
+		return new ScanResult( $all_results, $scanned_sources, $skipped_sources, $incomplete );
 	}
 }

@@ -73,12 +73,14 @@ class AbstractDetectorTest extends HCaptchaTestCase {
 	 */
 	public function test_each_post_reads_bounded_batches(): void {
 		$pages = [];
+		WP_Mock::userFunction( 'wp_using_ext_object_cache' )->andReturn( false );
 
 		WP_Mock::userFunction( 'get_posts' )->andReturnUsing(
 			static function ( array $args ) use ( &$pages ): array {
 				$pages[] = $args['paged'];
 
 				self::assertSame( 100, $args['posts_per_page'] );
+				self::assertSame( 'DESC', $args['order'] );
 				self::assertArrayNotHasKey( 'fields', $args );
 				self::assertFalse( $args['update_post_term_cache'] );
 				self::assertTrue( $args['update_post_meta_cache'] );
@@ -90,7 +92,7 @@ class AbstractDetectorTest extends HCaptchaTestCase {
 
 		$visited = 0;
 
-		$this->scan(
+		$limit_reached = $this->scan(
 			[
 				'post_type' => 'any',
 				'fields'    => 'ids',
@@ -103,18 +105,20 @@ class AbstractDetectorTest extends HCaptchaTestCase {
 
 		self::assertSame( range( 1, 50 ), $pages );
 		self::assertSame( 5000, $visited );
+		self::assertTrue( $limit_reached );
 	}
 
 	/**
 	 * A scan stops when the callback returns true, and a short batch ends it.
 	 */
 	public function test_each_post_stops_early(): void {
+		WP_Mock::userFunction( 'wp_using_ext_object_cache' )->andReturn( false );
 		WP_Mock::userFunction( 'get_posts' )->once()->andReturn( [ 1, 2, 3 ] );
 		WP_Mock::userFunction( 'wp_cache_delete' )->twice();
 
 		$visited = [];
 
-		$this->scan(
+		$limit_reached = $this->scan(
 			[ 'post_type' => 'page' ],
 			static function ( int $post_id ) use ( &$visited ): bool {
 				$visited[] = $post_id;
@@ -124,6 +128,18 @@ class AbstractDetectorTest extends HCaptchaTestCase {
 		);
 
 		self::assertSame( [ 1, 2 ], $visited );
+		self::assertFalse( $limit_reached );
+	}
+
+	/**
+	 * A scan must not evict entries from a persistent cache shared with other requests.
+	 */
+	public function test_each_post_preserves_external_cache(): void {
+		WP_Mock::userFunction( 'wp_using_ext_object_cache' )->andReturn( true );
+		WP_Mock::userFunction( 'get_posts' )->once()->andReturn( [ 1 ] );
+		WP_Mock::userFunction( 'wp_cache_delete' )->never();
+
+		$this->scan( [ 'post_type' => 'page' ], static function (): void {}, true );
 	}
 
 	/**
@@ -133,9 +149,9 @@ class AbstractDetectorTest extends HCaptchaTestCase {
 	 * @param callable $callback   Callback.
 	 * @param bool     $with_meta  Whether the callback reads post meta.
 	 *
-	 * @return void
+	 * @return bool Whether the scan reached its limit.
 	 */
-	private function scan( array $query_args, callable $callback, bool $with_meta = false ): void {
+	private function scan( array $query_args, callable $callback, bool $with_meta = false ): bool {
 		$detector = new class() extends AbstractDetector {
 
 			/**
@@ -189,5 +205,7 @@ class AbstractDetectorTest extends HCaptchaTestCase {
 		};
 
 		$detector->run( $query_args, $callback, $with_meta );
+
+		return $detector->take_limit_reached();
 	}
 }

@@ -145,6 +145,9 @@ class SettingsTransfer {
 
 		$old_settings         = $settings->get_raw_settings();
 		$old_network_settings = $network_wide ? get_site_option( PluginSettingsBase::OPTION_NAME, [] ) : null;
+		// REST and Abilities callers may import only a few fields. Preserve every
+		// omitted setting, including checkboxes that admin form saves treat as off.
+		$new_settings = array_replace( (array) $old_settings, $new_settings );
 
 		// Apply the same field-specific sanitization as each admin settings tab.
 		foreach ( $settings->get_tabs() as $tab ) {
@@ -168,12 +171,26 @@ class SettingsTransfer {
 			return __( 'Current and imported hCaptcha settings are the same.', 'hcaptcha-for-forms-and-more' );
 		}
 
-		$this->sync_maxmind_db( $settings, (array) $old_settings, (array) $prepared );
+		// Network-wide writes return the old blog value from the pre-update filter.
+		// Synchronize MaxMind from the value actually saved in the site option.
+		$saved_settings = $this->get_saved_import_settings( $network_wide, (array) $prepared );
+		$this->sync_maxmind_db( $settings, (array) $old_settings, $saved_settings );
 
 		$settings->init(); // Re-read options.
 		HCaptcha::save_license_level();
 
 		return null;
+	}
+
+	/**
+	 * Read the effective settings after a network-wide import.
+	 *
+	 * @param bool  $network_wide Whether settings are stored network-wide.
+	 * @param array $prepared     Prepared blog option value.
+	 * @return array
+	 */
+	private function get_saved_import_settings( bool $network_wide, array $prepared ): array {
+		return $network_wide ? (array) get_site_option( PluginSettingsBase::OPTION_NAME, [] ) : $prepared;
 	}
 
 	/**
@@ -237,8 +254,13 @@ class SettingsTransfer {
 		}
 
 		if ( $allow_keys && is_array( $payload['keys'] ?? null ) ) {
-			$settings['site_key']   = $payload['keys']['site_key'] ?? '';
-			$settings['secret_key'] = $payload['keys']['secret_key'] ?? '';
+			if ( array_key_exists( 'site_key', $payload['keys'] ) ) {
+				$settings['site_key'] = $payload['keys']['site_key'];
+			}
+
+			if ( array_key_exists( 'secret_key', $payload['keys'] ) ) {
+				$settings['secret_key'] = $payload['keys']['secret_key'];
+			}
 
 			if ( array_key_exists( 'maxmind_key', $payload['keys'] ) ) {
 				$settings['maxmind_key'] = $payload['keys']['maxmind_key'];

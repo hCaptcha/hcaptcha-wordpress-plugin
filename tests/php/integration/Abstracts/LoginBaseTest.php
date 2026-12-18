@@ -741,8 +741,8 @@ class LoginBaseTest extends HCaptchaWPTestCase {
 		$_POST['log']              = 'test-user';
 		$_POST['pwd']              = 'password';
 		$id                        = [
-			'source'  => [ 'bbpress/bbpress.php' ],
-			'form_id' => 'lost_password',
+			'source'  => [ AutoVerify::class ],
+			'form_id' => 42,
 		];
 		set_transient(
 			AutoVerify::TRANSIENT,

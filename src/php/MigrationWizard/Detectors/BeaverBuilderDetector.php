@@ -17,6 +17,9 @@ use HCaptcha\MigrationWizard\DetectionResult;
  * as a serialized flat array of node objects, each containing a 'settings' object.
  */
 class BeaverBuilderDetector extends AbstractDetector {
+	/** Layouts loaded per database query. */
+	private const LAYOUT_BATCH_SIZE = 100;
+
 
 	/**
 	 * Beaver Builder plugin slug.
@@ -76,30 +79,42 @@ class BeaverBuilderDetector extends AbstractDetector {
 
 		$has_key = '%' . $wpdb->esc_like( 'recaptcha_site_key' ) . '%';
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$meta_values = $wpdb->get_col(
-			$wpdb->prepare(
-				"SELECT pm.meta_value FROM $wpdb->postmeta pm INNER JOIN $wpdb->posts p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND pm.meta_value LIKE %s AND p.post_status IN ('publish', 'private')",
-				'_fl_builder_data',
-				$has_key
-			)
-		);
-
 		$found = [];
 
-		foreach ( $meta_values as $meta_value ) {
-			$data = maybe_unserialize( $meta_value );
+		for ( $offset = 0; ; $offset += self::LAYOUT_BATCH_SIZE ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$meta_values = $wpdb->get_col(
+				$wpdb->prepare(
+					"SELECT pm.meta_value FROM $wpdb->postmeta pm INNER JOIN $wpdb->posts p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND pm.meta_value LIKE %s AND p.post_status IN ('publish', 'private') ORDER BY pm.meta_id ASC LIMIT %d OFFSET %d",
+					'_fl_builder_data',
+					$has_key,
+					self::LAYOUT_BATCH_SIZE,
+					$offset
+				)
+			);
 
-			if ( ! is_array( $data ) ) {
-				continue;
+			foreach ( $meta_values as $meta_value ) {
+				$data = maybe_unserialize( $meta_value );
+
+				if ( ! is_array( $data ) ) {
+					continue;
+				}
+
+				foreach ( $data as $node ) {
+					$module = $this->get_protected_module( $node );
+
+					if ( '' !== $module ) {
+						$found[ $module ] = true;
+					}
+				}
+
+				if ( 2 === count( $found ) ) {
+					return array_keys( $found );
+				}
 			}
 
-			foreach ( $data as $node ) {
-				$module = $this->get_protected_module( $node );
-
-				if ( '' !== $module ) {
-					$found[ $module ] = true;
-				}
+			if ( count( $meta_values ) < self::LAYOUT_BATCH_SIZE ) {
+				break;
 			}
 		}
 

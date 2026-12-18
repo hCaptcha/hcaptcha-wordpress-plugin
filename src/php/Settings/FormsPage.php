@@ -127,6 +127,7 @@ class FormsPage extends ListPageBase {
 				'bulkAction'  => self::BULK_ACTION,
 				'bulkNonce'   => wp_create_nonce( self::BULK_ACTION ),
 				'bulkMessage' => $this->get_clean_transient(),
+				'missingDate' => __( 'Please apply a date filter before performing a bulk action.', 'hcaptcha-for-forms-and-more' ),
 				'served'      => $this->served,
 				'servedLabel' => __( 'Served', 'hcaptcha-for-forms-and-more' ),
 				'unit'        => $this->unit,
@@ -342,15 +343,14 @@ class FormsPage extends ListPageBase {
 
 		$ids   = $args['ids'] ?? [];
 		$dates = $args['dates'] ?? [];
-		$dates = $dates ?: Events::get_default_dates();
-		$dates = Events::prepare_gmt_dates( $dates );
 
-		$conditions = [];
-		$values     = [];
-
-		if ( ! $ids ) {
+		if ( ! $ids || ! $this->is_valid_period( $dates ) ) {
 			return '';
 		}
+
+		$dates      = Events::prepare_gmt_dates( $dates );
+		$conditions = [];
+		$values     = [];
 
 		foreach ( $ids as $item ) {
 			$conditions[] = '(source = %s AND form_id = %s)';
@@ -368,5 +368,27 @@ class FormsPage extends ListPageBase {
 			$where_clause,
 			...$prepare_values
 		);
+	}
+
+	/**
+	 * Require an explicit day or ordered date range before modifying events.
+	 *
+	 * @param string[] $dates Applied report dates.
+	 * @return bool
+	 */
+	private function is_valid_period( array $dates ): bool {
+		if ( ! $dates || count( $dates ) > 2 || array_values( $dates ) !== $dates ) {
+			return false;
+		}
+
+		foreach ( $dates as $date ) {
+			$parsed = date_create_immutable_from_format( '!Y-m-d', $date );
+
+			if ( ! $parsed || $parsed->format( 'Y-m-d' ) !== $date ) {
+				return false;
+			}
+		}
+
+		return ! isset( $dates[1] ) || $dates[0] <= $dates[1];
 	}
 }

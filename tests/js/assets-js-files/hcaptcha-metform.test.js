@@ -1,12 +1,17 @@
 // noinspection JSUnresolvedReference
 
 import $ from 'jquery';
+import HCaptchaCustomElement from '../../../src/js/hcaptcha/hcaptcha-custom-element.js';
 
 global.jQuery = $;
 global.$ = $;
 
 describe( 'hCaptcha MetForm', () => {
 	let helperMock;
+
+	beforeAll( () => {
+		window.customElements.define( 'h-captcha', HCaptchaCustomElement );
+	} );
 
 	function loadMetForm() {
 		jest.resetModules();
@@ -29,7 +34,7 @@ describe( 'hCaptcha MetForm', () => {
 			<div class="mf-form-wrapper" data-form-id="123">
 				<form class="metform-form-content">
 					<div class="hcaptcha-metform-placeholder">
-						<h-captcha class="h-captcha"></h-captcha><input name="hcaptcha_metform_nonce">
+						<h-captcha classname="h-captcha hcaptcha-api-delayed"></h-captcha><input name="hcaptcha_metform_nonce">
 					</div>
 				</form>
 			</div>
@@ -52,14 +57,21 @@ describe( 'hCaptcha MetForm', () => {
 		jest.restoreAllMocks();
 	} );
 
-	test( 'renders and binds hCaptcha on initialization and after MetForm renders', () => {
+	test( 'binds each React widget once with its classes restored, including on remount', () => {
 		expect( helperMock.installFetchEvents ).toHaveBeenCalledTimes( 1 );
 		expect( document.querySelectorAll( '.hcaptcha-metform-placeholder h-captcha' ) ).toHaveLength( 1 );
 		expect( document.querySelector( '.hcaptcha-metform-placeholder' ).hasAttribute( 'data-hcaptcha-html' ) ).toBe( false );
 		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
+		const widget = document.querySelector( '.hcaptcha-metform-placeholder h-captcha' );
+		expect( widget.className ).toBe( 'h-captcha hcaptcha-api-delayed' );
+		expect( window.hCaptchaBindEvents ).toHaveBeenCalledWith( widget );
 
 		$( '.metform-form-content' ).trigger( 'metform/after_form_load' );
+		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
 
+		widget.outerHTML = '<h-captcha classname="h-captcha"></h-captcha>';
+		$( '.metform-form-content' ).trigger( 'metform/after_form_load' );
+		expect( document.querySelectorAll( '.mf-form-wrapper .h-captcha' ) ).toHaveLength( 1 );
 		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 2 );
 	} );
 

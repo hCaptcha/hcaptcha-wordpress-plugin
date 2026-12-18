@@ -41,8 +41,18 @@ const addHCaptchaData = ( body ) => {
 
 	const forms = [ ...document.querySelectorAll( formSelector ) ];
 	const formId = body.get( 'form_id' );
-	const form = forms.find( ( item ) => item.dataset.brzFormId === formId ) ??
-		( ! formId && forms.length === 1 ? forms[ 0 ] : null );
+	const candidates = ( formId ? forms.filter( ( item ) => item.dataset.brzFormId === formId ) : forms )
+		.filter( ( item ) => item.querySelector( '.h-captcha:not(.hcaptcha-widget-id)' ) );
+	const submittedWidgetId = fields.find( ( field ) => field?.name === 'hcaptcha-widget-id' )?.value;
+	let form;
+	if ( submittedWidgetId ) {
+		form = candidates.find( ( item ) => item.querySelector( '[name="hcaptcha-widget-id"]' )?.value === submittedWidgetId );
+	} else {
+		const activeForm = candidates[ 0 ]?.ownerDocument.activeElement?.closest( formSelector );
+		const currentForm = window.hCaptcha?.currentForm?.formElement;
+		form = [ activeForm, currentForm ].find( ( item ) => candidates.includes( item ) ) ??
+			( candidates.length === 1 ? candidates[ 0 ] : null );
+	}
 
 	if ( ! form?.querySelector( '.h-captcha:not(.hcaptcha-widget-id)' ) ) {
 		return;
