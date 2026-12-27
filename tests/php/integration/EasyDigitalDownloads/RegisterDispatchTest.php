@@ -319,7 +319,10 @@ class RegisterDispatchTest extends HCaptchaPluginWPTestCase {
 
 				self::assertContains( $args['body']['response'], [ 'outer-response', 'inner-response' ] );
 
-				return [ 'body' => wp_json_encode( [ 'success' => true ] ) ];
+				return [
+					'response' => [ 'code' => 200 ],
+					'body'     => wp_json_encode( [ 'success' => true ] ),
+				];
 			},
 			11,
 			3

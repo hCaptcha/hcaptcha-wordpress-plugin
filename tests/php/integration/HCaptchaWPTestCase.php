@@ -300,11 +300,12 @@ HTML;
 	 *
 	 * @param string          $hcaptcha_response hCaptcha response.
 	 * @param array|bool|null $result            Desired result or siteverify response.
+	 * @param int|null        $status            HTTP status code.
 	 *
 	 * @noinspection PhpMissingParamTypeInspection
 	 * @noinspection PhpVariableIsUsedOnlyInClosureInspection
 	 */
-	protected function prepare_verify_request( string $hcaptcha_response, $result = true ): void {
+	protected function prepare_verify_request( string $hcaptcha_response, $result = true, ?int $status = 200 ): void {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing
 		if ( ! isset( $_POST['h-captcha-response'] ) ) {
 			$_POST[ HCAPTCHA_NONCE ]     = wp_create_nonce( HCAPTCHA_ACTION );
@@ -353,7 +354,7 @@ HTML;
 
 		add_filter(
 			'pre_http_request',
-			static function ( $preempt, $parsed_args, $url ) use ( $hcaptcha_secret_key, $hcaptcha_site_key, $hcaptcha_response, $raw_response, $ip ) {
+			static function ( $preempt, $parsed_args, $url ) use ( $hcaptcha_secret_key, $hcaptcha_site_key, $hcaptcha_response, $raw_response, $ip, $status ) {
 				$expected_url  =
 					'https://api.hcaptcha.com/siteverify';
 				$expected_body = [
@@ -365,7 +366,8 @@ HTML;
 
 				if ( $expected_url === $url && $expected_body === $parsed_args['body'] ) {
 					return [
-						'body' => $raw_response,
+						'response' => [ 'code' => $status ],
+						'body'     => $raw_response,
 					];
 				}
 

@@ -163,6 +163,8 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		);
 
 		$elementor->documents->switch_to_document( $document );
+		// MetForm 4.4.1+ hides field widgets outside the current form post.
+		$elementor->db->switch_to_post( $form_id );
 		$level = ob_get_level();
 
 		try {
@@ -174,6 +176,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 				ob_end_clean();
 			}
 
+			$elementor->db->restore_current_post();
 			$elementor->documents->restore_document();
 		}
 
