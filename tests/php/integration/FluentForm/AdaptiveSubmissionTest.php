@@ -297,7 +297,8 @@ class AdaptiveSubmissionTest extends HCaptchaPluginWPTestCase {
 				static function ( $preempt, $args, $url ) {
 					return 'https://api.hcaptcha.com/siteverify' === $url
 						? [
-							'body' => wp_json_encode(
+							'response' => [ 'code' => 200 ],
+							'body'     => wp_json_encode(
 								[
 									'success'     => false,
 									'error-codes' => [ 'invalid-input-response' ],

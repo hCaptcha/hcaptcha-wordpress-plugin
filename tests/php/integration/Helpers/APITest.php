@@ -488,7 +488,8 @@ class APITest extends HCaptchaWPTestCase {
 			self::assertSame( $local_ip, $parsed_args['body']['remoteip'] ?? null );
 
 			return [
-				'body' => wp_json_encode(
+				'response' => [ 'code' => 200 ],
+				'body'     => wp_json_encode(
 					[
 						'success' => true,
 					]
@@ -788,26 +789,61 @@ class APITest extends HCaptchaWPTestCase {
 	}
 
 	/**
-	 * Test verify_request() not verified.
+	 * Reject unusable responses without caching a successful verification.
+	 *
+	 * @param int|null        $status HTTP status code.
+	 * @param array|bool|null $body   Siteverify response.
+	 *
+	 * @dataProvider dp_test_verify_request_not_verified
 	 */
-	public function test_verify_request_not_verified(): void {
-		$hcaptcha_response = 'some response';
+	public function test_verify_request_not_verified( ?int $status, $body ): void {
+		$this->prepare_verify_request( 'token', $body, $status );
 
-		$this->prepare_verify_request( $hcaptcha_response, false );
-
-		self::assertSame( 'The hCaptcha is invalid.', API::verify_request( $hcaptcha_response ) );
+		self::assertSame( hcap_get_error_messages()['fail'], API::verify_request( 'token' ) );
+		self::assertFalse( API::get_siteverify_response()['success'] ?? false );
 	}
 
 	/**
-	 * Test verify_request() not verified with an empty body.
+	 * Data provider for test_verify_request_not_verified().
+	 *
+	 * @return array
 	 */
-	public function test_verify_request_not_verified_empty_body(): void {
-		$hcaptcha_response = 'some response';
-
-		$this->prepare_verify_request( $hcaptcha_response, null );
-
-		self::assertSame( 'The hCaptcha is invalid.', API::verify_request( $hcaptcha_response ) );
+	public function dp_test_verify_request_not_verified(): array {
+		return [
+			'rejected'        => [ 200, false ],
+			'empty body'      => [ 200, null ],
+			'missing status'  => [ null, true ],
+			'redirect'        => [ 302, true ],
+			'server error'    => [ 503, true ],
+			'missing success' => [ 200, [ 'error-codes' => [ 'bad-request' ] ] ],
+			'string success'  => [ 200, [ 'success' => 'false' ] ],
+			'integer success' => [ 200, [ 'success' => 1 ] ],
+			'string codes'    => [
+				200,
+				[
+					'success'     => false,
+					'error-codes' => 'bad-request',
+				],
+			],
+		];
 	}
+
+	/**
+	 * Only normalized string codes are used for messages and cached error codes.
+	 */
+	public function test_verify_request_normalizes_error_codes(): void {
+		$this->prepare_verify_request(
+			'token',
+			[
+				'success'     => false,
+				'error-codes' => [ [], null, true, ' bad-request ' ],
+			]
+		);
+
+		self::assertSame( hcap_get_error_message( 'bad-request' ), API::verify_request( 'token' ) );
+		self::assertSame( [ 'bad-request' ], API::get_siteverify_response()['error-codes'] );
+	}
+
 	/**
 	 * Test verify_post_data().
 	 */

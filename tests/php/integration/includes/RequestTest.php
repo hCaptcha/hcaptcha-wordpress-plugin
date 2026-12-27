@@ -359,6 +359,7 @@ class RequestTest extends HCaptchaWPTestCase {
 	 */
 	public function test_hcap_get_error_message(): void {
 		self::assertSame( '', hcap_get_error_message( 'wrong-error-code' ) );
+		self::assertSame( '', hcap_get_error_message( [ [], null, true, 1 ] ) );
 		self::assertSame(
 			'hCaptcha error: The request is invalid or malformed.',
 			hcap_get_error_message( 'bad-request' )

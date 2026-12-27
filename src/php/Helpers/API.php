@@ -618,24 +618,24 @@ class API {
 			return self::verification_outcome( $result, $error_codes );
 		}
 
-		$raw_body = wp_remote_retrieve_body( $raw_response );
-
 		$fail_message = hcap_get_error_messages()['fail'];
+		$status       = $raw_response['response']['code'] ?? null;
 
-		if ( empty( $raw_body ) ) {
-			// Verification request failed.
-			$result      = $fail_message;
-			$error_codes = [ 'fail' ];
-
-			return self::verification_outcome( $result, $error_codes );
+		if ( ! is_int( $status ) || $status < 200 || $status >= 300 ) {
+			return self::verification_outcome( $fail_message, [ 'fail' ] );
 		}
 
-		$body                = Utils::json_decode_arr( $raw_body );
+		$raw_body = wp_remote_retrieve_body( $raw_response );
+		$body     = is_string( $raw_body ) ? Utils::json_decode_arr( $raw_body ) : [];
+
+		if ( ! is_bool( $body['success'] ?? null ) ) {
+			return self::verification_outcome( $fail_message, [ 'fail' ] );
+		}
+
 		$siteverify_response = self::normalize_siteverify_response( $body );
 
-		if ( ! isset( $body['success'] ) || true !== (bool) $body['success'] ) {
-			// Verification request is not verified.
-			$error_codes        = $body['error-codes'] ?? [];
+		if ( ! $siteverify_response['success'] ) {
+			$error_codes        = $siteverify_response['error-codes'];
 			$hcap_error_message = hcap_get_error_message( $error_codes );
 			$result             = $hcap_error_message ?: $fail_message;
 			$error_codes        = $hcap_error_message ? $error_codes : [ 'fail' ];
@@ -656,7 +656,7 @@ class API {
 	 */
 	private static function normalize_siteverify_response( array $body ): array {
 		return [
-			'success'      => isset( $body['success'] ) && true === (bool) $body['success'],
+			'success'      => $body['success'],
 			'challenge_ts' => is_scalar( $body['challenge_ts'] ?? null )
 				? sanitize_text_field( (string) $body['challenge_ts'] )
 				: '',
@@ -677,7 +677,7 @@ class API {
 	 */
 	private static function sanitize_siteverify_array( $value ): array {
 		$value = is_array( $value ) ? $value : [];
-		$value = array_filter( $value, 'is_scalar' );
+		$value = array_filter( $value, 'is_string' );
 
 		return array_values( array_map( 'sanitize_text_field', $value ) );
 	}

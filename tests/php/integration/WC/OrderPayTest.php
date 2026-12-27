@@ -140,7 +140,10 @@ class OrderPayTest extends WooCommerceTestCase {
 				++$calls;
 
 				// The token is single-use: siteverify accepts it only the first time.
-				return [ 'body' => wp_json_encode( [ 'success' => 1 === $calls ] ) ];
+				return [
+					'response' => [ 'code' => 200 ],
+					'body'     => wp_json_encode( [ 'success' => 1 === $calls ] ),
+				];
 			},
 			PHP_INT_MAX,
 			3

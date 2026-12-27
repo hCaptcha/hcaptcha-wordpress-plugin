@@ -87,7 +87,8 @@ class FormIdentityVerificationTest extends HCaptchaWPTestCase {
 				$this->remote_requests[] = $parsed_args['body'];
 
 				return [
-					'body' => wp_json_encode(
+					'response' => [ 'code' => 200 ],
+					'body'     => wp_json_encode(
 						[
 							'success'  => true,
 							'hostname' => 'test.test',

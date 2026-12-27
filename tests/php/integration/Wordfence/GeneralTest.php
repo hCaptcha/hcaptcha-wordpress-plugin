@@ -482,7 +482,10 @@ class GeneralTest extends HCaptchaPluginWPTestCase {
 			static function ( $result, $args, $url ) use ( &$calls ) {
 				if ( hcaptcha()->get_verify_url() === $url ) {
 					++$calls;
-					return [ 'body' => wp_json_encode( [ 'success' => 1 === $calls ] ) ];
+					return [
+						'response' => [ 'code' => 200 ],
+						'body'     => wp_json_encode( [ 'success' => 1 === $calls ] ),
+					];
 				}
 				return $result;
 			},

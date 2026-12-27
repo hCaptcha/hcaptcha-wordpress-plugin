@@ -279,7 +279,10 @@ class FormTest extends HCaptchaWPTestCase {
 			static function () use ( &$remote_requests ): array {
 				++$remote_requests;
 
-				return [ 'body' => wp_json_encode( [ 'success' => false ] ) ];
+				return [
+					'response' => [ 'code' => 200 ],
+					'body'     => wp_json_encode( [ 'success' => false ] ),
+				];
 			},
 			PHP_INT_MAX
 		);

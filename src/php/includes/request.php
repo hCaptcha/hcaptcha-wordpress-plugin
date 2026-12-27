@@ -231,7 +231,7 @@ function hcap_get_error_message( $error_codes ): string {
 	$message_arr = [];
 
 	foreach ( $error_codes as $error_code ) {
-		if ( array_key_exists( $error_code, $errors ) ) {
+		if ( is_string( $error_code ) && array_key_exists( $error_code, $errors ) ) {
 			$message_arr[] = $errors[ $error_code ];
 		}
 	}
