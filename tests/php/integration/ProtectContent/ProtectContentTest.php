@@ -2672,6 +2672,38 @@ HTML;
 		self::assertSame( 2, $query->max_num_pages );
 	}
 
+	/** Filters on the candidate IDs can start another search that still needs protection. */
+	public function test_search_candidate_filters(): void {
+		$public = $this->factory()->post->create( [ 'post_title' => 'Outerneedle' ] );
+		$hidden = $this->factory()->post->create( [ 'post_title' => 'Innerneedle' ] );
+		$this->configure_protected_urls( get_permalink( $hidden ) );
+		$subject = new ProtectContent();
+		$subject->init();
+
+		$nested = null;
+		add_filter(
+			'posts_where',
+			static function ( $where, WP_Query $query ) use ( &$nested ) {
+				if ( 'ids' === $query->get( 'fields' ) && 'Outerneedle' === $query->get( 's' ) ) {
+					$nested = ( new WP_Query(
+						[
+							's'      => 'Innerneedle',
+							'fields' => 'ids',
+						]
+					) )->posts;
+				}
+
+				return $where;
+			},
+			10,
+			2
+		);
+
+		$query = new WP_Query( [ 's' => 'Outerneedle' ] );
+		self::assertSame( [ $public ], wp_list_pluck( $query->posts, 'ID' ) );
+		self::assertSame( [], $nested );
+	}
+
 	/**
 	 * Users find by a search on the site everything they can open: other post types, and posts they can edit.
 	 */
@@ -2804,17 +2836,22 @@ HTML;
 			$this->configure_protected_urls( get_permalink( $id ) );
 			$subject = new ProtectContent();
 			$subject->init();
-			$subject->build_index();
 			$request = new WP_REST_Request( 'GET', '/wc/store/v1/products' );
 			$subject->protect_store_request( null, $request, $request->get_route() );
-			$query = new WP_Query(
-				[
-					'post_type' => 'product',
-					'fields'    => 'ids',
-				]
-			);
-			self::assertSame( [ $public ], $query->posts );
-			self::assertSame( 1, $query->found_posts );
+			foreach ( [ false, true ] as $indexed ) {
+				if ( $indexed ) {
+					$subject->build_index();
+				}
+				$query = new WP_Query(
+					[
+						'post_type' => 'product',
+						'fields'    => 'ids',
+					]
+				);
+				self::assertSame( [ $public ], $query->posts );
+				self::assertSame( 1, $query->found_posts );
+			}
+
 			$item     = [
 				'id'          => $id,
 				'description' => 'Protected body',

@@ -144,6 +144,13 @@ class ProtectContent {
 	private array $protected_posts = [];
 
 	/**
+	 * All registered visibility filters must recognize the same candidate lookup.
+	 *
+	 * @var WP_Query|null
+	 */
+	private static ?WP_Query $access_query = null;
+
+	/**
 	 * Store API product requests in progress, keyed by request ID for nested REST calls.
 	 *
 	 * @var array<int,bool>
@@ -875,7 +882,15 @@ class ProtectContent {
 				'ignore_sticky_posts' => true,
 			]
 		);
-		$ids    = array_unique( array_slice( ( new WP_Query( $probe ) )->posts, 0, $limit ) );
+
+		// Skip our visibility SQL only for this lookup. Other filters may start their own queries.
+		$previous           = self::$access_query;
+		self::$access_query = new WP_Query();
+		try {
+			$ids = array_unique( array_slice( self::$access_query->query( $probe ), 0, $limit ) );
+		} finally {
+			self::$access_query = $previous;
+		}
 
 		if ( $ids ) {
 			_prime_post_caches( $ids, true, false );
@@ -2526,10 +2541,9 @@ class ProtectContent {
 
 		if ( ! $this->is_index_ready() ) {
 			$this->schedule_index();
-			// Limit work until the background rebuild finishes. Avoid re-entering listing filters.
-			$args['suppress_filters'] = true;
-			$args['posts_per_page']   = self::REST_LIMIT;
-			$visible                  = $this->filter_by_post_access( $args );
+			// Limit work until the background rebuild finishes.
+			$args['posts_per_page'] = self::REST_LIMIT;
+			$visible                = $this->filter_by_post_access( $args );
 
 			return $column . ' IN (' . DB::prepare_in( $visible['post__in'], '%d' ) . ')';
 		}
@@ -2543,9 +2557,8 @@ class ProtectContent {
 		);
 
 		if ( $this->can_edit_some_posts( (array) $args['post_type'] ) ) {
-			$args['suppress_filters'] = true;
-			$allowed                  = $this->filter_by_post_access( $args );
-			$condition               .= ' OR ' . $column . ' IN (' . DB::prepare_in( $allowed['post__in'], '%d' ) . ')';
+			$allowed    = $this->filter_by_post_access( $args );
+			$condition .= ' OR ' . $column . ' IN (' . DB::prepare_in( $allowed['post__in'], '%d' ) . ')';
 		}
 
 		return $condition;
@@ -2602,6 +2615,10 @@ class ProtectContent {
 	 */
 	public function protect_search( $where, WP_Query $query ): string {
 		global $wpdb;
+
+		if ( $query === self::$access_query ) {
+			return (string) $where;
+		}
 
 		$where     = (string) $where;
 		$is_search = $query->is_search() && $this->is_listing_query( $query ) && ! $query->get( 'hcap_rest_collection' );
@@ -2728,7 +2745,11 @@ class ProtectContent {
 
 		$where = (string) $where;
 
-		if ( ( ! $this->collection_filters && ! in_array( true, $this->store_requests, true ) ) || 'ids' !== $query->get( 'fields' ) ) {
+		if ( $query === self::$access_query || 'ids' !== $query->get( 'fields' ) ) {
+			return $where;
+		}
+
+		if ( ! $this->collection_filters && ! in_array( true, $this->store_requests, true ) ) {
 			return $where;
 		}
 
