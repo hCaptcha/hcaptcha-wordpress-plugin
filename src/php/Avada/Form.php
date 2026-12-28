@@ -294,7 +294,8 @@ class Form {
 			preg_match_all( '/' . $regex . '/s', $source, $matches, PREG_SET_ORDER );
 			foreach ( $matches as $match ) {
 				$attrs = shortcode_parse_atts( $match[3] );
-				$id    = (int) apply_filters( 'wpml_object_id', $attrs['id'] ?? 0, 'fusion_element', true );
+				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WPML filter.
+				$id = (int) apply_filters( 'wpml_object_id', $attrs['id'] ?? 0, 'fusion_element', true );
 				if ( ! $id || isset( $seen[ $id ] ) || '[' === $match[1] ) {
 					continue;
 				}

@@ -153,7 +153,8 @@ class Form {
 	public function verify( $error_code, \HTML_Forms\Form $form, array $data ): string {
 		$error_code = (string) $error_code;
 
-		$emails  = [];
+		$emails = [];
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- HTML Forms filter.
 		$ignored = (array) apply_filters( 'hf_ignored_field_names', [] );
 		$values  = array_filter(
 			$data,

@@ -71,6 +71,7 @@ class Login extends LoginBase {
 		);
 
 		/** This action is documented in wp-includes/pluggable.php. */
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress core action.
 		do_action( 'wp_login_failed', is_string( $login ) ? $login : '', new WP_Error( 'invalid_hcaptcha', $error_message, 400 ) );
 	}
 }

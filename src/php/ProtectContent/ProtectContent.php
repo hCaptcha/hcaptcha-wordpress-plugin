@@ -1387,6 +1387,7 @@ class ProtectContent {
 	 */
 	private function forbid_caching(): void {
 		if ( ! defined( 'DONOTCACHEPAGE' ) ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Page cache plugins check this exact constant.
 			define( 'DONOTCACHEPAGE', true );
 		}
 
@@ -3351,6 +3352,7 @@ class ProtectContent {
 			'add_args'  => bbp_get_view_all_for_object( 'edit_others_topics', absint( $query->get( 'post_parent' ) ) ) ? [ 'view' => 'all' ] : false,
 		];
 
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- bbPress filter.
 		return (string) bbp_paginate_links( apply_filters( 'bbp_topic_pagination', $args ) );
 	}
 

@@ -208,6 +208,7 @@ class Register {
 			return '';
 		}
 
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Profile Builder filter.
 		$email = apply_filters( 'wppb_before_processing_email_from_forms', wp_unslash( (string) $global_request['email'] ) );
 
 		return is_scalar( $email ) ? sanitize_text_field( trim( (string) $email ) ) : '';

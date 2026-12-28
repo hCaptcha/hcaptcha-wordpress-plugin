@@ -278,7 +278,7 @@ class AtomicForm {
 
 			// Elementor gets the elements of a Component, which are stored in its own document, with this filter.
 			$inner_elements = (array) apply_filters(
-				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores
+				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Elementor filter.
 				'elementor/utils/find_element_recursive/inner_elements',
 				$element['elements'] ?? [],
 				$element

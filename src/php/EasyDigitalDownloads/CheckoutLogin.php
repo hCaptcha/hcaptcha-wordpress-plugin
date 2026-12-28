@@ -96,6 +96,7 @@ trait CheckoutLogin {
 		if ( function_exists( 'edd_redirect' ) && doing_action( 'edd_purchase' ) ) {
 			edd_redirect( wp_get_referer() ?: edd_get_checkout_uri() );
 		} elseif ( function_exists( 'edd_die' ) ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Easy Digital Downloads action.
 			do_action( 'edd_ajax_checkout_errors' );
 			edd_die();
 		}

@@ -1269,9 +1269,18 @@ class Migrations {
 	private function is_form_id_expanded( string $table_name ): bool {
 		global $wpdb;
 
-		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		$type = (string) $wpdb->get_var( "SHOW COLUMNS FROM $table_name WHERE Field = 'form_id'", 1 );
-		// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Read the current schema before and after the ALTER TABLE.
+		$type = (string) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT COLUMN_TYPE
+					FROM INFORMATION_SCHEMA.COLUMNS
+					WHERE table_schema = DATABASE()
+						AND table_name = %s
+						AND column_name = 'form_id'",
+				$table_name
+			)
+		);
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 
 		return ! preg_match( '/^varchar\((\d+)\)$/i', $type, $matches ) || (int) $matches[1] >= Events::FORM_ID_LENGTH;
 	}
