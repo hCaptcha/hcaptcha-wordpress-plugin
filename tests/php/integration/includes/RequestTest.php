@@ -18,6 +18,19 @@ use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
 class RequestTest extends HCaptchaWPTestCase {
 
 	/**
+	 * Only an unambiguous for parameter of the final element supplies an address.
+	 */
+	public function test_forwarded_parameters(): void {
+		self::assertSame( '7.7.7.7', hcap_get_forwarded_for( 'host="name;for=wrong,other"; FoR=7.7.7.7' ) );
+		self::assertSame( '7.7.7.8', hcap_get_forwarded_for( 'for=7.7.7.7, host="a\";for=wrong";for="7.7.7.8"' ) );
+		self::assertSame( '', hcap_get_forwarded_for( 'for=7.7.7.7, proto=https' ) );
+		self::assertSame( '', hcap_get_forwarded_for( 'for=7.7.7.7;for=7.7.7.8' ) );
+		self::assertSame( '7.7.7.7', hcap_get_forwarded_for( 'for=7.7.7.7;host="name, other"' ) );
+		self::assertNull( hcap_get_forwarded_for( 'host="unfinished;for=wrong' ) );
+		self::assertNull( hcap_get_forwarded_for( 'for=7.7.7.8, 7.7.7.7' ) );
+	}
+
+	/**
 	 * Tear down the test.
 	 */
 	public function tearDown(): void {
@@ -214,6 +227,30 @@ class RequestTest extends HCaptchaWPTestCase {
 				[ 'HTTP_FORWARDED' ],
 				'7.7.7.27',
 			],
+			'text before Forwarded'    => [
+				[
+					'HTTP_FORWARDED' => 'unknown,, for=7.7.7.26',
+					'REMOTE_ADDR'    => '7.7.7.29',
+				],
+				[ 'HTTP_FORWARDED' ],
+				'7.7.7.26',
+			],
+			'quote before Forwarded'   => [
+				[
+					'HTTP_FORWARDED' => 'for=7.7.7.26;host="name, for="[2001:4860:4860::8844]"',
+					'REMOTE_ADDR'    => '7.7.7.29',
+				],
+				[ 'HTTP_FORWARDED' ],
+				'2001:4860:4860::8844',
+			],
+			'Forwarded address only'   => [
+				[
+					'HTTP_FORWARDED' => 'for=7.7.7.26, 7.7.7.27',
+					'REMOTE_ADDR'    => '7.7.7.29',
+				],
+				[ 'HTTP_FORWARDED' ],
+				'7.7.7.27',
+			],
 			'RFC 7239 IPv6'            => [
 				[ 'HTTP_FORWARDED' => 'for="[2001:4860:4860::8888]:4711"' ],
 				[ 'HTTP_FORWARDED' ],
@@ -375,6 +412,23 @@ class RequestTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Test that hcap_check_site_config() reaches a private address of own backend.
+	 *
+	 * @return void
+	 */
+	public function test_hcap_check_site_config_reaches_private_host(): void {
+		add_filter(
+			'hcap_verify_host',
+			static function () {
+				return '10.1.2.3';
+			}
+		);
+
+		// WordPress has accepted the URL, and WP_HTTP_BLOCK_EXTERNAL has stopped the request in the test environment.
+		self::assertStringStartsWith( 'User has blocked requests through HTTP', hcap_check_site_config()['error'] );
+	}
+
+	/**
 	 * Test hcap_check_site_config.
 	 *
 	 * @return void
@@ -387,6 +441,7 @@ class RequestTest extends HCaptchaWPTestCase {
 			static function ( $value, $parsed_args, $url ) use ( &$request_count, &$result ) {
 				if ( false !== strpos( $url, 'hcaptcha.com' ) ) {
 					++$request_count;
+					self::assertSame( 0, $parsed_args['redirection'] );
 
 					return null === $result ? [] : [ 'body' => wp_json_encode( $result ) ];
 				}

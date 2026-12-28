@@ -49,6 +49,8 @@ class MigrationWizardTest extends HCaptchaTestCase {
 		$settings = Mockery::mock( Settings::class )->makePartial();
 
 		$main->shouldReceive( 'settings' )->andReturn( $settings );
+		$settings->shouldReceive( 'get' )->with( 'site_key' )->andReturn( 'site' );
+		$settings->shouldReceive( 'get' )->with( 'secret_key' )->andReturn( 'secret' );
 		$settings->shouldReceive( 'get_raw_settings' )
 			->with()
 			->once()
@@ -74,6 +76,7 @@ class MigrationWizardTest extends HCaptchaTestCase {
 				Mockery::on(
 					static function ( $state ) {
 						return isset( $state['scan_timestamp'], $state['scan_data'] ) &&
+							! isset( $state['scan_data']['has_keys'] ) &&
 							[ 'wp_login' ] === $state['scan_data']['already_enabled'];
 					}
 				),
@@ -82,6 +85,7 @@ class MigrationWizardTest extends HCaptchaTestCase {
 
 		$data = $subject->scan();
 
+		self::assertTrue( $data['has_keys'] );
 		self::assertSame( [ 'wp_login' ], $data['already_enabled'] );
 		self::assertSame( 1, $data['total'] );
 	}
@@ -95,8 +99,7 @@ class MigrationWizardTest extends HCaptchaTestCase {
 		$settings = Mockery::mock( Settings::class )->makePartial();
 		$settings->shouldReceive( 'get' )->with( 'site_key' )->once()->andReturn( 'site-key' );
 		$settings->shouldReceive( 'get' )->with( 'secret_key' )->once()->andReturn( 'secret-key' );
-		$settings->shouldReceive( 'get' )->with( 'wp_status' )->once()->andReturn( [] );
-		$settings->shouldReceive( 'set' )->with( 'wp_status', [ 'login' ] )->once()->andReturn( true );
+		$settings->shouldReceive( 'refresh_settings' )->withNoArgs()->once();
 
 		$main = Mockery::mock( Main::class )->makePartial();
 		$main->shouldReceive( 'settings' )->twice()->andReturn( $settings );
@@ -135,15 +138,13 @@ class MigrationWizardTest extends HCaptchaTestCase {
 
 		$subject = new MigrationWizard();
 
-		$result = $subject->apply(
-			[
-				[
-					'surface'               => 'wp_login',
-					'hcaptcha_option_key'   => 'wp_status',
-					'hcaptcha_option_value' => 'login',
-				],
-			]
-		);
+		// Two providers can both report the same setting.
+		$surface = [
+			'surface'               => 'wp_login',
+			'hcaptcha_option_key'   => 'wp_status',
+			'hcaptcha_option_value' => 'login',
+		];
+		$result  = $subject->apply( [ $surface, $surface ] );
 
 		self::assertSame(
 			[

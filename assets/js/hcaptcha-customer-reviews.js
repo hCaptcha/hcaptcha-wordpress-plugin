@@ -1,6 +1,7 @@
 /* global jQuery, hCaptchaBindEvents */
 
 import { helper } from './hcaptcha-helper.js';
+import { protectUpload } from './hcaptcha-upload.js';
 
 const customerReviews = window.hCaptchaCustomerReviews || ( function( document, window, $ ) {
 	/**
@@ -16,7 +17,7 @@ const customerReviews = window.hCaptchaCustomerReviews || ( function( document, 
 				( formSelector, forInteraction ) => {
 					const reviews = forInteraction ? ', div#review_form' : ', div#tab-reviews, div#tab-cr_qna';
 
-					return formSelector + reviews + ', div.cr-qna-list-inl-answ, div.cr-qna-new-q-form';
+					return formSelector + reviews + ', div.cr-review-form-wrap, div.cr-qna-list-inl-answ, div.cr-qna-new-q-form';
 				},
 			);
 
@@ -31,12 +32,31 @@ const customerReviews = window.hCaptchaCustomerReviews || ( function( document, 
 			$( app.ready );
 		},
 
+		bindPendingWidgets() {
+			if ( ! window.hcaptcha?.render ) {
+				return;
+			}
+
+			const containers = '.cr-review-form-wrap, .cr-qna-list-inl-answ, .cr-qna-new-q-form, #tab-reviews, #tab-cr_qna';
+			document.querySelectorAll( '.h-captcha:not(.hcaptcha-widget-id)' ).forEach( ( widget ) => {
+				const container = widget.closest( containers );
+				if ( container && ! container.dataset.hCaptchaId && ! window.hCaptchaGetWidgetId?.( widget ) ) {
+					hCaptchaBindEvents( widget );
+				}
+			} );
+		},
+
 		ready() {
+			// A visibility trigger can finish SDK startup before the selector filters above are installed.
+			app.bindPendingWidgets();
+
 			$( document ).on( 'ajaxComplete', app.ajaxComplete );
+
+			// A page-wide rebind on tab changes would discard responses in other forms.
+			$( document ).on( 'click', '#tab-title-reviews a, #tab-title-cr_qna a', app.bindPendingWidgets );
 
 			$( document ).on(
 				'click',
-				'#tab-title-reviews a, #tab-title-cr_qna a, ' +
 				'button.cr-review-form-continue.cr-review-form-error, ' +
 				'button.cr-qna-ask-button',
 				function() {
@@ -44,8 +64,18 @@ const customerReviews = window.hCaptchaCustomerReviews || ( function( document, 
 				},
 			);
 
-			$.ajaxPrefilter( function( options ) {
+			$.ajaxPrefilter( function( options, original, request ) {
 				const data = options.data ?? '';
+
+				if ( data instanceof FormData && [ 'cr_upload_media', 'cr_upload_local_images_frontend' ].includes( data.get( 'action' ) ) ) {
+					const root = options.context?.closest?.( '.cr-review-form-wrap' ) ||
+						document.querySelector( '#cr_review_image' )?.form || document.querySelector( '#review_form' );
+					const nonce = root?.querySelector( '[name="hcaptcha_customer_reviews_nonce"], [name="hcaptcha_comment_nonce"], [name="hcaptcha_blocksy_product_review_nonce"]' );
+					if ( nonce ) {
+						protectUpload( options, request, root, nonce.name );
+					}
+					return;
+				}
 
 				if ( typeof data !== 'string' ) {
 					return;
@@ -58,14 +88,22 @@ const customerReviews = window.hCaptchaCustomerReviews || ( function( document, 
 
 				switch ( action ) {
 					case 'cr_submit_review':
-						$node = $( '#review_form' );
-						$fstNode = $( '#tab-reviews' );
+						$node = $( options.context ).closest( '.cr-review-form-wrap' );
+						$fstNode = $node;
+						if ( ! $node.length ) {
+							$node = $( '#review_form' );
+							$fstNode = $( '#tab-reviews' );
+						}
 						break;
 					case 'cr_new_qna':
 						const questionID = urlParams.get( 'questionID' );
 
-						$node = questionID ? $( `[data-question="${ questionID }"]` ) : $( '#cr_qna' );
-						$fstNode = $( '#tab-cr_qna' );
+						$node = $( options.context ).closest( '.cr-qna-new-q-form, .cr-qna-list-inl-answ' );
+						$fstNode = $node;
+						if ( ! $node.length ) {
+							$node = questionID ? $( `[data-question="${ questionID }"]` ) : $( '#cr_qna' );
+							$fstNode = $( '#tab-cr_qna' );
+						}
 						break;
 					default:
 						return;
@@ -100,6 +138,17 @@ const customerReviews = window.hCaptchaCustomerReviews || ( function( document, 
 		 */
 		ajaxComplete( event, xhr, settings ) {
 			const action = helper.getAction( settings, 'action' );
+			if ( action === 'cr_show_more_qna' ) {
+				const template = document.getElementById( 'hcaptcha-cr-answer' );
+				if ( template ) {
+					document.querySelectorAll( '.cr-qna-list-inl-answ' ).forEach( ( form ) => {
+						if ( ! form.querySelector( '.hcaptcha-widget-id, h-captcha' ) ) {
+							form.querySelector( '.cr-review-form-buttons' )?.before( template.content.cloneNode( true ) );
+						}
+					} );
+				}
+				return;
+			}
 
 			if ( ! [ 'cr_submit_review', 'cr_new_qna' ].includes( action ) ) {
 				return;

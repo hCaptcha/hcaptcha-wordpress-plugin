@@ -125,6 +125,7 @@ class FormsPageTest extends HCaptchaTestCase {
 		WP_Mock::userFunction( 'hcaptcha' )->with()->andReturn( $main );
 		WP_Mock::userFunction( 'get_plugins' )->with()->andReturn( [] );
 		WP_Mock::userFunction( 'get_plugin_page_hook' )->with( $option_page, $parent_slug )->andReturn( $page_hook );
+		WP_Mock::userFunction( 'is_network_admin' )->with()->times( $times )->andReturn( false );
 
 		WP_Mock::userFunction( 'set_screen_options' )->with()->times( $times );
 
@@ -160,7 +161,6 @@ class FormsPageTest extends HCaptchaTestCase {
 		$language_code  = 'en';
 		$times          = $allowed ? 1 : 0;
 		$nonce          = 'some nonce';
-		$transient      = 'some message';
 
 		$subject = Mockery::mock( FormsPage::class )->makePartial();
 		$subject->shouldAllowMockingProtectedMethods();
@@ -168,7 +168,6 @@ class FormsPageTest extends HCaptchaTestCase {
 		$this->set_protected_property( $subject, 'allowed', $allowed );
 		$this->set_protected_property( $subject, 'served', $served );
 		$this->set_protected_property( $subject, 'unit', $unit );
-		$subject->shouldReceive( 'get_clean_transient' )->andReturn( $transient );
 
 		FunctionMocker::replace(
 			'constant',
@@ -248,7 +247,7 @@ class FormsPageTest extends HCaptchaTestCase {
 			->with(
 				ListPageBase::HANDLE,
 				$plugin_url . "/assets/js/settings-list-page-base$min_suffix.js",
-				[ ListPageBase::FLATPICKR_HANDLE ],
+				[ 'jquery', ListPageBase::FLATPICKR_HANDLE ],
 				$plugin_version,
 				true
 			)
@@ -259,11 +258,13 @@ class FormsPageTest extends HCaptchaTestCase {
 				ListPageBase::HANDLE,
 				ListPageBase::OBJECT,
 				[
-					'noAction'  => 'Please select a bulk action.',
-					'noItems'   => 'Please select at least one item to perform this action on.',
-					'DoingBulk' => 'Doing bulk action...',
-					'delimiter' => ListPageBase::TIMESPAN_DELIMITER,
-					'locale'    => $language_code,
+					'noAction'   => 'Please select a bulk action.',
+					'noItems'    => 'Please select at least one item to perform this action on.',
+					'DoingBulk'  => 'Doing bulk action...',
+					'bulkError'  => 'The bulk action result is unknown. Refresh the page to check the selected items.',
+					'delimiter'  => ListPageBase::TIMESPAN_DELIMITER,
+					'locale'     => $language_code,
+					'columnPage' => '',
 				]
 			)
 			->times( $times );
@@ -272,7 +273,7 @@ class FormsPageTest extends HCaptchaTestCase {
 			->with(
 				FormsPage::HANDLE,
 				$plugin_url . "/assets/js/forms$min_suffix.js",
-				[ 'chart', 'chart-adapter-date-fns' ],
+				[ 'chart', 'chart-adapter-date-fns', ListPageBase::HANDLE ],
 				$plugin_version,
 				true
 			)
@@ -286,7 +287,6 @@ class FormsPageTest extends HCaptchaTestCase {
 					'ajaxUrl'     => 'admin-ajax.php',
 					'bulkAction'  => FormsPage::BULK_ACTION,
 					'bulkNonce'   => $nonce,
-					'bulkMessage' => $transient,
 					'missingDate' => 'Please apply a date filter before performing a bulk action.',
 					'served'      => $served,
 					'servedLabel' => __( 'Served', 'hcaptcha-for-forms-and-more' ),
@@ -449,11 +449,9 @@ class FormsPageTest extends HCaptchaTestCase {
 			}
 		);
 
-		WP_Mock::userFunction( 'get_option' )->with( 'gmt_offset' )->andReturn( $gmt_offset );
 		WP_Mock::userFunction( 'wp_date' )->andReturnUsing(
-			function ( $format, $timestamp ) use ( $gmt_offset ) {
-				// phpcs:ignore WordPress.DateTime.RestrictedFunctions.date_date
-				return date( $format, $timestamp + $gmt_offset * 3600 );
+			static function ( $format, $timestamp ) use ( $gmt_offset ) {
+				return gmdate( $format, $timestamp + $gmt_offset * 3600 );
 			}
 		);
 

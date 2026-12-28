@@ -41,6 +41,22 @@ abstract class LoginBase {
 	];
 
 	/**
+	 * Native wp-login.php actions that do not process the login form.
+	 */
+	private const NON_LOGIN_ACTIONS = [
+		'confirm_admin_email',
+		'postpass',
+		'logout',
+		'lostpassword',
+		'retrievepassword',
+		'resetpass',
+		'rp',
+		'register',
+		'checkemail',
+		'confirmaction',
+	];
+
+	/**
 	 * Legacy login attempts the data option name.
 	 */
 	public const LOGIN_DATA = 'hcaptcha_login_data';
@@ -76,6 +92,13 @@ abstract class LoginBase {
 	 * @var int
 	 */
 	private static int $last_wp_login_failed_action = 0;
+
+	/**
+	 * Result of the early signature check: the number of the wp_authenticate_user run and the error, if any.
+	 *
+	 * @var array{0: int, 1: WP_Error|null}
+	 */
+	private array $early_check = [ 0, null ];
 
 	/**
 	 * The hCaptcha was shown by the current class.
@@ -115,6 +138,7 @@ abstract class LoginBase {
 		add_action( 'hcap_signature', [ $this, 'display_signature' ] );
 		add_action( 'login_form', [ $this, 'display_signature' ], PHP_INT_MAX, 0 );
 		add_filter( 'login_form_middle', [ $this, 'add_signature' ], PHP_INT_MAX, 2 );
+		add_filter( 'wp_authenticate_user', [ $this, 'check_signature_early' ], 10, 2 );
 		add_filter( 'wp_authenticate_user', [ $this, 'check_signature' ], PHP_INT_MAX, 2 );
 		add_filter( 'authenticate', [ $this, 'hide_login_error' ], 100, 3 );
 		add_filter( 'hcap_auto_verify_unmatched_form', [ $this, 'defer_auto_verification' ], 10, 3 );
@@ -128,21 +152,25 @@ abstract class LoginBase {
 	/**
 	 * Register adaptive login counters for integrations with custom hooks.
 	 *
+	 * Count a failure before other handlers, as plugins with their own login page redirect and exit here.
+	 *
 	 * @return void
 	 */
 	protected function init_login_attempt_hooks(): void {
 		add_action( 'wp_login', [ $this, 'login' ], 10, 2 );
-		add_action( 'wp_login_failed', [ $this, 'login_failed' ] );
+		add_action( 'wp_login_failed', [ $this, 'login_failed' ], PHP_INT_MIN );
 	}
 
 	/**
 	 * Display signature.
 	 *
-	 * @param string $form_id Signed rendering context, independent of the login threshold.
+	 * @param string|mixed $form_id Signed rendering context, independent of the login threshold.
 	 *
 	 * @return void
 	 */
-	public function display_signature( string $form_id = 'login' ): void {
+	public function display_signature( $form_id = 'login' ): void {
+		$form_id = is_scalar( $form_id ) ? (string) $form_id : '';
+
 		$this->login_form_shown = true;
 		$form_id                = doing_action( 'login_form' ) && $this->is_wp_login_form() ? 'wp-login' : $form_id;
 
@@ -183,6 +211,7 @@ abstract class LoginBase {
 
 		if (
 			$login_path === $path &&
+			$this->is_authentication_action() &&
 			$widget_id &&
 			$id_info['valid'] &&
 			$this->get_expected_id() === $id_info['id'] &&
@@ -193,6 +222,19 @@ abstract class LoginBase {
 		}
 
 		return $registered_form;
+	}
+
+	/**
+	 * Only hand off requests that reach the WordPress authentication filters.
+	 */
+	private function is_authentication_action(): bool {
+		// phpcs:disable WordPress.Security.NonceVerification -- Only matching the core login dispatcher.
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Strict comparison must preserve the exact action.
+		$action = $_POST['action'] ?? $_GET['action'] ?? 'login';
+
+		return ! isset( $_GET['key'] ) && ! isset( $_GET['checkemail'] ) &&
+			in_array( $action, [ 'login', 'entered_recovery_mode' ], true );
+		// phpcs:enable WordPress.Security.NonceVerification
 	}
 
 	/**
@@ -266,6 +308,28 @@ abstract class LoginBase {
 	}
 
 	/**
+	 * Verify a login form before other plugins can respond to the password.
+	 *
+	 * A two-factor plugin checks the password in the same filter, sends a code and ends the request.
+	 * The check_signature() callback stays the last in the chain, so nobody can replace the error of this one.
+	 *
+	 * @param WP_User|WP_Error|mixed $user     WP_User or WP_Error object if a previous callback failed authentication.
+	 * @param string|mixed           $password Password to check against the user.
+	 *
+	 * @return WP_User|WP_Error|mixed
+	 */
+	public function check_signature_early( $user, $password ) {
+		if ( false === has_filter( 'wp_authenticate_user', [ $this, 'check_signature' ] ) ) {
+			return $user;
+		}
+
+		$result            = $this->check_signature( $user, (string) $password );
+		$this->early_check = [ did_filter( 'wp_authenticate_user' ), $result === $user ? null : $result ];
+
+		return $result;
+	}
+
+	/**
 	 * Verify a login form.
 	 *
 	 * @param WP_User|WP_Error $user     WP_User or WP_Error object if a previous callback failed authentication.
@@ -275,6 +339,13 @@ abstract class LoginBase {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function check_signature( $user, string $password ) {
+		[ $run, $error ] = $this->early_check;
+
+		// The early callback has already checked this run.
+		if ( doing_filter( 'wp_authenticate_user' ) && did_filter( 'wp_authenticate_user' ) === $run ) {
+			return $error ?? $user;
+		}
+
 		if ( ! $this->is_wp_login_form() || ! $this->is_login_enabled() ) {
 			return $user;
 		}
@@ -356,22 +427,8 @@ abstract class LoginBase {
 			return $user;
 		}
 
-		$codes         = $user->get_error_codes();
-		$messages      = $user->get_error_messages();
-		$hcap_messages = hcap_get_error_messages();
-
-		foreach ( $codes as $i => $code ) {
-			if ( ! ( array_key_exists( $code, $hcap_messages ) && $hcap_messages[ $code ] === $messages[ $i ] ) ) {
-				// Remove all non-hCaptcha messages.
-				$user->remove( $code );
-			}
-		}
-
-		if ( ! $user->has_errors() ) {
-			$user->add( 'login_error', __( 'Login failed.', 'hcaptcha-for-forms-and-more' ) );
-		}
-
-		return $user;
+		// WordPress only checks the login signature for accounts it can resolve.
+		return new WP_Error( 'login_error', __( 'Login failed.', 'hcaptcha-for-forms-and-more' ) );
 	}
 
 	/**
@@ -384,7 +441,7 @@ abstract class LoginBase {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function login( string $user_login, WP_User $user ): void {
-		$this->login_attempts->reset( $this->ip, $this->login_attempts_reset_token );
+		$this->login_attempts->reset_for_login( $this->ip, $this->login_attempts_reset_token, $this->get_account_name( $user_login ) );
 	}
 
 	/**
@@ -419,7 +476,30 @@ abstract class LoginBase {
 			return;
 		}
 
-		$this->login_attempts->increment( $this->ip, time(), $this->get_login_interval() );
+		$this->login_attempts->increment( $this->ip, time(), $this->get_login_interval(), $this->get_account_name( $username ) );
+	}
+
+	/**
+	 * Get one name for an account, which a visitor can enter as a username or as an email address.
+	 *
+	 * @param string $name Username or email address.
+	 *
+	 * @return string Username, or the name itself when there is no such account. Empty when it belongs to two accounts.
+	 */
+	private function get_account_name( string $name ): string {
+		$accounts = array_filter(
+			[
+				get_user_by( 'login', $name ),
+				is_email( $name ) ? get_user_by( 'email', $name ) : false,
+			]
+		);
+		$names    = array_unique( wp_list_pluck( $accounts, 'user_login' ) );
+
+		if ( count( $names ) > 1 ) {
+			return '';
+		}
+
+		return (string) ( reset( $names ) ?: $name );
 	}
 
 	/**
@@ -456,14 +536,27 @@ abstract class LoginBase {
 	/**
 	 * Whether we process the native WP login form created in wp-login.php.
 	 *
+	 * WordPress also accepts any action with a handler on the login_form_{$action} hook, and then processes
+	 * the login form as usual. So, look for the native actions that lead elsewhere, not for the login action.
+	 *
 	 * @return bool
 	 */
-	protected function is_wp_login_form(): bool {
-		return (
-			did_action( 'login_init' ) &&
-			( did_action( 'login_form_login' ) || did_action( 'login_form_entered_recovery_mode' ) ) &&
-			did_filter( 'login_link_separator' )
-		);
+	public function is_wp_login_form(): bool {
+		if ( ! did_action( 'login_init' ) || ! did_filter( 'login_link_separator' ) ) {
+			return false;
+		}
+
+		if ( did_action( 'login_form_login' ) || did_action( 'login_form_entered_recovery_mode' ) ) {
+			return true;
+		}
+
+		foreach ( self::NON_LOGIN_ACTIONS as $action ) {
+			if ( did_action( 'login_form_' . $action ) ) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	/**
@@ -487,7 +580,16 @@ abstract class LoginBase {
 	 * Whether this login integration will render hCaptcha for the visitor.
 	 */
 	public function will_show_hcaptcha(): bool {
-		return $this->is_login_limit_exceeded();
+		return $this->is_login_enabled() && $this->is_login_limit_exceeded();
+	}
+
+	/**
+	 * Whether the submitted form is signed for a login page that is deliberately left without protection.
+	 *
+	 * The wp-login.php page carries such a signature when only another login form is protected.
+	 */
+	public function is_signed_for_unprotected_page(): bool {
+		return ! $this->get_login_signature()[1];
 	}
 
 	/**

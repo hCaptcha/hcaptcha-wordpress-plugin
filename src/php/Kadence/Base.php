@@ -15,11 +15,18 @@ use HCaptcha\Helpers\Request;
 class Base {
 
 	/**
-	 * Whether a form had any captcha (ReCaptcha, Turnstile, hCaptcha).
+	 * Whether the current form had any captcha (ReCaptcha, Turnstile, hCaptcha).
 	 *
 	 * @var bool
 	 */
 	protected bool $has_captcha = false;
+
+	/**
+	 * Whether an earlier form on the page had any captcha.
+	 *
+	 * @var bool
+	 */
+	protected bool $had_captcha = false;
 
 	/**
 	 * Add hooks.
@@ -49,7 +56,7 @@ class Base {
 	 * @return void
 	 */
 	public function dequeue_kadence_captcha_api(): void {
-		if ( ! $this->has_captcha ) {
+		if ( ! $this->has_captcha && ! $this->had_captcha ) {
 			return;
 		}
 

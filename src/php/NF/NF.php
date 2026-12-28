@@ -9,6 +9,7 @@ namespace HCaptcha\NF;
 
 use HCaptcha\DelayedScript\DelayedScript;
 use HCaptcha\Helpers\HCaptcha;
+use HCaptcha\Helpers\Request;
 use HCaptcha\Helpers\Utils;
 use HCaptcha\Main;
 
@@ -39,11 +40,30 @@ class NF implements Base {
 	private const OBJECT = 'HCaptchaAdminNFObject';
 
 	/**
+	 * Native challenges replaced by the embedded hCaptcha field.
+	 */
+	private const NATIVE_FIELDS = [ 'recaptcha', 'recaptcha_v3', 'turnstile' ];
+
+	/**
+	 * Whether the current draft contains our embedded field.
+	 *
+	 * @var bool
+	 */
+	private bool $preview_has_hcaptcha = false;
+
+	/**
 	 * Form id.
 	 *
 	 * @var int
 	 */
 	protected int $form_id = 0;
+
+	/**
+	 * Saved hCaptcha field presence by form ID for this request.
+	 *
+	 * @var bool[]
+	 */
+	private array $has_hcaptcha = [];
 
 	/**
 	 * Templates dir.
@@ -58,6 +78,13 @@ class NF implements Base {
 	 * @var boolean
 	 */
 	private bool $form_shown = false;
+
+	/**
+	 * IDs of the forms shown with the embedded field.
+	 *
+	 * @var int[]
+	 */
+	private array $shown_forms = [];
 
 	/**
 	 * Whether a native Ninja Forms hCaptcha field was shown.
@@ -102,11 +129,19 @@ class NF implements Base {
 		add_filter( 'ninja_forms_register_fields', [ $this, 'register_fields' ] );
 		add_filter( 'ninja_forms_field_template_file_paths', [ $this, 'template_file_paths' ] );
 		add_action( 'nf_get_form_id', [ $this, 'set_form_id' ] );
+		add_action( 'wp_ajax_nf_fu_upload', [ $this, 'verify_upload' ], 0 );
+		add_action( 'wp_ajax_nopriv_nf_fu_upload', [ $this, 'verify_upload' ], 0 );
 		add_filter( "ninja_forms_localize_field_$name", [ $this, 'localize_field' ] );
 		add_filter( "ninja_forms_localize_field_{$name}_preview", [ $this, 'localize_field' ] );
 		add_filter( 'ninja_forms_localize_field_hcaptcha', [ $this, 'mark_native_field' ] );
 		add_filter( 'ninja_forms_localize_field_hcaptcha_preview', [ $this, 'mark_native_field' ] );
 		add_filter( 'ninja_forms_display_fields', [ $this, 'remove_other_captcha_fields' ], 20 );
+		add_filter( 'ninja_forms_display_before_fields', [ $this, 'prepare_preview' ], 10, 3 );
+
+		foreach ( self::NATIVE_FIELDS as $type ) {
+			add_filter( 'ninja_forms_preview_display_type_' . $type, [ $this, 'show_native_preview_field' ] );
+		}
+
 		add_filter( 'ninja_forms_submit_data', [ $this, 'set_submission_form_id' ] );
 		add_filter( 'ninja_forms_pre_validate_field_settings', [ $this, 'skip_other_captcha_validation' ] );
 		add_filter( 'ninja_forms_run_action_type_recaptcha', [ $this, 'allow_other_captcha_action' ] );
@@ -120,6 +155,80 @@ class NF implements Base {
 	}
 
 	/**
+	 * Bind uploads to the saved form and its file field before Ninja Forms handles the file.
+	 *
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	public function verify_upload(): void {
+		$form_id   = absint( Request::filter_input( INPUT_POST, 'form_id' ) );
+		$field_id  = absint( Request::filter_input( INPUT_POST, 'field_id' ) );
+		$matched   = false;
+		$protected = false;
+
+		foreach ( Ninja_Forms()->form( $form_id )->get_fields() as $field ) {
+			$type      = $field->get_setting( 'type' );
+			$protected = $protected || Base::NAME === $type;
+
+			if ( (int) $field->get_id() === $field_id ) {
+				// The ID of a file field in a repeatable fieldset starts with the ID of the fieldset.
+				$types   = 'repeater' === $type ? array_column( (array) $field->get_setting( 'fields' ), 'type' ) : [ $type ];
+				$matched = in_array( 'file_upload', $types, true );
+			}
+		}
+
+		if ( ! $matched ) {
+			$this->refuse_upload( hcap_get_error_messages()['bad-signature'] );
+
+			return;
+		}
+
+		if ( ! $protected ) {
+			return;
+		}
+
+		$entry = [
+			'expected_id' => $this->get_expected_id( $form_id ),
+			'keep_fst'    => true,
+		];
+		$error = UploadGrant::verify( $entry, $field_id );
+
+		if ( null !== $error ) {
+			$this->refuse_upload( $error );
+		}
+	}
+
+	/**
+	 * Refuse a file in the format of Ninja Forms, which shows the error under the field.
+	 *
+	 * @param string $error Error message.
+	 *
+	 * @return void
+	 */
+	private function refuse_upload( string $error ): void {
+		wp_send_json(
+			[
+				'data'   => [],
+				'errors' => [ $error ],
+				'debug'  => [],
+			]
+		);
+	}
+
+	/**
+	 * Get expected hCaptcha widget id.
+	 *
+	 * @param int $form_id Form id.
+	 *
+	 * @return array
+	 */
+	private function get_expected_id( int $form_id ): array {
+		return [
+			'source'  => HCaptcha::get_class_source( __CLASS__ ),
+			'form_id' => $form_id,
+		];
+	}
+
+	/**
 	 * Hide native reCAPTCHA fields from protected Ninja Forms.
 	 *
 	 * @param array|mixed $fields Localized form fields.
@@ -130,24 +239,66 @@ class NF implements Base {
 			return $fields;
 		}
 
-		$has_hcaptcha = $this->has_field_type( $fields, [ Base::NAME ] );
-
-		if ( ! $has_hcaptcha ) {
-			$this->native_recaptcha_needed = $this->native_recaptcha_needed || $this->has_field_type( $fields, [ 'recaptcha', 'recaptcha_v3' ] );
-			$this->native_turnstile_needed = $this->native_turnstile_needed || $this->has_field_type( $fields, [ 'turnstile' ] );
-
+		if ( ! $this->replace_native_fields( $fields ) ) {
 			return $fields;
 		}
 
 		foreach ( $fields as $key => $field ) {
 			$type = $field['settings']['type'] ?? $field['type'] ?? '';
 
-			if ( in_array( $type, [ 'recaptcha', 'recaptcha_v3', 'turnstile' ], true ) ) {
+			if ( in_array( $type, self::NATIVE_FIELDS, true ) ) {
 				unset( $fields[ $key ] );
 			}
 		}
 
 		return array_values( $fields );
+	}
+
+	/**
+	 * Ninja Forms previews bypass ninja_forms_display_fields and process one field at a time.
+	 *
+	 * @param string|mixed $content Output before the fields.
+	 * @param int|string   $form_id Form ID.
+	 * @param bool         $preview Whether Ninja Forms is displaying a draft.
+	 *
+	 * @return mixed
+	 */
+	public function prepare_preview( $content, $form_id, bool $preview = false ) {
+		if ( $preview ) {
+			$form   = get_user_option( 'nf_form_preview_' . $form_id );
+			$fields = $form['fields'] ?? [];
+
+			$this->preview_has_hcaptcha = is_array( $fields ) && $this->replace_native_fields( $fields );
+		}
+
+		return $content;
+	}
+
+	/**
+	 * Respect the visibility chosen by other preview filters.
+	 *
+	 * @param bool|mixed $display Whether to display the native field.
+	 *
+	 * @return bool
+	 */
+	public function show_native_preview_field( $display ): bool {
+		return $display && ! $this->preview_has_hcaptcha;
+	}
+
+	/**
+	 * Keep scripts needed by other forms when replacing native challenges.
+	 *
+	 * @param array $fields Form fields.
+	 */
+	private function replace_native_fields( array $fields ): bool {
+		if ( $this->has_field_type( $fields, [ Base::NAME ] ) ) {
+			return true;
+		}
+
+		$this->native_recaptcha_needed = $this->native_recaptcha_needed || $this->has_field_type( $fields, [ 'recaptcha', 'recaptcha_v3' ] );
+		$this->native_turnstile_needed = $this->native_turnstile_needed || $this->has_field_type( $fields, [ 'turnstile' ] );
+
+		return false;
 	}
 
 	/**
@@ -189,8 +340,8 @@ class NF implements Base {
 	public function skip_other_captcha_validation( $field ) {
 		if (
 			is_array( $field ) &&
-			$this->form_has_hcaptcha_field() &&
-			in_array( $field['type'] ?? '', [ 'recaptcha', 'recaptcha_v3', 'turnstile' ], true )
+			in_array( $field['type'] ?? '', self::NATIVE_FIELDS, true ) &&
+			$this->form_has_hcaptcha_field()
 		) {
 			$field['type'] = 'hcap-disabled-native-captcha';
 		}
@@ -229,13 +380,24 @@ class NF implements Base {
 			return false;
 		}
 
-		foreach ( Ninja_Forms()->form( $this->form_id )->get_fields() as $field ) {
+		$form_id = $this->form_id;
+
+		if ( isset( $this->has_hcaptcha[ $form_id ] ) ) {
+			return $this->has_hcaptcha[ $form_id ];
+		}
+
+		$found = false;
+
+		foreach ( Ninja_Forms()->form( $form_id )->get_fields() as $field ) {
 			if ( Base::NAME === $field->get_setting( 'type' ) ) {
-				return true;
+				$found = true;
+				break;
 			}
 		}
 
-		return false;
+		$this->has_hcaptcha[ $form_id ] = $found;
+
+		return $found;
 	}
 
 	/**
@@ -369,11 +531,13 @@ class NF implements Base {
 	/**
 	 * Get form id.
 	 *
-	 * @param int $form_id Form id.
+	 * @param int|mixed $form_id Form id.
 	 *
 	 * @return void
 	 */
-	public function set_form_id( int $form_id ): void {
+	public function set_form_id( $form_id ): void {
+		$form_id = (int) $form_id;
+
 		$this->form_id = $form_id;
 	}
 
@@ -390,7 +554,8 @@ class NF implements Base {
 		$field['settings']['hcaptcha'] = $this->get_hcaptcha( $field['id'] );
 
 		// Mark hCaptcha as shown in any case. Needed on the preview page.
-		$this->form_shown = true;
+		$this->form_shown    = true;
+		$this->shown_forms[] = $this->form_id;
 
 		return $field;
 	}
@@ -419,14 +584,7 @@ class NF implements Base {
 		$hcaptcha_id = uniqid( 'hcaptcha-nf-', true );
 
 		// Nonce is checked by Ninja forms.
-		$args = [
-			'id' => [
-				'source'  => HCaptcha::get_class_source( __CLASS__ ),
-				'form_id' => $this->form_id,
-			],
-		];
-
-		$hcaptcha = HCaptcha::form( $args );
+		$hcaptcha = HCaptcha::form( [ 'id' => $this->get_expected_id( $this->form_id ) ] );
 
 		return str_replace(
 			'<h-captcha',
@@ -443,6 +601,11 @@ class NF implements Base {
 	public function nf_captcha_script(): void {
 		if ( ! $this->form_shown ) {
 			return;
+		}
+
+		if ( has_action( 'wp_ajax_nopriv_nf_fu_get_new_nonce' ) ) {
+			HCaptcha::enqueue_form_upload();
+			$this->print_upload_templates();
 		}
 
 		$min = hcap_min_suffix();
@@ -468,6 +631,23 @@ class NF implements Base {
 		if ( ! $this->native_form_shown ) {
 			// Ninja Forms enqueues its hCaptcha script on preview pages without a native field.
 			wp_dequeue_script( 'nf-hcaptcha' );
+		}
+	}
+
+	/**
+	 * Print hCaptcha for the files of each form.
+	 *
+	 * The Multi-Part add-on keeps only the current part of a form on the page. The hCaptcha field can be in another one.
+	 *
+	 * @return void
+	 */
+	private function print_upload_templates(): void {
+		foreach ( array_unique( $this->shown_forms ) as $form_id ) {
+			// A file needs a timing token as old as the page.
+			$template = HCaptcha::form( [ 'id' => $this->get_expected_id( $form_id ) ] ) . '<input type="hidden" name="hcap_fst_token">';
+
+			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+			echo '<div id="hcaptcha-nf-upload-' . $form_id . '" style="display: none;">' . "\n$template\n</div>\n";
 		}
 	}
 

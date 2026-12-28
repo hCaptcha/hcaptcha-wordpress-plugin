@@ -222,7 +222,7 @@ class CommandsTest extends HCaptchaWPTestCase {
 	public function test_import_reports_invalid_json(): void {
 		$file = $this->create_temp_file( '{invalid json' );
 
-		json_decode( '{invalid json' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_decode_json_decode -- Set decoder error state for CLI validation.
+		json_decode( '{}' );
 
 		$this->expectException( WPCLIExitException::class );
 		$this->expectExceptionMessage( 'Invalid JSON.' );
@@ -257,6 +257,7 @@ class CommandsTest extends HCaptchaWPTestCase {
 		);
 
 		$file = $this->create_json_file( $payload );
+		json_decode( '' );
 
 		( new Commands() )->import(
 			[ $file ],
@@ -279,6 +280,22 @@ class CommandsTest extends HCaptchaWPTestCase {
 		self::assertSame( 'normal', $saved['size'] ?? '' );
 		self::assertSame( 'old-site', $saved['site_key'] ?? '' );
 		self::assertSame( 'old-secret', $saved['secret_key'] ?? '' );
+	}
+
+	/**
+	 * Older exports stored the MaxMind license beside ordinary settings.
+	 */
+	public function test_import_dry_run_counts_legacy_keys_separately(): void {
+		$payload                            = $this->build_export_payload( [ 'theme' => 'dark' ], false );
+		$payload['settings']['maxmind_key'] = 'legacy-license';
+		$file                               = $this->create_json_file( $payload );
+
+		( new Commands() )->import( [ $file ], [ 'dry-run' => true ] );
+
+		self::assertSame(
+			[ 'Dry run completed. Detected 1 settings fields. Keys present: yes. Keys would be applied: no.' ],
+			WP_CLI::$success_messages
+		);
 	}
 
 	/**

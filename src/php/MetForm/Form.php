@@ -79,10 +79,32 @@ class Form {
 	 */
 	private function init_hooks(): void {
 		add_filter( 'elementor/widget/render_content', [ $this, 'add_hcaptcha' ], 10, 2 );
+		add_filter( 'do_shortcode_tag', [ $this, 'builder_shortcode' ], 10, 2 );
 		add_filter( 'option_metform_option__settings', [ $this, 'mask_other_captcha_settings' ] );
 		add_filter( 'rest_request_before_callbacks', [ $this, 'capture_form_id' ], 10, 3 );
 		add_filter( 'mf_after_validation_check', [ $this, 'verify' ] );
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
+	}
+
+	/**
+	 * Native builder documents bypass Elementor's widget renderer.
+	 *
+	 * @param mixed  $output Rendered shortcode.
+	 * @param string $tag    Shortcode name.
+	 *
+	 * @return mixed
+	 */
+	public function builder_shortcode( $output, string $tag ) {
+		if ( 'metform' !== $tag || ! is_string( $output ) || false !== strpos( $output, self::NONCE ) ) {
+			return $output;
+		}
+
+		$submit = strpos( $output, '<button type="submit" class="mfb-button"' );
+		if ( false === $submit || ! preg_match( '/data-metform-form="(\d+)"/', $output, $matches ) ) {
+			return $output;
+		}
+
+		return substr_replace( $output, $this->widget_html( (int) $matches[1] ), $submit, 0 );
 	}
 
 	/**
@@ -108,12 +130,23 @@ class Form {
 			return $content;
 		}
 
+		return $this->widget_html( $this->get_form_id() ) . $content;
+	}
+
+	/**
+	 * Generate the field for either MetForm renderer.
+	 *
+	 * @param int $form_id Form post ID.
+	 *
+	 * @return string
+	 */
+	private function widget_html( int $form_id ): string {
 		$args = [
 			'action' => self::ACTION,
 			'name'   => self::NONCE,
 			'id'     => [
 				'source'  => HCaptcha::get_class_source( __CLASS__ ),
-				'form_id' => $this->get_form_id(),
+				'form_id' => $form_id,
 			],
 		];
 
@@ -124,11 +157,7 @@ class Form {
 			HCaptcha::form( $args )
 		);
 
-		return sprintf(
-			'<div class="hcaptcha-metform-placeholder">%1$s</div>' . "\n" . '%2$s',
-			$hcaptcha,
-			$content
-		);
+		return '<div class="hcaptcha-metform-placeholder">' . $hcaptcha . "</div>\n";
 	}
 
 	/**
@@ -266,11 +295,7 @@ class Form {
 			$type       = (string) ( $field['widgetType'] ?? '' );
 
 			if ( 'mf-email' === $type && array_key_exists( $field_name, $form_data ) ) {
-				$email = EntryData::sanitize_value( $form_data[ $field_name ] );
-
-				if ( is_string( $email ) && '' !== $email ) {
-					$emails[] = $email;
-				}
+				$this->add_recipients( $emails, $form_data[ $field_name ] );
 			}
 
 			$value = $this->get_field_value( $form_data, $field_name, $field );
@@ -389,5 +414,21 @@ class Form {
 		return $document && method_exists( $document, 'get_main_id' )
 			? (int) $document->get_main_id()
 			: 0;
+	}
+
+	/**
+	 * Include each recipient accepted by wp_mail() for an email field.
+	 *
+	 * @param array $emails Policy mailboxes.
+	 * @param mixed $value  Submitted field value.
+	 */
+	private function add_recipients( array &$emails, $value ): void {
+		$values = (array) EntryData::sanitize_value( $value );
+
+		foreach ( array_filter( $values, 'is_string' ) as $address ) {
+			foreach ( explode( ',', $address ) as $recipient ) {
+				$emails[] = preg_match( '/<([^<>]+)>/', $recipient, $match ) ? $match[1] : trim( $recipient );
+			}
+		}
 	}
 }

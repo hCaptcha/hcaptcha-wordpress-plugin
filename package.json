@@ -5,7 +5,7 @@
     "dev": "webpack --mode development",
     "prod": "webpack --env production --mode production",
     "watch": "webpack --mode development --watch",
-    "lint": "npx eslint \"eslint.config.cjs\" \"webpack.config.js\" \"src/js/**/*.js\" \"assets/js/*.js\" \"tests/js/**/*.js\"",
+    "lint": "npx eslint \"eslint.config.cjs\" \"webpack.config.js\" \"src/js/**/*.js\" \"assets/js/**/*.js\" \"tests/js/**/*.js\"",
     "clear": "rm -rf ./node_modules && rm -rf ./yarn.lock",
     "test": "jest"
   },
@@ -20,7 +20,8 @@
       "<rootDir>/tests/js/setupTests.js"
     ],
     "testPathIgnorePatterns": [
-      "/node_modules/"
+      "/node_modules/",
+      "<rootDir>/build/"
     ],
     "transform": {
       "\\.[tj]sx?$": [
@@ -69,10 +70,12 @@
     "cross-spawn": "^7.1.2",
     "css-what": "^8.1.0",
     "deepmerge": "^4.3.1",
+    "domutils": "^4.1.2",
     "fast-uri": "^3.1.9",
     "flatted": "^3.4.2",
     "glob@npm:^10.4.1": "^14.0.6",
     "glob@npm:^13.0.6": "^14.0.6",
+    "jest-environment-jsdom@npm:30.5.2/jsdom": "27.4.0",
     "js-yaml": "^4.3.0",
     "micromatch": "^4.0.8",
     "minimatch@npm:^3": "^3.1.5",
@@ -80,12 +83,14 @@
     "minimatch@npm:^10.2.4": "^11.0.12",
     "minimatch@npm:^10.2.6": "^11.0.12",
     "nanoid": "^6.0.1",
+    "parse5": "^8.1.1",
     "picomatch@npm:^2": "^2.3.14",
     "picomatch@npm:^4": "^4.0.5",
     "postcss": "^8.5.25",
     "qs": "^6.15.3",
     "serialize-javascript": "^7.1.4",
     "svgo": "^4.1.0",
+    "svgo@npm:4.1.0/css-select": "7.0.0",
     "tar": "^8.1.7",
     "terser": "^5.51.4",
     "undici": "^7.30.1"

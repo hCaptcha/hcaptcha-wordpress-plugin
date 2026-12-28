@@ -41,11 +41,11 @@ class Form {
 	private const HANDLE = 'hcaptcha-spectra';
 
 	/**
-	 * Whether form has reCaptcha field.
+	 * Whether any Spectra block on this page requested hCaptcha.
 	 *
 	 * @var bool
 	 */
-	protected bool $has_recaptcha_field = false;
+	protected bool $has_hcaptcha_field = false;
 
 	/**
 	 * Form constructor.
@@ -98,16 +98,17 @@ class Form {
 			'id'     => $this->get_expected_id( $block['attrs']['block_id'] ?? 0 ),
 		];
 
-		$this->has_recaptcha_field = false;
-
-		if ( false !== strpos( $block_content, 'uagb-forms-recaptcha' ) ) {
-			$this->has_recaptcha_field = true;
-
-			// Do not replace reCaptcha.
+		if ( $this->has_native_provider( $block['attrs'] ?? [] ) ) {
 			return $block_content;
 		}
 
 		$search = '<div class="uagb-forms-main-submit-button-wrap';
+
+		if ( false === strpos( $block_content, $search ) ) {
+			return $block_content;
+		}
+
+		$this->has_hcaptcha_field = true;
 
 		return (string) str_replace(
 			$search,
@@ -168,7 +169,7 @@ class Form {
 	}
 
 	/**
-	 * Filter the print hCaptcha scripts status and return true if no reCaptcha is in the form.
+	 * Request scripts for protected forms without overriding other integrations.
 	 *
 	 * @param bool|mixed $status Print scripts status.
 	 *
@@ -176,7 +177,7 @@ class Form {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function print_hcaptcha_scripts( $status ): bool {
-		return ! $this->has_recaptcha_field;
+		return $status || $this->has_hcaptcha_field;
 	}
 
 	/**
@@ -222,26 +223,32 @@ class Form {
 	 * @return bool
 	 */
 	protected function has_recaptcha(): bool {
-		// Spectra checks nonce.
-		// phpcs:disable WordPress.Security.NonceVerification.Missing
-		$post_id  = isset( $_POST['post_id'] ) ? sanitize_text_field( wp_unslash( $_POST['post_id'] ) ) : '';
-		$block_id = isset( $_POST['block_id'] ) ? sanitize_text_field( wp_unslash( $_POST['block_id'] ) ) : '';
-		// phpcs:enable WordPress.Security.NonceVerification.Missing
+		$post_id  = $this->get_post_id();
+		$block_id = Request::filter_input( INPUT_POST, 'block_id' );
 
-		$post_content = get_post_field( 'post_content', sanitize_text_field( $post_id ) );
-
-		foreach ( parse_blocks( $post_content ) as $block ) {
-			if (
-				isset( $block['blockName'], $block['attrs']['block_id'] ) &&
-				'uagb/forms' === $block['blockName'] &&
-				$block_id === $block['attrs']['block_id'] &&
-				! empty( $block['attrs']['reCaptchaEnable'] )
-			) {
-				return true;
-			}
+		if ( ! $post_id || ! is_string( $block_id ) || '' === $block_id ) {
+			return false;
 		}
 
-		return false;
+		$post    = get_post( $post_id );
+		$content = $post && 'publish' === $post->post_status ? $post->post_content : '';
+		$form    = $this->get_native_form( parse_blocks( $content ), $block_id, $content );
+
+		return $this->has_native_provider( $form['attrs'] ?? [] );
+	}
+
+	/**
+	 * Spectra verifies only when both keys for the saved provider are configured.
+	 *
+	 * @param array $attrs Saved form attributes.
+	 */
+	private function has_native_provider( array $attrs ): bool {
+		$type = $attrs['reCaptchaType'] ?? 'v2';
+
+		return ! empty( $attrs['reCaptchaEnable'] ) &&
+			in_array( $type, [ 'v2', 'v3' ], true ) &&
+			! empty( get_option( 'uag_recaptcha_site_key_' . $type ) ) &&
+			! empty( get_option( 'uag_recaptcha_secret_key_' . $type ) );
 	}
 
 	/**
@@ -254,7 +261,7 @@ class Form {
 	 */
 	private function get_entry( array $form_data, ?array $native_form_data = null ): array {
 		$native_form_data = $native_form_data ?? $form_data;
-		$post_id          = (int) Request::filter_input( INPUT_POST, 'post_id' );
+		$post_id          = $this->get_post_id();
 		$block_id         = Request::filter_input( INPUT_POST, 'block_id' );
 		$post             = get_post( $post_id );
 
@@ -272,6 +279,14 @@ class Form {
 		$fields = $this->get_fields( $blocks, $post->post_content ?? '' );
 		$name   = [];
 		$emails = [];
+		$this->add_email(
+			$emails,
+			[
+				'label' => 'Email',
+				'type'  => 'email',
+			],
+			$native_form_data
+		);
 
 		foreach ( $fields as $field ) {
 			$label = $field['label'];
@@ -616,5 +631,15 @@ class Form {
 			'source'  => HCaptcha::get_class_source( __CLASS__ ),
 			'form_id' => $form_id,
 		];
+	}
+
+	/**
+	 * Match the raw post selector used by UAGB Forms.
+	 *
+	 * @return int
+	 */
+	private function get_post_id(): int {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Match UAGB before checking the form nonce.
+		return absint( $_POST['post_id'] ?? 0 );
 	}
 }

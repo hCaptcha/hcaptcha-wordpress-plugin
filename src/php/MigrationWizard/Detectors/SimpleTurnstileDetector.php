@@ -114,7 +114,7 @@ class SimpleTurnstileDetector extends AbstractDetector {
 							'turnstile',
 							$surface_id,
 							DetectionResult::CONFIDENCE_MEDIUM,
-							'Detected via individual toggle option.'
+							__( 'Detected via individual toggle option.', 'hcaptcha-for-forms-and-more' )
 						);
 					}
 				}

@@ -119,6 +119,7 @@ class MailPoetDetectorTest extends HCaptchaTestCase {
 	 */
 	public function test_detect_with_v2_keys(): void {
 		$captcha = [
+			'type'                   => 'recaptcha',
 			'recaptcha_site_token'   => 'test-site-key',
 			'recaptcha_secret_token' => 'test-secret-key',
 		];
@@ -146,6 +147,7 @@ class MailPoetDetectorTest extends HCaptchaTestCase {
 	 */
 	public function test_detect_with_invisible_keys(): void {
 		$captcha = [
+			'type'                             => 'recaptcha-invisible',
 			'recaptcha_site_token'             => '',
 			'recaptcha_secret_token'           => '',
 			'recaptcha_invisible_site_token'   => 'inv-site-key',
@@ -166,12 +168,13 @@ class MailPoetDetectorTest extends HCaptchaTestCase {
 	}
 
 	/**
-	 * Test detect prefers v2 keys when both are configured.
+	 * Test detect prefers the selected provider when several key pairs are saved.
 	 *
 	 * @return void
 	 */
-	public function test_detect_v2_takes_priority(): void {
+	public function test_detect_selected_provider(): void {
 		$captcha = [
+			'type'                             => 'recaptcha-invisible',
 			'recaptcha_site_token'             => 'v2-site-key',
 			'recaptcha_secret_token'           => 'v2-secret-key',
 			'recaptcha_invisible_site_token'   => 'inv-site-key',
@@ -185,7 +188,49 @@ class MailPoetDetectorTest extends HCaptchaTestCase {
 		$results  = $detector->detect();
 
 		self::assertCount( 1, $results );
-		self::assertStringContainsString( 'v2', $results[0]->to_array()['notes'] );
+		self::assertStringContainsString( 'invisible', $results[0]->to_array()['notes'] );
+	}
+
+	/**
+	 * Test that stale keys do not override the selected provider.
+	 *
+	 * @dataProvider provider_detect_with_stale_keys
+	 *
+	 * @param string|null $type     Selected CAPTCHA type.
+	 * @param string      $secret   Turnstile secret.
+	 * @param array       $expected Expected providers.
+	 */
+	public function test_detect_with_stale_keys( ?string $type, string $secret, array $expected ): void {
+		$captcha = [
+			'type'                   => $type,
+			'recaptcha_site_token'   => 'old-site',
+			'recaptcha_secret_token' => 'old-secret',
+			'turnstile_site_token'   => 'new-site',
+			'turnstile_secret_token' => $secret,
+		];
+
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+		$this->setup_wpdb( serialize( $captcha ) );
+
+		$results = ( new MailPoetDetector() )->detect();
+
+		self::assertSame( $expected, array_map( static fn( $result ) => $result->to_array()['provider'], $results ) );
+	}
+
+	/**
+	 * Data for stale MailPoet keys.
+	 *
+	 * @return array
+	 */
+	public static function provider_detect_with_stale_keys(): array {
+		return [
+			'Turnstile'  => [ 'turnstile', 'secret', [ 'turnstile' ] ],
+			'incomplete' => [ 'turnstile', ' ', [] ],
+			'built-in'   => [ 'built-in', 'secret', [] ],
+			'disabled'   => [ null, 'secret', [] ],
+			'empty'      => [ '', 'secret', [] ],
+			'v2'         => [ 'recaptcha', 'secret', [ 'recaptcha' ] ],
+		];
 	}
 
 	/**
@@ -195,6 +240,7 @@ class MailPoetDetectorTest extends HCaptchaTestCase {
 	 */
 	public function test_detect_empty_keys(): void {
 		$captcha = [
+			'type'                             => 'recaptcha',
 			'recaptcha_site_token'             => '',
 			'recaptcha_secret_token'           => '',
 			'recaptcha_invisible_site_token'   => '',
@@ -245,6 +291,7 @@ class MailPoetDetectorTest extends HCaptchaTestCase {
 	 */
 	public function test_detect_incomplete_v2_keys(): void {
 		$captcha = [
+			'type'                   => 'recaptcha',
 			'recaptcha_site_token'   => 'test-site-key',
 			'recaptcha_secret_token' => '',
 		];
@@ -265,6 +312,7 @@ class MailPoetDetectorTest extends HCaptchaTestCase {
 	 */
 	public function test_detect_whitespace_keys(): void {
 		$captcha = [
+			'type'                             => 'recaptcha-invisible',
 			'recaptcha_site_token'             => '  ',
 			'recaptcha_secret_token'           => '  ',
 			'recaptcha_invisible_site_token'   => "\t",

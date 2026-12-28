@@ -13,6 +13,8 @@ use WP_User;
 
 /** Protects the wpForo frontend login form. */
 class Login extends LoginBase {
+	use AuthForm;
+
 	/** Nonce action. */
 	protected const ACTION = 'hcaptcha_wpforo_login';
 

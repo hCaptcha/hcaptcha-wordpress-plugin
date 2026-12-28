@@ -8,7 +8,9 @@
 namespace HCaptcha\BBPress;
 
 use HCaptcha\Abstracts\FormOwnerBase;
+use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\HCaptcha;
+use WP_Error;
 
 /**
  * Class LostPassword.
@@ -34,6 +36,8 @@ class LostPassword extends FormOwnerBase {
 	 */
 	protected function init_hooks(): void {
 		$this->init_owner_hooks();
+
+		add_action( 'lostpassword_post', [ $this, 'verify' ] );
 
 		add_filter( 'do_shortcode_tag', [ $this, 'add_captcha' ], 10, 4 );
 	}
@@ -64,11 +68,8 @@ class LostPassword extends FormOwnerBase {
 			],
 		];
 
-		$hcaptcha = HCaptcha::form( $args );
-
-		$pattern     = '/(<button [\s\S]*?type="submit")/';
-		$replacement = $hcaptcha . "\n$1";
-		$output      = (string) preg_replace( $pattern, $replacement, $output );
+		$pattern = '/<button [\s\S]*?type="submit"/';
+		$output  = HCaptcha::insert_before( $pattern, HCaptcha::form( $args ) . "\n", (string) $output );
 
 		/** This action is documented in src/php/Sendinblue/Sendinblue.php */
 		do_action( 'hcap_auto_verify_register', $output );
@@ -109,5 +110,22 @@ class LostPassword extends FormOwnerBase {
 	protected function can_handle_request(): bool {
 		return 'wp-login.php' === ( $GLOBALS['pagenow'] ?? '' ) &&
 			( $this->is_wp_login_action( 'lostpassword' ) || $this->is_wp_login_action( 'retrievepassword' ) );
+	}
+
+	/**
+	 * A shortcode rendered through REST may have no saved auto-verification rule.
+	 *
+	 * @param WP_Error|mixed $errors Recovery errors.
+	 *
+	 * @return void
+	 */
+	public function verify( $errors ): void {
+		if ( ! $this->can_handle_request() || true !== $this->get_request_ownership() ) {
+			return;
+		}
+
+		$error = API::verify_post( HCAPTCHA_NONCE, HCAPTCHA_ACTION, $this->get_expected_id() );
+
+		HCaptcha::add_error_message( $errors, $error );
 	}
 }

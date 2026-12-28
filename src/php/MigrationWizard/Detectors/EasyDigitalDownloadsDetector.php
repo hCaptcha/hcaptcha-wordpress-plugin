@@ -7,6 +7,7 @@
 
 namespace HCaptcha\MigrationWizard\Detectors;
 
+use EDD\Checkout\Validator;
 use HCaptcha\MigrationWizard\DetectionResult;
 
 /**
@@ -73,10 +74,31 @@ class EasyDigitalDownloadsDetector extends AbstractDetector {
 			$this->build_result( $provider, 'edd_lost_password', DetectionResult::CONFIDENCE_HIGH ),
 		];
 
-		if ( in_array( $options['recaptcha_checkout'] ?? '', [ 'always', 'guests' ], true ) ) {
+		if (
+			in_array( $options['recaptcha_checkout'] ?? '', [ 'always', 'guests' ], true )
+			&& $this->supports_checkout_captcha( (int) ( $options['purchase_page'] ?? 0 ) )
+		) {
 			$results[] = $this->build_result( $provider, 'edd_checkout', DetectionResult::CONFIDENCE_HIGH );
 		}
 
 		return $results;
+	}
+
+	/**
+	 * EDD retains the checkout switch when the block is replaced by the legacy shortcode.
+	 *
+	 * @param int $page_id Configured checkout page.
+	 * @noinspection PhpUndefinedClassInspection
+	 */
+	private function supports_checkout_captcha( int $page_id ): bool {
+		if ( $page_id <= 0 ) {
+			return false;
+		}
+
+		if ( is_callable( [ Validator::class, 'get_checkout_type' ] ) ) {
+			return in_array( Validator::get_checkout_type( $page_id ), [ 'block', 'elementor' ], true );
+		}
+
+		return has_block( 'edd/checkout', $page_id );
 	}
 }

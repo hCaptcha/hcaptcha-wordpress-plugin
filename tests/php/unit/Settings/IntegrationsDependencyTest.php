@@ -84,7 +84,7 @@ class IntegrationsDependencyTest extends HCaptchaTestCase {
 		$subject->shouldAllowMockingProtectedMethods();
 		$this->set_protected_property( $subject, 'entity', 'theme' );
 		$manager = Mockery::mock( PluginDependencyManager::class );
-		$subject->shouldReceive( 'get_dependency_manager' )->once()->andReturn( $manager );
+		$subject->shouldReceive( 'get_dependency_manager' )->twice()->andReturn( $manager );
 		$subject->shouldReceive( 'get_active_plugin_slugs' )->once()->andReturn( [] );
 		$manager->shouldReceive( 'get_additional_dependencies' )->with( 'Theme' )->once()
 			->andReturn( [ 'required/required.php' ] );
@@ -99,6 +99,7 @@ class IntegrationsDependencyTest extends HCaptchaTestCase {
 	 * Test plugin deactivation plans describe dependent consumers.
 	 */
 	public function test_build_deactivation_plan_for_plugin(): void {
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
 		$subject = Mockery::mock( Integrations::class )->makePartial();
 		$subject->shouldAllowMockingProtectedMethods();
 		$manager = Mockery::mock( PluginDependencyManager::class );
@@ -124,11 +125,37 @@ class IntegrationsDependencyTest extends HCaptchaTestCase {
 	}
 
 	/**
+	 * Network plugins must not appear as local targets or selectable dependencies.
+	 */
+	public function test_local_deactivation_plan_excludes_network_plugins(): void {
+		$paypal  = 'woocommerce-paypal-payments/woocommerce-paypal-payments.php';
+		$wc      = 'woocommerce/woocommerce.php';
+		$subject = Mockery::mock( Integrations::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+		$subject->shouldReceive( 'is_network_wide' )->andReturn( false );
+		$subject->shouldReceive( 'get_active_plugin_slugs' )->andReturn( [ $paypal, $wc ] );
+		$subject->shouldReceive( 'get_current_theme_consumer' )->andReturn( [] );
+		$subject->shouldReceive( 'get_plugin_data' )->andReturn( [] );
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( true );
+		WP_Mock::userFunction( 'is_plugin_active_for_network' )->with( $wc )->andReturn( true );
+		WP_Mock::userFunction( 'is_plugin_active_for_network' )->with( $paypal )->andReturn( false );
+		WP_Mock::userFunction( 'is_plugin_active' )->andReturn( true );
+
+		$plan = $subject->build_deactivation_plan( [ $paypal ], 'PayPal', '' );
+
+		self::assertSame( [ $paypal ], $plan['roots'] );
+		self::assertSame( [], $plan['items'] );
+		self::assertSame( [], $subject->build_deactivation_plan( [ $wc ], 'WooCommerce', '' )['roots'] );
+		self::assertSame( [], $subject->deactivate_plugins( [ $wc ] ) );
+	}
+
+	/**
 	 * Test a theme plan marks plugin items unavailable without a plugin capability.
 	 *
 	 * @throws ReflectionException Reflection exception.
 	 */
 	public function test_build_deactivation_plan_for_theme_without_plugin_capability(): void {
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
 		$subject = Mockery::mock( Integrations::class )->makePartial();
 		$subject->shouldAllowMockingProtectedMethods();
 		$this->set_protected_property( $subject, 'entity', 'theme' );

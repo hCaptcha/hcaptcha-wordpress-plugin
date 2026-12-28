@@ -31,19 +31,49 @@ const whatsNew = ( $ ) => {
 		return;
 	}
 
-	if ( $initialModal.css( 'display' ) === 'flex' ) {
+	let previousOverflow;
+	let opener;
+	let closing = false;
+	let archiveRequest = 0;
+
+	function focusClose() {
+		document.getElementById( 'hcaptcha-whats-new-close' )?.focus();
+	}
+
+	function lockScroll() {
+		if ( previousOverflow === undefined ) {
+			previousOverflow = document.body.style.overflow;
+		}
 		document.body.style.overflow = 'hidden';
 	}
 
+	if ( $initialModal.css( 'display' ) === 'flex' ) {
+		opener = $initialModal[ 0 ].ownerDocument.activeElement;
+		lockScroll();
+		focusClose();
+	}
+
 	function done() {
+		if ( closing || getModal().css( 'display' ) !== 'flex' ) {
+			return;
+		}
+
+		closing = true;
+		archiveRequest++;
 		closePopup();
 		markShown();
 	}
 
 	function closePopup() {
 		getModal().fadeOut( 200, function() {
-			document.body.style.overflow = '';
+			if ( previousOverflow !== undefined && document.body.style.overflow === 'hidden' ) {
+				document.body.style.overflow = previousOverflow;
+			}
+			previousOverflow = undefined;
+			closing = false;
 			$( this ).css( 'display', 'none' );
+			opener?.focus();
+			opener = null;
 		} );
 	}
 
@@ -66,7 +96,7 @@ const whatsNew = ( $ ) => {
 
 		$control.removeClass( 'is-open' );
 		$control.find( '.hcaptcha-whats-new-version-toggle' ).attr( 'aria-expanded', 'false' );
-		$control.find( '.hcaptcha-whats-new-version-list' ).attr( 'hidden', 'hidden' );
+		$control.find( '.hcaptcha-whats-new-version-list' ).prop( 'hidden', true );
 	}
 
 	function toggleVersionDropdown() {
@@ -77,12 +107,7 @@ const whatsNew = ( $ ) => {
 		$control.toggleClass( 'is-open', ! isOpen );
 		$control.find( '.hcaptcha-whats-new-version-toggle' ).attr( 'aria-expanded', String( ! isOpen ) );
 
-		if ( isOpen ) {
-			$list.attr( 'hidden', 'hidden' );
-			return;
-		}
-
-		$list.removeAttr( 'hidden' );
+		$list.prop( 'hidden', isOpen );
 	}
 
 	function replacePopup( html ) {
@@ -105,8 +130,9 @@ const whatsNew = ( $ ) => {
 			}
 		}
 
-		document.body.style.overflow = 'hidden';
+		lockScroll();
 		getModal().hide().fadeIn( 200 ).show().css( 'display', 'flex' );
+		focusClose();
 
 		// Some hack. Without it, a background filter is not applied.
 		getModal().find( '.hcaptcha-whats-new-modal-bg' ).hide().show( 200 );
@@ -115,8 +141,9 @@ const whatsNew = ( $ ) => {
 	}
 
 	function restorePopup( $modal ) {
-		document.body.style.overflow = 'hidden';
+		lockScroll();
 		$modal.show().css( 'display', 'flex' );
+		focusClose();
 	}
 
 	function loadPopup( $link ) {
@@ -127,10 +154,15 @@ const whatsNew = ( $ ) => {
 		}
 
 		const $currentModal = getModal();
+		const request = ++archiveRequest;
 
 		closeVersionDropdown();
 
 		$currentModal.fadeOut( 200, function() {
+			if ( request !== archiveRequest ) {
+				return;
+			}
+
 			$.post( {
 				url: HCaptchaWhatsNewObject.ajaxUrl,
 				data: {
@@ -140,6 +172,10 @@ const whatsNew = ( $ ) => {
 				},
 			} )
 				.done( function( response ) {
+					if ( request !== archiveRequest ) {
+						return;
+					}
+
 					if ( response && response.success && response.data && replacePopup( response.data.html ) ) {
 						return;
 					}
@@ -147,7 +183,9 @@ const whatsNew = ( $ ) => {
 					restorePopup( $currentModal );
 				} )
 				.fail( function() {
-					restorePopup( $currentModal );
+					if ( request === archiveRequest ) {
+						restorePopup( $currentModal );
+					}
 				} );
 		} );
 	}
@@ -157,7 +195,13 @@ const whatsNew = ( $ ) => {
 	} );
 
 	$( document ).on( 'keydown', function( e ) {
-		if ( e.key !== 'Escape' ) {
+		if ( e.key !== 'Escape' || e.isDefaultPrevented() || getModal().css( 'display' ) !== 'flex' ) {
+			return;
+		}
+
+		const $lightbox = $( '#hcaptcha-lightbox-modal' );
+		if ( $lightbox.css( 'display' ) === 'flex' ) {
+			$lightbox.trigger( 'click' );
 			return;
 		}
 
@@ -204,8 +248,10 @@ const whatsNew = ( $ ) => {
 	$( document ).on( 'click', '#hcaptcha-whats-new-link', function( e ) {
 		e.preventDefault();
 
-		document.body.style.overflow = 'hidden';
+		opener = this;
+		lockScroll();
 		getModal().fadeIn( 200 ).show().css( 'display', 'flex' );
+		focusClose();
 
 		// Some hack. Without it, a background filter is not applied.
 		getModal().find( '.hcaptcha-whats-new-modal-bg' ).hide().show( 200 );

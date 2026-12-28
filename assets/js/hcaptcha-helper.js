@@ -124,7 +124,7 @@ export class helper {
 				continue;
 			}
 
-			append += `&${ name }=${ val }`;
+			append += `&${ encodeURIComponent( name ) }=${ encodeURIComponent( val ) }`;
 		}
 
 		options.data += append;
@@ -135,14 +135,17 @@ export class helper {
 	 *
 	 * @param {HTMLElement|jQuery} $node     Node or jQuery-wrapped node.
 	 * @param {string}             nonceName Nonce field name to read.
+	 * @param {HTMLElement}        [form]    Form containing the honeypot and timing token.
 	 *
 	 * @return {Object} Returns a flat map of field names to values (plain object).
 	 */
-	static getHCaptchaData( $node, nonceName ) {
+	static getHCaptchaData( $node, nonceName, form ) {
 		const root = asElement( $node );
-		const hpInput = root?.querySelector ? root.querySelector( 'input[id^="hcap_hp_"]' ) : null;
+		const shared = form || root;
+		const hpInput = shared.querySelector?.( 'input[id^="hcap_hp_"]' );
 		const hpName = hpInput?.getAttribute( 'name' ) ?? '';
-		const names = [ 'h-captcha-response', 'hcaptcha-widget-id', nonceName, hpName, 'hcap_hp_sig', 'hcap_fst_token' ];
+		const sharedNames = [ hpName, 'hcap_hp_sig', 'hcap_fst_token' ];
+		const names = [ 'h-captcha-response', 'hcaptcha-widget-id', nonceName, ...sharedNames ];
 		const hCaptchaData = {};
 
 		for ( const name of names ) {
@@ -150,7 +153,8 @@ export class helper {
 				continue;
 			}
 
-			const el = root?.querySelector ? root.querySelector( `[name="${ name }"]` ) : null;
+			const scope = sharedNames.includes( name ) ? shared : root;
+			const el = scope.querySelector?.( `[name="${ name }"]` );
 
 			hCaptchaData[ name ] = getElementValue( el );
 		}
@@ -190,9 +194,10 @@ export class helper {
 				// Side-subscribe without altering the returned Promise.
 				p.then( ( response ) => {
 					try {
+						// Only listeners that need to read a matching response should clone its stream.
 						window.dispatchEvent(
 							new CustomEvent( 'hCaptchaFetch:success', {
-								detail: { args, response: response.clone() },
+								detail: { args, response },
 							} ),
 						);
 					} catch {

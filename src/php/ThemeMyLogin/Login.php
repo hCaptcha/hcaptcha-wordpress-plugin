@@ -38,12 +38,14 @@ class Login extends LoginBase {
 	/**
 	 * Refresh adaptive login forms so a newly required challenge can be rendered.
 	 *
-	 * @param string              $name Form name.
+	 * @param string|mixed        $name Form name.
 	 * @param Theme_My_Login_Form $form Native form.
 	 *
 	 * @return void
 	 */
-	public function set_form_transport( string $name, Theme_My_Login_Form $form ): void {
+	public function set_form_transport( $name, Theme_My_Login_Form $form ): void {
+		$name = is_scalar( $name ) ? (string) $name : '';
+
 		if ( 'login' !== $name || $this->is_login_limit_exceeded() ) {
 			return;
 		}

@@ -12,10 +12,10 @@ const hCaptchaACFE = window.hCaptchaACFE || ( function( window, $ ) {
 			app.disableRecaptchaField();
 			app.removeRecaptchaNodes();
 
-			// Install custom callbacks to sync token into ACFE hidden field.
+			// Clear the token on expiration or error.
 			app.installCallbacks();
 
-			// Sync tokens even when the widget was rendered before this integration wrapped params.callback.
+			// The core callback emits this event for both existing and newly rendered widgets.
 			document.addEventListener( 'hCaptchaSubmitted', app.submittedHandler );
 
 			// Bind ajaxComplete event to re-bind hCaptcha after AJAX requests.
@@ -88,11 +88,9 @@ const hCaptchaACFE = window.hCaptchaACFE || ( function( window, $ ) {
 
 		installCallbacks() {
 			const params = window.hCaptcha.getParams();
-			const savedCallback = params.callback;
 			const savedErrorCallback = params[ 'error-callback' ];
 			const savedExpiredCallback = params[ 'expired-callback' ];
 
-			params.callback = ( response ) => app.updateHidden( response, savedCallback );
 			params[ 'error-callback' ] = () => app.updateHidden( '', savedErrorCallback );
 			params[ 'expired-callback' ] = () => app.updateHidden( '', savedExpiredCallback );
 

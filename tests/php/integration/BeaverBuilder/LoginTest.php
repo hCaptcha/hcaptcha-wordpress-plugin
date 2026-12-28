@@ -100,7 +100,7 @@ class LoginTest extends HCaptchaPluginWPTestCase {
 		);
 		self::assertSame( 10, has_filter( 'wp_authenticate_user', [ $subject, 'verify' ] ) );
 		self::assertSame( 10, has_action( 'wp_login', [ $subject, 'login' ] ) );
-		self::assertSame( 10, has_action( 'wp_login_failed', [ $subject, 'login_failed' ] ) );
+		self::assertSame( PHP_INT_MIN, has_action( 'wp_login_failed', [ $subject, 'login_failed' ] ) );
 	}
 
 	/**

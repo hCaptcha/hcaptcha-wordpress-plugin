@@ -56,11 +56,13 @@ class Register {
 	/**
 	 * Capture the request selected by the native dispatcher.
 	 *
-	 * @param array $data Native registration data.
+	 * @param array|mixed $data Native registration data.
 	 *
 	 * @return void
 	 */
-	public function begin_registration( array $data ): void {
+	public function begin_registration( $data ): void {
+		$data = (array) $data;
+
 		$this->registration_data[] = [
 			'data'          => $data,
 			'verified'      => false,

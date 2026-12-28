@@ -58,7 +58,7 @@ describe( 'hCaptcha Back In Stock Notifier', () => {
 		loadNotifier();
 
 		const options = {
-			data: 'action=cwginstock_product_subscribe',
+			data: 'action=cwginstock_product_subscribe&product_id=123',
 		};
 
 		ajaxPrefilterCallback( options );
@@ -71,6 +71,19 @@ describe( 'hCaptcha Back In Stock Notifier', () => {
 				length: 1,
 			} ),
 		);
+	} );
+
+	test( 'uses the requested variation for both submission and reset', () => {
+		loadNotifier();
+		const first = document.querySelector( 'form' );
+		first.insertAdjacentHTML( 'beforeend', '<input class="cwg-variation-id" value="101">' );
+		const second = first.cloneNode( true );
+		second.querySelector( '.cwg-variation-id' ).value = '102';
+		document.body.appendChild( second );
+		ajaxPrefilterCallback( { data: 'action=cwginstock_product_subscribe&product_id=123&variation_id=102' } );
+		expect( helperMock.addHCaptchaData.mock.calls[ 0 ][ 3 ][ 0 ] ).toBe( second );
+		$( document ).trigger( 'cwginstock_error_ajax', [ { product_id: 123, variation_id: 102 } ] );
+		expect( window.hCaptchaReset ).toHaveBeenCalledWith( second );
 	} );
 
 	test( 'ignores unrelated ajax success actions', () => {

@@ -224,7 +224,25 @@ JS;
 		$output = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'hCaptchaObserve( ".delayed-form", ', $output );
+		self::assertStringContainsString( 'if ( launched )', $output );
+		self::assertStringContainsString( 'intersectionObserver.disconnect()', $output );
+		self::assertStringContainsString( 'mutationObserver.disconnect()', $output );
+		self::assertStringContainsString( 'intersectionObserver.unobserve( el )', $output );
+		self::assertStringContainsString( 'observed.delete( el )', $output );
+		self::assertStringContainsString( 'observed.clear()', $output );
+		self::assertStringContainsString( 'attributes: true, childList: true, subtree: true', $output );
 		self::assertStringContainsString( 'https:\/\/example.com\/observe.js?ver=1.0', $output );
+	}
+
+	/** Protocol-relative script sources already include their host. */
+	public function test_protocol_relative_source(): void {
+		$handle = 'hcap-delayed-cdn';
+		wp_register_script( $handle, '//cdn.example.org/forms.js', [], '1.0', true );
+		$this->set_launched( [ '.test-form' => [ $handle ] ] );
+		ob_start();
+		DelayedScript::print_observation_script();
+		$output = (string) ob_get_clean();
+		self::assertStringContainsString( wp_json_encode( '//cdn.example.org/forms.js?ver=1.0' ), $output );
 	}
 
 	/**

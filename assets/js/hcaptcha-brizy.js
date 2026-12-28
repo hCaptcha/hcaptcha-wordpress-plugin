@@ -4,6 +4,16 @@ import { helper } from './hcaptcha-helper.js';
 
 const action = 'brizy_submit_form';
 const formSelector = '.brz-form';
+let submittingForm;
+
+document.addEventListener( 'submit', ( event ) => {
+	if ( event.target.matches?.( formSelector ) ) {
+		submittingForm = event.target;
+		queueMicrotask( () => {
+			submittingForm = null;
+		} );
+	}
+}, true );
 
 wp.hooks.addFilter(
 	'hcaptcha.submitButtonSelector',
@@ -44,15 +54,13 @@ const addHCaptchaData = ( body ) => {
 	const candidates = ( formId ? forms.filter( ( item ) => item.dataset.brzFormId === formId ) : forms )
 		.filter( ( item ) => item.querySelector( '.h-captcha:not(.hcaptcha-widget-id)' ) );
 	const submittedWidgetId = fields.find( ( field ) => field?.name === 'hcaptcha-widget-id' )?.value;
-	let form;
-	if ( submittedWidgetId ) {
-		form = candidates.find( ( item ) => item.querySelector( '[name="hcaptcha-widget-id"]' )?.value === submittedWidgetId );
-	} else {
-		const activeForm = candidates[ 0 ]?.ownerDocument.activeElement?.closest( formSelector );
-		const currentForm = window.hCaptcha?.currentForm?.formElement;
-		form = [ activeForm, currentForm ].find( ( item ) => candidates.includes( item ) ) ??
-			( candidates.length === 1 ? candidates[ 0 ] : null );
-	}
+	const matches = submittedWidgetId
+		? candidates.filter( ( item ) => item.querySelector( '[name="hcaptcha-widget-id"]' )?.value === submittedWidgetId )
+		: candidates;
+	const activeForm = matches[ 0 ]?.ownerDocument.activeElement?.closest( formSelector );
+	const currentForm = window.hCaptcha?.currentForm?.formElement;
+	const form = [ submittingForm, activeForm, currentForm ].find( ( item ) => matches.includes( item ) ) ??
+		( matches.length === 1 ? matches[ 0 ] : null );
 
 	if ( ! form?.querySelector( '.h-captcha:not(.hcaptcha-widget-id)' ) ) {
 		return;
@@ -66,6 +74,10 @@ const addHCaptchaData = ( body ) => {
 		} else {
 			fields.push( { name, value, required: false } );
 		}
+	}
+
+	if ( form.dataset.hcapBrizyFields ) {
+		body.set( 'hcap_brizy_fields', form.dataset.hcapBrizyFields );
 	}
 
 	body.set( 'data', JSON.stringify( fields ) );

@@ -48,6 +48,20 @@ describe( 'Elementor Frontend hCaptcha', () => {
 		);
 	} );
 
+	test.each( [
+		[ false, 'parent', 'local' ],
+		[ true, 'parent', 'parent' ],
+		[ true, '', 'local' ],
+	] )( 'resolves parameters in edit mode %s with parent "%s"', ( editing, params, expected ) => {
+		global.elementorFrontend.isEditMode = () => editing;
+		window.HCaptchaMainObject = { params };
+		window.hCaptchaElementorPro();
+
+		const filter = wp.hooks.addFilter.mock.calls.find( ( [ hook ] ) => hook === 'hcaptcha.params' )[ 2 ];
+		expect( filter( 'local' ) ).toBe( expected );
+		delete window.HCaptchaMainObject;
+	} );
+
 	test( 'marks Elementor form submit buttons as Ajax buttons', () => {
 		const form = document.createElement( 'form' );
 		const submitButton = document.createElement( 'button' );
@@ -142,19 +156,53 @@ describe( 'Elementor Frontend hCaptcha', () => {
 		expect( window.hCaptchaFST.getToken ).toHaveBeenCalledTimes( 3 );
 	} );
 
-	test( 'keeps the hCaptcha error until the next response without flashing the default message', async () => {
+	test.each( [
+		[ 200, { success: false, data: { message: 'Delivery failed', data: { failedActions: [ 'email' ] } } } ],
+		[ 200, { success: false, data: { message: 'Upload error' } } ],
+		[ 200, 0 ],
+		[ 400, 0 ],
+		[ 503, { code: 'unavailable' } ],
+	] )( 'restores the original Atomic Form link on unrelated errors (%i, %j)', async ( status, data ) => {
+		document.body.innerHTML = `<form data-e-type="e-form" data-id="F1">
+			<div data-hcaptcha-atomic-widget></div>
+			<div data-e-type="e-form-error-message"><p>Error <a href="/contact">Help</a></p></div>
+		</form>`;
+		const link = document.querySelector( 'a' );
+		const body = new FormData();
+		body.set( 'action', 'elementor_pro_atomic_forms_send_form' );
+		body.set( 'form_id', 'F1' );
+		window.fetch.mockResolvedValueOnce( {
+			ok: true,
+			headers: { get: ( name ) => name === 'X-HCaptcha-Error' ? '1' : null },
+			clone: () => ( { json: async () => ( { success: false, data: { message: 'Verify' } } ) } ),
+		} ).mockResolvedValueOnce( {
+			ok: status === 200,
+			clone: () => ( { json: async () => data } ),
+		} );
+		window.hCaptchaElementorPro();
+
+		await window.fetch( '/admin-ajax.php', { body } );
+		await Promise.resolve();
+		expect( document.querySelector( 'p' ).textContent ).toBe( 'Verify' );
+		await window.fetch( '/admin-ajax.php', { body } );
+		await Promise.resolve();
+		expect( document.querySelector( 'a' ) ).toBe( link );
+	} );
+
+	test.each( [ 'p', 'span' ] )( 'keeps the hCaptcha error in the selected %s tag until the next error', async ( tag ) => {
 		const form = document.createElement( 'form' );
 		form.dataset.eType = 'e-form';
 		form.dataset.id = 'form-1';
 		form.innerHTML = '<div data-hcaptcha-atomic-widget="true"><h-captcha class="h-captcha"></h-captcha></div>' +
-			'<div data-e-type="e-form-error-message"><p><strong>Original</strong> message</p></div>';
+			`<div data-e-type="e-form-error-message"><div><p>Unrelated</p></div><${ tag }><strong>Original</strong> message</${ tag }></div>`;
 		document.body.appendChild( form );
 
-		const paragraph = form.querySelector( '[data-e-type="e-form-error-message"] p' );
+		const paragraph = form.querySelector( '[data-e-type="e-form-error-message"]' ).lastElementChild;
 		const originalStrong = paragraph.querySelector( 'strong' );
 		const nativeFetch = window.fetch;
 		nativeFetch.mockResolvedValueOnce( {
 			ok: true,
+			headers: { get: () => '1' },
 			clone: () => ( {
 				json: () => Promise.resolve( { success: false, data: { message: 'Please complete the hCaptcha.' } } ),
 			} ),
@@ -168,6 +216,7 @@ describe( 'Elementor Frontend hCaptcha', () => {
 		await Promise.resolve();
 
 		expect( paragraph.textContent ).toBe( 'Please complete the hCaptcha.' );
+		expect( form.querySelector( 'div > div > p' ).textContent ).toBe( 'Unrelated' );
 
 		let resolveSuccess;
 		nativeFetch.mockImplementationOnce( () => new Promise( ( resolve ) => {
@@ -194,6 +243,30 @@ describe( 'Elementor Frontend hCaptcha', () => {
 
 		expect( paragraph.textContent ).toBe( 'Original message' );
 		expect( paragraph.querySelector( 'strong' ) ).toBe( originalStrong );
+	} );
+
+	test( 'uses the submitting Atomic Form when both identifiers repeat', async () => {
+		document.body.innerHTML = [ '', 'second' ].map( ( token ) => `
+			<form data-e-type="e-form" data-id="shared">
+				<div data-hcaptcha-atomic-widget><div class="h-captcha"></div>
+					<input name="hcaptcha-widget-id" value="same">
+					<textarea name="h-captcha-response">${ token }</textarea>
+				</div>
+			</form>` ).join( '' );
+		window.hCaptchaElementorPro();
+		const form = document.forms[ 1 ];
+		const body = new FormData();
+		body.set( 'action', 'elementor_pro_atomic_forms_send_form' );
+		body.set( 'form_id', 'shared' );
+		form.dispatchEvent( new CustomEvent( 'elementor/atomic-form/before-submit', {
+			bubbles: true,
+			detail: { addFields: ( fields ) => Object.entries( fields ).forEach( ( [ key, value ] ) => body.append( key, value ) ) },
+		} ) );
+		await window.fetch( '/admin-ajax.php', { body } );
+		expect( body.get( 'h-captcha-response' ) ).toBe( 'second' );
+		expect( body.get( 'hcaptcha-widget-id' ) ).toBe( 'same' );
+		expect( body.has( 'hcap_atomic_instance' ) ).toBe( false );
+		expect( window.hCaptchaReset.mock.calls[ 0 ][ 0 ] ).toBe( form.querySelector( '.h-captcha' ) );
 	} );
 
 	test( 'uses the submitted widget ID when Atomic Form instances share a form ID', async () => {

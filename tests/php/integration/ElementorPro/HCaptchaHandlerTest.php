@@ -768,12 +768,47 @@ class HCaptchaHandlerTest extends HCaptchaPluginWPTestCase {
 
 		$record = Mockery::mock( Form_Record::class );
 		$record->shouldReceive( 'get_field' )->with( [ 'type' => 'hcaptcha' ] )->once()->andReturn( $fields );
+		$record->shouldReceive( 'get' )->with( 'form_settings' )->once()->andReturn( [ 'id' => 'form-1' ] );
 
 		$ajax_handler = Mockery::mock( Ajax_Handler::class );
 		$record->shouldReceive( 'remove_field' )->never();
 
 		$subject = new HCaptchaHandler();
 		$subject->validation( $record, $ajax_handler );
+	}
+
+	/**
+	 * A form without hCaptcha is accepted only when it is saved in a post which the visitor can see.
+	 */
+	public function test_validation_of_form_in_hidden_post(): void {
+		$post_id     = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		$private_id  = self::factory()->post->create( [ 'post_status' => 'private' ] );
+		$revision_id = self::factory()->post->create(
+			[
+				'post_type'   => 'revision',
+				'post_status' => 'inherit',
+				'post_parent' => $post_id,
+			]
+		);
+		$editor_id   = self::factory()->user->create( [ 'role' => 'editor' ] );
+		$message     = hcap_get_error_messages()['bad-signature'];
+		$subject     = new HCaptchaHandler();
+
+		foreach ( [ $post_id, $private_id, $revision_id ] as $id ) {
+			foreach ( [ 0, $editor_id ] as $user_id ) {
+				$errors = $user_id || $id === $post_id ? 0 : 1;
+				$record = Mockery::mock( Form_Record::class );
+				$record->shouldReceive( 'get_field' )->with( [ 'type' => 'hcaptcha' ] )->once()->andReturn( [] );
+				$record->shouldReceive( 'get' )->with( 'form_settings' )->once()->andReturn( [ 'edit_post_id' => (string) $id ] );
+
+				$ajax_handler = Mockery::mock( Ajax_Handler::class );
+				$ajax_handler->shouldReceive( 'add_error' )->with( 'hcaptcha', $message )->times( $errors );
+				$ajax_handler->shouldReceive( 'add_error_message' )->with( $message )->times( $errors );
+
+				wp_set_current_user( $user_id );
+				$subject->validation( $record, $ajax_handler );
+			}
+		}
 	}
 
 	/**
@@ -1680,26 +1715,19 @@ CSS;
 			'field_type'  => 'recaptcha',
 			'field_label' => 'Captcha',
 		];
-		$widget  = new class() {
-			/**
-			 * Return Elementor form fields.
-			 *
-			 * @param string $key Settings key.
-			 *
-			 * @return array
-			 * @noinspection PhpUnused
-			 */
-			public function get_settings_for_display( string $key ): array {
-				return 'form_fields' === $key ? [ [ 'field_type' => 'hcaptcha' ] ] : [];
-			}
-		};
+		$widget  = Mockery::mock( Widget_Base::class );
+		$widget->shouldReceive( 'get_settings_for_display' )->with( 'form_fields' )->twice()
+			->andReturn( [ $item ], [ $item, [ 'field_type' => 'hcaptcha' ] ] );
+		$widget->shouldReceive( 'add_render_attribute' )->once()->with( 'field-group3', 'style', 'display: none;' );
+
+		self::assertSame( $item, $subject->hide_other_captcha_item( $item, 0, $widget ) );
 
 		self::assertSame(
 			[
 				'field_type'  => 'hcap-disabled-native-captcha',
 				'field_label' => false,
 			],
-			$subject->hide_other_captcha_item( $item, 0, $widget )
+			$subject->hide_other_captcha_item( $item, 3, $widget )
 		);
 	}
 

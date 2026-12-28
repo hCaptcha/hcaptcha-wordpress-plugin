@@ -53,17 +53,20 @@ class Register {
 	private function init_hooks(): void {
 		add_action( 'affiliates_dashboard_before_section', [ $this, 'before_section' ] );
 		add_action( 'affiliates_dashboard_after_section', [ $this, 'after_section' ] );
+		add_filter( 'affiliates_registration_after_fields', [ $this, 'registration_fields' ] );
 		add_filter( 'affiliates_registration_error_validate', [ $this, 'verify' ] );
 	}
 
 	/**
 	 * Before the dashboard section.
 	 *
-	 * @param string $current_section_key Current section key.
+	 * @param string|mixed $current_section_key Current section key.
 	 *
 	 * @return void
 	 */
-	public function before_section( string $current_section_key ): void {
+	public function before_section( $current_section_key ): void {
+		$current_section_key = is_scalar( $current_section_key ) ? (string) $current_section_key : '';
+
 		if ( self::SECTION_KEY !== $current_section_key ) {
 			return;
 		}
@@ -74,28 +77,47 @@ class Register {
 	/**
 	 * After dashboard section.
 	 *
-	 * @param string $current_section_key Current section key.
+	 * @param string|mixed $current_section_key Current section key.
 	 *
 	 * @return void
 	 */
-	public function after_section( string $current_section_key ): void {
+	public function after_section( $current_section_key ): void {
+		$current_section_key = is_scalar( $current_section_key ) ? (string) $current_section_key : '';
+
 		if ( self::SECTION_KEY !== $current_section_key ) {
 			return;
 		}
 
-		$this->show_error();
+		$content = (string) ob_get_clean();
 
-		$content = ob_get_clean();
-		$args    = [
+		// Older dashboard templates may not run the registration fields filter.
+		$search = '<input type="submit"';
+		if ( false === strpos( $content, self::NONCE ) && false !== strpos( $content, $search ) ) {
+			$content = str_replace( $search, $this->registration_fields( '' ) . $search, $content );
+		}
+
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Rendered dashboard HTML.
+		echo $content;
+	}
+
+	/**
+	 * Append the challenge inside each native registration form.
+	 *
+	 * @param string|mixed $content Existing field markup.
+	 *
+	 * @return string
+	 */
+	public function registration_fields( $content ): string {
+		ob_start();
+		$this->show_error();
+		$error = ob_get_clean();
+		$args  = [
 			'action' => self::ACTION,
 			'name'   => self::NONCE,
 			'id'     => $this->get_expected_id(),
 		];
-		$search  = '<input type="submit"';
-		$replace = HCaptcha::form( $args ) . $search;
 
-		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
-		echo str_replace( $search, $replace, $content );
+		return $content . $error . HCaptcha::form( $args );
 	}
 
 	/**
@@ -113,16 +135,19 @@ class Register {
 			return $error;
 		}
 
-		// A logged-in affiliate registers with the stored address, not the readonly POST field.
-		$email = '';
+		$email = is_user_logged_in() ? wp_get_current_user()->user_email : '';
 
-		// phpcs:disable WordPress.Security.NonceVerification.Missing -- The API verifies the nonce below.
-		if ( is_user_logged_in() ) {
-			$email = wp_get_current_user()->user_email;
-		} elseif ( isset( $_POST['user_email'] ) && is_scalar( $_POST['user_email'] ) ) {
-			$email = sanitize_email( wp_unslash( (string) $_POST['user_email'] ) );
+		if ( class_exists( '\Affiliates_Settings_Registration' ) && function_exists( 'affiliates_sanitize_post' ) ) {
+			$fields = \Affiliates_Settings_Registration::get_fields();
+
+			if ( ! empty( $fields['user_email']['enabled'] ) ) {
+				$email = \Affiliates_Utility::filter( affiliates_sanitize_post( 'user_email' ) ?? '' );
+			}
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified below by API::verify_post().
+		} elseif ( ! is_user_logged_in() && isset( $_POST['user_email'] ) && is_string( $_POST['user_email'] ) ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified below by API::verify_post().
+			$email = sanitize_email( wp_unslash( $_POST['user_email'] ) );
 		}
-		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
 		$this->error_message = API::verify_post(
 			self::NONCE,

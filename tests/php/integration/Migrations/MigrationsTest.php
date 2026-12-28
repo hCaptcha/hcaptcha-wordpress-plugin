@@ -10,6 +10,7 @@
 
 namespace HCaptcha\Tests\Integration\Migrations;
 
+use ActionScheduler_QueueRunner;
 use ActionScheduler_Store;
 use HCaptcha\Admin\Events\Events;
 use HCaptcha\Helpers\HCaptcha;
@@ -19,6 +20,7 @@ use HCaptcha\Settings\PluginSettingsBase;
 use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
 use Mockery;
 use ReflectionException;
+use RuntimeException;
 use tad\FunctionMocker\FunctionMocker;
 
 /**
@@ -72,6 +74,7 @@ class MigrationsTest extends HCaptchaWPTestCase {
 		delete_transient( 'hcaptcha_async_migrate_5_0_0' );
 		delete_transient( 'hcaptcha_async_migrate_5_1_0' );
 		delete_transient( 'hcaptcha_async_migrate_5_4_0' );
+		delete_transient( 'hcaptcha_async_migrate_5_7_0' );
 
 		parent::tearDown();
 	}
@@ -172,6 +175,10 @@ class MigrationsTest extends HCaptchaWPTestCase {
 			$expected_option['5.4.0'] = $time;
 		}
 
+		if ( version_compare( '5.7.0', $plugin_major_version, '<=' ) ) {
+			$expected_option['5.7.0'] = $time;
+		}
+
 		uksort( $expected_option, 'version_compare' );
 
 		set_current_screen( 'plugins' );
@@ -193,6 +200,7 @@ class MigrationsTest extends HCaptchaWPTestCase {
 		set_transient( 'hcaptcha_async_migrate_5_0_0', Migrations::COMPLETED );
 		set_transient( 'hcaptcha_async_migrate_5_1_0', Migrations::COMPLETED );
 		set_transient( 'hcaptcha_async_migrate_5_4_0', Migrations::COMPLETED );
+		set_transient( 'hcaptcha_async_migrate_5_7_0', Migrations::COMPLETED );
 
 		$subject->migrate();
 
@@ -284,6 +292,7 @@ class MigrationsTest extends HCaptchaWPTestCase {
 	public function test_legacy_import_retries_after_failed_write( string $failure ): void {
 		set_current_screen( 'plugins' );
 		delete_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME );
+		add_option( 'hcaptcha_theme', 'dark' );
 		add_option( 'hcaptcha_wpforms_status', 'on', '', false );
 		$subject = new Migrations();
 		$reject  = static function ( $value, $old_value ) use ( $failure ) {
@@ -314,12 +323,89 @@ class MigrationsTest extends HCaptchaWPTestCase {
 		// A failed import is retried on the next request without reporting the update each time.
 		self::assertFalse( has_action( 'init', [ $subject, 'send_plugin_stats' ] ) );
 
+		$settings          = get_option( PluginSettingsBase::OPTION_NAME, [] );
+		$settings['theme'] = 'light';
+		update_option( PluginSettingsBase::OPTION_NAME, $settings );
 		$subject = new Migrations();
 		$subject->migrate();
+		self::assertSame( 'light', get_option( PluginSettingsBase::OPTION_NAME )['theme'] );
 		self::assertSame( 10, has_action( 'init', [ $subject, 'send_plugin_stats' ] ) );
 		self::assertGreaterThan( 0, get_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME )['2.0.0'] );
 		self::assertSame( [ 'form' ], get_option( PluginSettingsBase::OPTION_NAME )['wpforms_status'] );
 		self::assertFalse( get_option( 'hcaptcha_wpforms_status' ) );
+	}
+
+	/**
+	 * Failed conversions must retry even after the underlying legacy options are gone.
+	 */
+	public function test_retry_dependent_conversions(): void {
+		set_current_screen( 'plugins' );
+		delete_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME );
+		add_option( 'hcaptcha_wpforms_status', 'on' );
+		add_option( 'hcaptcha_cf7_status', 'on' );
+		$subject = new Migrations();
+		$reject  = static function ( $value, $old_value ) {
+			if ( [ 'form' ] === ( $value['wpforms_status'] ?? [] ) || in_array( 'live', $value['cf7_status'] ?? [], true ) ) {
+				return $old_value;
+			}
+
+			return $value;
+		};
+		$hook    = 'pre_update_option_' . PluginSettingsBase::OPTION_NAME;
+		add_filter( $hook, $reject, PHP_INT_MAX, 2 );
+		try {
+			$subject->migrate();
+		} finally {
+			remove_filter( $hook, $reject, PHP_INT_MAX );
+		}
+
+		$history = get_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME );
+		self::assertGreaterThan( 0, $history['2.0.0'] );
+		self::assertSame( Migrations::FAILED, $history['3.6.0'] );
+		self::assertSame( Migrations::FAILED, $history['4.6.0'] );
+		self::assertFalse( get_option( 'hcaptcha_wpforms_status' ) );
+
+		$subject->migrate();
+		$settings = get_option( PluginSettingsBase::OPTION_NAME );
+		self::assertSame( [ 'form' ], $settings['wpforms_status'] );
+		self::assertSame( [ 'form', 'live' ], $settings['cf7_status'] );
+	}
+
+	/**
+	 * A failed delete can leave a row hidden by WordPress's negative option cache.
+	 */
+	public function test_retry_failed_legacy_delete(): void {
+		set_current_screen( 'plugins' );
+		delete_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME );
+		update_option( 'hcaptcha_theme', 'dark' );
+		update_option( 'hcaptcha_size', 'compact' );
+
+		$subject = new Migrations();
+		$block   = static function ( $sql ) {
+			return 0 === strpos( $sql, 'DELETE' ) && false !== strpos( $sql, "'hcaptcha_theme'" ) ? '' : $sql;
+		};
+		add_filter( 'query', $block, PHP_INT_MAX );
+		try {
+			$subject->migrate();
+		} finally {
+			remove_filter( 'query', $block, PHP_INT_MAX );
+		}
+
+		self::assertSame( Migrations::FAILED, get_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME )['2.0.0'] );
+		self::assertNotEmpty( get_option( Migrations::LEGACY_IMPORT_COMPLETE ) );
+		$settings = get_option( PluginSettingsBase::OPTION_NAME );
+		self::assertSame( 'dark', $settings['theme'] );
+		$settings['theme'] = 'light';
+		update_option( PluginSettingsBase::OPTION_NAME, $settings );
+
+		( new Migrations() )->migrate();
+		wp_cache_delete( 'notoptions', 'options' );
+		wp_cache_delete( 'alloptions', 'options' );
+		self::assertFalse( get_option( 'hcaptcha_theme' ) );
+		self::assertFalse( get_option( 'hcaptcha_size' ) );
+		self::assertFalse( get_option( Migrations::LEGACY_IMPORT_COMPLETE ) );
+		self::assertSame( 'light', get_option( PluginSettingsBase::OPTION_NAME )['theme'] );
+		self::assertGreaterThan( 0, get_option( Migrations::MIGRATED_VERSIONS_OPTION_NAME )['2.0.0'] );
 	}
 
 	/**
@@ -346,6 +432,19 @@ class MigrationsTest extends HCaptchaWPTestCase {
 		self::assertFalse( get_option( 'hcaptcha_lf_status' ) );
 		self::assertFalse( get_option( Migrations::LEGACY_IMPORT_FIELDS ) );
 		self::assertFalse( get_option( Migrations::LEGACY_IMPORT_COMPLETE ) );
+	}
+
+	/**
+	 * Legacy text fields allowed arbitrary capitalization of supported language codes.
+	 *
+	 * @throws ReflectionException ReflectionException.
+	 */
+	public function test_migrate_legacy_language(): void {
+		$subject = new Migrations();
+		$method  = $this->set_method_accessibility( $subject, 'migrate_200' );
+		update_option( 'hcaptcha_language', 'zh-cn' );
+		self::assertTrue( $method->invoke( $subject ) );
+		self::assertSame( 'zh-CN', get_option( PluginSettingsBase::OPTION_NAME )['language'] );
 	}
 
 	/**
@@ -489,6 +588,243 @@ class MigrationsTest extends HCaptchaWPTestCase {
 		Events::create_table( true );
 	}
 
+	/** A rejected ALTER must fail the action and delay the next attempt. */
+	public function test_incomplete_trash_schema(): void {
+		global $wpdb;
+
+		$subject = new Migrations();
+		$subject->load_action_scheduler();
+		$this->create_legacy_events_table();
+		$hook   = 'async_migrate_5_0_0';
+		$group  = 'hcaptcha_test_' . wp_generate_uuid4();
+		$store  = ActionScheduler_Store::instance();
+		$method = $this->set_method_accessibility( $subject, 'create_as_action' );
+		$query  = compact( 'hook', 'group' );
+		$reject = static function ( $sql ) {
+			return false !== stripos( $sql, 'ADD COLUMN trashed_at_gmt' ) ? 'SELECT 1' : $sql;
+		};
+		add_filter( 'query', $reject );
+		add_action( $hook, [ $subject, 'async_migrate_5_0_0' ] );
+		try {
+			$id = as_enqueue_async_action( $hook, [], $group, true );
+			ActionScheduler_QueueRunner::instance()->process_action( $id );
+			self::assertSame( ActionScheduler_Store::STATUS_FAILED, $store->get_status( $id ) );
+			self::assertNotSame( Migrations::COMPLETED, (int) get_transient( 'hcaptcha_async_migrate_5_0_0' ) );
+
+			$before = time();
+			self::assertSame( Migrations::STARTED, $method->invoke( $subject, $hook, [], $group ) );
+			$retry = $store->query_action( $query + [ 'status' => ActionScheduler_Store::STATUS_PENDING ] );
+			self::assertNotEmpty( $retry );
+			self::assertGreaterThanOrEqual( $before + 5 * MINUTE_IN_SECONDS, $store->get_date( $retry )->getTimestamp() );
+		} finally {
+			remove_filter( 'query', $reject );
+			foreach ( as_get_scheduled_actions( $query, 'ids' ) as $id ) {
+				$store->delete_action( $id );
+			}
+		}
+
+		$method = $this->set_method_accessibility( $subject, 'add_events_retention_index' );
+		$method->invoke( $subject );
+		self::assertContains( 'trashed_at_gmt', $this->get_column_names( $wpdb->prefix . Events::TABLE_NAME ) );
+		self::assertTrue( Events::is_retention_schema_ready() );
+	}
+
+	/**
+	 * Legacy tables must accept the full CoBlocks digest and PayPal Express identifier.
+	 *
+	 * @param string $engine Table engine.
+	 *
+	 * @return void
+	 * @dataProvider dp_events_table_engine
+	 */
+	public function test_async_migrate_5_7_0( string $engine ): void {
+		global $wpdb;
+
+		$table_name = $wpdb->prefix . Events::TABLE_NAME;
+		$subject    = new Migrations();
+
+		$this->create_legacy_events_table( $engine );
+		update_option( PluginSettingsBase::OPTION_NAME, [ 'statistics' => [ 'on' ] ] );
+		hcaptcha()->init_hooks();
+		Events::create_table( true );
+
+		add_action( 'async_migrate_5_0_0', [ $subject, 'async_migrate_5_0_0' ] );
+		add_action( 'async_migrate_5_1_0', [ $subject, 'async_migrate_5_1_0' ] );
+		add_action( 'async_migrate_5_4_0', [ $subject, 'async_migrate_5_4_0' ] );
+		add_action( 'async_migrate_5_7_0', [ $subject, 'async_migrate_5_7_0' ] );
+
+		do_action( 'async_migrate_5_0_0' );
+		do_action( 'async_migrate_5_1_0' );
+		do_action( 'async_migrate_5_4_0' );
+
+		self::assertTrue( Events::is_retention_schema_ready() );
+		self::assertSame( 'varchar(20)', $this->get_form_id_type() );
+
+		do_action( 'async_migrate_5_7_0' );
+
+		self::assertSame( Migrations::COMPLETED, (int) get_transient( 'hcaptcha_async_migrate_5_7_0' ) );
+		self::assertSame( 'varchar(63)', $this->get_form_id_type() );
+		self::assertSame(
+			[
+				'form_id'              => [
+					'form_id' => null,
+				],
+				'hcaptcha_id'          => [
+					'source'  => 191,
+					'form_id' => 20,
+				],
+				'idx_date_source_form' => [
+					'date_gmt' => null,
+					'source'   => 191,
+					'form_id'  => 20,
+				],
+				'status_source_form'   => [
+					'status'  => null,
+					'source'  => 191,
+					'form_id' => 20,
+				],
+			],
+			$this->get_index_sub_parts( $table_name, [ 'form_id', 'hcaptcha_id', 'idx_date_source_form', 'status_source_form' ] )
+		);
+
+		$ids = [ str_repeat( 'a', 40 ), 'express_payment_block' ];
+		foreach ( $ids as $id ) {
+			$info = (object) [
+				'expected_id' => [
+					'source'  => [ 'test' ],
+					'form_id' => $id,
+				],
+			];
+			( new Events() )->save_event( null, [], $info );
+		}
+
+		self::assertSame( $ids, array_column( Events::get_events()['items'], 'form_id' ) );
+	}
+
+	/**
+	 * Data provider for tests with different table engines.
+	 *
+	 * @return array
+	 */
+	public function dp_events_table_engine(): array {
+		return [
+			'InnoDB' => [ 'InnoDB' ],
+			'MyISAM' => [ 'MyISAM' ],
+		];
+	}
+
+	/**
+	 * Admin requests must leave the change of the form ID column to the background migration.
+	 *
+	 * @return void
+	 */
+	public function test_init_does_not_change_the_form_id_column(): void {
+		$queries = [];
+		$filter  = static function ( string $query ) use ( &$queries ): string {
+			if ( preg_match( '/^\s*(?:ALTER|SHOW COLUMNS)\s/i', $query ) ) {
+				$queries[] = $query;
+			}
+
+			return $query;
+		};
+
+		$this->create_legacy_events_table();
+		Events::create_table( true );
+		( new Migrations() )->async_migrate_5_0_0();
+		( new Migrations() )->async_migrate_5_4_0();
+
+		set_current_screen( 'some-screen' );
+		add_filter( 'query', $filter );
+
+		new Migrations();
+
+		remove_filter( 'query', $filter );
+
+		self::assertSame( [], $queries );
+		self::assertSame( 'varchar(20)', $this->get_form_id_type() );
+	}
+
+	/**
+	 * A failed change of the form ID column must be retried.
+	 *
+	 * @return void
+	 */
+	public function test_async_migrate_5_7_0_fails_when_the_column_stays_short(): void {
+		$subject = new Migrations();
+		$reject  = static function ( string $query ): string {
+			return false !== stripos( $query, 'MODIFY COLUMN form_id' ) ? 'SELECT 1' : $query;
+		};
+		$message = '';
+
+		// Schema changes in other tests can commit the transient before it is deleted.
+		delete_transient( 'hcaptcha_async_migrate_5_7_0' );
+		$this->create_legacy_events_table();
+		add_filter( 'query', $reject );
+		add_action( 'async_migrate_5_7_0', [ $subject, 'async_migrate_5_7_0' ] );
+
+		try {
+			do_action( 'async_migrate_5_7_0' );
+		} catch ( RuntimeException $e ) {
+			$message = $e->getMessage();
+		} finally {
+			remove_filter( 'query', $reject );
+		}
+
+		self::assertSame( 'Could not expand the form ID column of the hCaptcha events table.', $message );
+		self::assertNotSame( Migrations::COMPLETED, (int) get_transient( 'hcaptcha_async_migrate_5_7_0' ) );
+	}
+
+	/**
+	 * Migration to 5.7.0 must not shrink a longer column of a customized table.
+	 *
+	 * @return void
+	 */
+	public function test_async_migrate_5_7_0_keeps_a_longer_column(): void {
+		global $wpdb;
+
+		$table_name = $wpdb->prefix . Events::TABLE_NAME;
+		$subject    = new Migrations();
+
+		$this->create_legacy_events_table();
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$wpdb->query( "ALTER TABLE $table_name MODIFY COLUMN form_id VARCHAR(100) NOT NULL" );
+
+		$subject->async_migrate_5_7_0();
+
+		self::assertSame( 'varchar(100)', $this->get_form_id_type() );
+	}
+
+	/**
+	 * A new events table must fit into the key length of MyISAM.
+	 *
+	 * @param string $engine Table engine.
+	 *
+	 * @return void
+	 * @dataProvider dp_events_table_engine
+	 */
+	public function test_create_table_with_engine( string $engine ): void {
+		global $wpdb;
+
+		$table_name = $wpdb->prefix . Events::TABLE_NAME;
+
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$default_engine = $wpdb->get_var( 'SELECT @@SESSION.default_storage_engine' );
+
+		$wpdb->query( "SET SESSION default_storage_engine = $engine" );
+
+		Events::create_table( true );
+
+		$wpdb->query( "SET SESSION default_storage_engine = $default_engine" );
+
+		$status = $wpdb->get_row( $wpdb->prepare( 'SHOW TABLE STATUS LIKE %s', $wpdb->esc_like( $table_name ) ), ARRAY_A );
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+
+		self::assertTrue( Events::table_exists() );
+		self::assertSame( $engine, $status['Engine'] ?? '' );
+		self::assertSame( 'varchar(63)', $this->get_form_id_type() );
+	}
+
 	/**
 	 * Test async_migrate_5_0_0().
 	 *
@@ -565,17 +901,17 @@ class MigrationsTest extends HCaptchaWPTestCase {
 				],
 				'hcaptcha_id'          => [
 					'source'  => 191,
-					'form_id' => null,
+					'form_id' => 20,
 				],
 				'idx_date_source_form' => [
 					'date_gmt' => null,
 					'source'   => 191,
-					'form_id'  => null,
+					'form_id'  => 20,
 				],
 				'status_source_form'   => [
 					'status'  => null,
 					'source'  => 191,
-					'form_id' => null,
+					'form_id' => 20,
 				],
 			],
 			$this->get_index_sub_parts(
@@ -758,7 +1094,7 @@ class MigrationsTest extends HCaptchaWPTestCase {
 	}
 
 	/**
-	 * Test create_as_action() with an existing started action.
+	 * Live actions must not be duplicated, and canceling a retry must stop it.
 	 *
 	 * @return void
 	 * @throws ReflectionException Reflection exception.
@@ -767,18 +1103,88 @@ class MigrationsTest extends HCaptchaWPTestCase {
 	public function test_create_as_action_returns_started_for_existing_action(): void {
 		$subject = new Migrations();
 		$method  = $this->set_method_accessibility( $subject, 'create_as_action' );
-		$hook    = 'hcaptcha_existing_action_test';
+		$hook    = 'hcaptcha_existing_action_test_' . wp_generate_uuid4();
 		$group   = 'hcaptcha';
+		$query   = [
+			'hook'   => $hook,
+			'group'  => $group,
+			'args'   => [],
+			'status' => ActionScheduler_Store::STATUS_PENDING,
+		];
 
 		$subject->load_action_scheduler();
 
 		$action_id = as_enqueue_async_action( $hook, [], $group, true );
+		$store     = ActionScheduler_Store::instance();
 
 		try {
 			self::assertGreaterThan( 0, $action_id );
 			self::assertSame( Migrations::STARTED, $method->invoke( $subject, $hook, [], $group ) );
+			self::assertSame( [ $action_id ], array_map( 'intval', as_get_scheduled_actions( $query, 'ids' ) ) );
+
+			$store->log_execution( $action_id );
+			self::assertSame( Migrations::STARTED, $method->invoke( $subject, $hook, [], $group ) );
+			self::assertSame( [], as_get_scheduled_actions( $query, 'ids' ) );
+			$store->mark_failure( $action_id );
+			self::assertSame( Migrations::STARTED, $method->invoke( $subject, $hook, [], $group ) );
+			self::assertSame( Migrations::STARTED, $method->invoke( $subject, $hook, [], $group ) );
+			$pending = as_get_scheduled_actions( $query, 'ids' );
+			self::assertCount( 1, $pending );
+			$retry = (int) $pending[0];
+			self::assertNotSame( (int) $action_id, $retry );
+			$store->cancel_action( $retry );
+			self::assertSame( ActionScheduler_Store::STATUS_CANCELED, $store->get_status( $retry ) );
+			self::assertSame( Migrations::FAILED, $method->invoke( $subject, $hook, [], $group ) );
+			self::assertFalse( as_has_scheduled_action( $hook, [], $group ) );
 		} finally {
-			as_unschedule_all_actions( $hook, [], $group );
+			unset( $query['status'] );
+			foreach ( as_get_scheduled_actions( $query, 'ids' ) as $id ) {
+				$store->delete_action( $id );
+			}
+		}
+	}
+
+	/** Repeated execution failures must not schedule an immediate or unlimited retry loop. */
+	public function test_background_migration_retry_limit(): void {
+		$subject = new Migrations();
+		$subject->load_action_scheduler();
+		$method = $this->set_method_accessibility( $subject, 'create_as_action' );
+		$hook   = 'hcaptcha_retry_test_' . wp_generate_uuid4();
+		$group  = 'hcaptcha';
+		$store  = ActionScheduler_Store::instance();
+		$query  = [
+			'hook'     => $hook,
+			'group'    => $group,
+			'per_page' => 10,
+		];
+
+		try {
+			$id = as_enqueue_async_action( $hook, [], $group, true );
+			$store->cancel_action( $id );
+			// A new attempt supersedes the older cancellation.
+			$id = as_enqueue_async_action( $hook, [], $group, true );
+			for ( $retry = 1; $retry <= 3; ++$retry ) {
+				$store->log_execution( $id );
+				$store->mark_failure( $id );
+				$before = time();
+				self::assertSame( Migrations::STARTED, $method->invoke( $subject, $hook, [], $group ) );
+				$id = $store->query_action( $query + [ 'status' => ActionScheduler_Store::STATUS_PENDING ] );
+				self::assertNotEmpty( $id );
+				self::assertGreaterThanOrEqual( $before + 5 * MINUTE_IN_SECONDS, $store->get_date( $id )->getTimestamp() );
+			}
+			$store->log_execution( $id );
+			$store->mark_failure( $id );
+			self::assertSame( Migrations::FAILED, $method->invoke( $subject, $hook, [], $group ) );
+			self::assertFalse( as_has_scheduled_action( $hook, [], $group ) );
+
+			// Old failures remain in the history but no longer count against the limit.
+			FunctionMocker::replace( 'time', time() + DAY_IN_SECONDS + 1 );
+			self::assertSame( Migrations::STARTED, $method->invoke( $subject, $hook, [], $group ) );
+			self::assertTrue( as_has_scheduled_action( $hook, [], $group ) );
+		} finally {
+			foreach ( as_get_scheduled_actions( $query, 'ids' ) as $id ) {
+				$store->delete_action( $id );
+			}
 		}
 	}
 
@@ -950,7 +1356,7 @@ class MigrationsTest extends HCaptchaWPTestCase {
 		$expected_query  = "CREATE TABLE $wpdb->prefix$table_name (
 		    id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
 		    source      VARCHAR(256)    NOT NULL,
-		    form_id     VARCHAR(20)     NOT NULL,
+		    form_id     VARCHAR(63)     NOT NULL,
 		    ip          VARCHAR(39)     NOT NULL,
 		    user_agent  VARCHAR(256)    NOT NULL,
 		    uuid        VARCHAR(36)     NOT NULL,
@@ -961,13 +1367,13 @@ class MigrationsTest extends HCaptchaWPTestCase {
 		    PRIMARY KEY (id),
 		    KEY source (source(191)),
 		    KEY form_id (form_id),
-		    KEY hcaptcha_id (source(191), form_id),
+		    KEY hcaptcha_id (source(191), form_id(20)),
 		    KEY ip (ip),
 		    KEY uuid (uuid),
 		    KEY date_gmt (date_gmt),
 		    KEY status_date_gmt (status, date_gmt),
 		    KEY status_trashed_at_gmt (status, trashed_at_gmt),
-		    KEY status_source_form (status, source(191), form_id)
+		    KEY status_source_form (status, source(191), form_id(20))
 		) $charset_collate;";
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
@@ -1017,17 +1423,17 @@ class MigrationsTest extends HCaptchaWPTestCase {
 				],
 				'hcaptcha_id'          => [
 					'source'  => 191,
-					'form_id' => null,
+					'form_id' => 20,
 				],
 				'idx_date_source_form' => [
 					'date_gmt' => null,
 					'source'   => 191,
-					'form_id'  => null,
+					'form_id'  => 20,
 				],
 				'status_source_form'   => [
 					'status'  => null,
 					'source'  => 191,
-					'form_id' => null,
+					'form_id' => 20,
 				],
 			],
 			$this->get_index_sub_parts(
@@ -1191,11 +1597,28 @@ class MigrationsTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Get the type of the form ID column.
+	 *
+	 * @return string
+	 */
+	private function get_form_id_type(): string {
+		global $wpdb;
+
+		$table_name = $wpdb->prefix . Events::TABLE_NAME;
+
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		return (string) $wpdb->get_var( "SHOW COLUMNS FROM $table_name WHERE Field = 'form_id'", 1 );
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+	}
+
+	/**
 	 * Create a legacy Events table without Trash Folder columns and indexes.
+	 *
+	 * @param string $engine Table engine.
 	 *
 	 * @return void
 	 */
-	private function create_legacy_events_table(): void {
+	private function create_legacy_events_table( string $engine = 'InnoDB' ): void {
 		global $wpdb;
 
 		$table_name          = $wpdb->prefix . Events::TABLE_NAME;
@@ -1222,7 +1645,7 @@ class MigrationsTest extends HCaptchaWPTestCase {
 				KEY form_id (form_id),
 				KEY hcaptcha_id (source($source_index_length), form_id),
 				KEY date_gmt (date_gmt)
-			) $charset_collate"
+			) ENGINE=$engine $charset_collate"
 		);
 		// phpcs:enable PluginCheck.Security.DirectDB.UnescapedDBParameter
 		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.NoCaching

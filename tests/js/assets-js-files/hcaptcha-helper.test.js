@@ -184,7 +184,8 @@ describe( 'hCaptcha helper', () => {
 		expect( events.map( ( event ) => event.type ) ).toEqual(
 			[ 'hCaptchaFetch:before', 'hCaptchaFetch:success', 'hCaptchaFetch:complete' ],
 		);
-		expect( events[ 1 ].detail.response ).toBe( 'cloned-response' );
+		expect( events[ 1 ].detail.response ).toBe( response );
+		expect( response.clone ).not.toHaveBeenCalled();
 	} );
 
 	test( 'wraps fetch and dispatches error events', async () => {

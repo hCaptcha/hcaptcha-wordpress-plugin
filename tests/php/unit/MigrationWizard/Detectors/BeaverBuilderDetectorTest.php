@@ -102,7 +102,7 @@ class BeaverBuilderDetectorTest extends HCaptchaTestCase {
 	/**
 	 * Set up wpdb mock.
 	 *
-	 * @param string|array|null $meta_value Values to return from get_col, or null for no row.
+	 * @param string|array|null $meta_value Layout values, or null for no row.
 	 *
 	 * @return void
 	 */
@@ -120,18 +120,30 @@ class BeaverBuilderDetectorTest extends HCaptchaTestCase {
 			}
 		);
 
-		$values  = null === $meta_value ? [] : (array) $meta_value;
-		$batches = array_chunk( $values, 100 );
-		if ( ! $batches || 0 === count( $values ) % 100 ) {
-			$batches[] = [];
-		}
+		$values = (array) $meta_value;
+		$wpdb->shouldReceive( 'prepare' )->andReturnUsing(
+			static function ( $sql, $key, $pattern, $last_id, $limit ) {
+				self::assertStringContainsString( 'pm.meta_id > %d', $sql );
 
-		$wpdb->shouldReceive( 'prepare' )->times( count( $batches ) )->andReturn( 'prepared_query' );
+				return [ $last_id, $limit ];
+			}
+		);
 
-		$wpdb->shouldReceive( 'get_col' )
-			->times( count( $batches ) )
-			->with( 'prepared_query' )
-			->andReturn( ...$batches );
+		$wpdb->shouldReceive( 'get_results' )->andReturnUsing(
+			static function ( $query ) use ( $values ) {
+				[ $last_id, $limit ] = $query;
+				$layouts             = [];
+
+				foreach ( array_slice( $values, (int) ( $last_id / 3 ), $limit, true ) as $index => $value ) {
+					$layout             = new stdClass();
+					$layout->meta_id    = 3 * ( $index + 1 );
+					$layout->meta_value = $value;
+					$layouts[]          = $layout;
+				}
+
+				return $layouts;
+			}
+		);
 
 		WP_Mock::userFunction( 'maybe_unserialize' )
 			->andReturnUsing(
@@ -175,6 +187,38 @@ class BeaverBuilderDetectorTest extends HCaptchaTestCase {
 		$results  = $detector->detect();
 
 		self::assertSame( [], $results );
+	}
+
+	/**
+	 * Report only uninspected layouts beyond the limit.
+	 *
+	 * @dataProvider provide_layout_limits
+	 *
+	 * @param int  $count     Number of layouts.
+	 * @param bool $truncated Whether some layouts were left uninspected.
+	 */
+	public function test_layout_limit( int $count, bool $truncated ): void {
+		global $wpdb;
+
+		$this->setup_wpdb( array_fill( 0, $count, $this->build_meta_value( 'site', 'secret' ) ) );
+		$detector = new BeaverBuilderDetector();
+
+		self::assertCount( 1, $detector->detect() );
+		self::assertSame( $truncated, $detector->take_limit_reached() );
+		self::assertFalse( $detector->take_limit_reached() );
+		$wpdb->shouldHaveReceived( 'get_results' )->times( 50 );
+	}
+
+	/**
+	 * Provide layout counts around the scan limit.
+	 *
+	 * @return array
+	 */
+	public static function provide_layout_limits(): array {
+		return [
+			'exactly at limit' => [ 5000, false ],
+			'over limit'       => [ 10000, true ],
+		];
 	}
 
 	/**

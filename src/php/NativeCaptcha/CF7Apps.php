@@ -28,6 +28,11 @@ class CF7Apps {
 	public const WIDGET_ATTRIBUTE = 'data-hcap-cf7apps';
 
 	/**
+	 * Name of the validation field next to a CF7 Apps widget, where CF7 shows an error.
+	 */
+	public const DATA_NAME = 'cf7apps-hcaptcha';
+
+	/**
 	 * Run the original loader after WordPress has printed the footer scripts, as a fallback.
 	 */
 	private const FOOTER_PRIORITY = 21;

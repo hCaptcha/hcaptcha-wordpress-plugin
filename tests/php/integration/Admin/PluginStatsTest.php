@@ -15,6 +15,7 @@ use HCaptcha\Settings\General;
 use HCaptcha\Settings\SystemInfo;
 use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
 use ReflectionException;
+use tad\FunctionMocker\FunctionMocker;
 use WP_Error;
 
 /**
@@ -343,6 +344,22 @@ class PluginStatsTest extends HCaptchaWPTestCase {
 	 * @return void
 	 */
 	public function test_playground_blocks_reports(): void {
+		$constants                             = get_defined_constants();
+		$constants['HCAPTCHA_PLAYGROUND_MODE'] = true;
+
+		FunctionMocker::replace(
+			'defined',
+			static function ( $constant_name ) use ( $constants ) {
+				return array_key_exists( $constant_name, $constants );
+			}
+		);
+		FunctionMocker::replace(
+			'constant',
+			static function ( $constant_name ) use ( $constants ) {
+				return $constants[ $constant_name ] ?? null;
+			}
+		);
+
 		$home_url = static function (): string {
 			return 'https://playground.wordpress.net/';
 		};

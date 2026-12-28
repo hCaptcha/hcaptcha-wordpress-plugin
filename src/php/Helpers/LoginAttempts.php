@@ -11,7 +11,7 @@ namespace HCaptcha\Helpers;
  * Bounded failed-login storage.
  *
  * The store uses 1024 deterministic slots instead of attacker-controlled option
- * names. Each slot contains one record of at most 92 bytes, its counter saturates
+ * names. Each slot contains one record of at most 125 bytes, its counter saturates
  * at 1,000,000, and its TTL is clamped between one minute and ten years. A live
  * collision fails closed, while an expired slot can be reused.
  *
@@ -50,7 +50,7 @@ final class LoginAttempts {
 	/**
 	 * Maximum encoded record size in bytes.
 	 */
-	public const MAX_RECORD_BYTES = 92;
+	public const MAX_RECORD_BYTES = 125;
 
 	/**
 	 * Login attempt option prefix.
@@ -70,12 +70,12 @@ final class LoginAttempts {
 	/**
 	 * Stored record pattern.
 	 */
-	private const RECORD_PATTERN = '/^([a-f0-9]{64})\|([0-9]{1,7})\|([0-9]{1,19})$/D';
+	private const RECORD_PATTERN = '/^([a-f0-9]{64})\|([0-9]{1,7})\|(?:([a-f0-9]{32})\|)?([0-9]{1,19})$/D';
 
 	/**
 	 * MySQL stored record pattern.
 	 */
-	private const MYSQL_RECORD_PATTERN = '^[a-f0-9]{64}[|][0-9]{1,7}[|][0-9]{1,19}$';
+	private const MYSQL_RECORD_PATTERN = '^[a-f0-9]{64}[|][0-9]{1,7}[|]([a-f0-9]{32}[|])?[0-9]{1,19}$';
 
 	/**
 	 * Retire the legacy whole-map option without loading or deserializing it.
@@ -217,19 +217,20 @@ final class LoginAttempts {
 	 * @param string $address Address resolved by the trusted IP resolver.
 	 * @param int    $now     Current Unix timestamp.
 	 * @param int    $ttl     Failure-window lifetime in seconds.
+	 * @param string $username Attempted account, when known.
 	 *
 	 * @return int Active count, or MAX_FAILURES when the slot is unavailable.
 	 */
-	public function increment( string $address, int $now, int $ttl ): int {
+	public function increment( string $address, int $now, int $ttl, string $username = '' ): int {
 		global $wpdb;
 
 		$address_hash = $this->address_hash( $address );
 		$option_name  = $this->option_name( $address_hash );
 		$ttl          = min( max( self::MIN_TTL, $ttl ), self::MAX_TTL );
 		$expires      = $now + $ttl;
-		$new_record   = $this->encode( $address_hash, 1, $expires );
+		$owner        = '' === $username ? '' : $this->owner( $username ) . '|';
+		$new_record   = $this->encode( $address_hash, 1, $expires, $owner );
 		$prefix       = $address_hash . '|';
-		$suffix       = '|' . $expires;
 
 		$query = $wpdb->prepare(
 			"INSERT INTO $wpdb->options (option_name, option_value, autoload)
@@ -246,7 +247,8 @@ final class LoginAttempts {
 							CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(option_value, '|', 2), '|', -1) AS UNSIGNED) + 1,
 							%d
 						),
-						%s
+						IF(SUBSTRING_INDEX(SUBSTRING_INDEX(option_value, '|', 3), '|', -1) = %s, %s, '|'),
+						%d
 					)
 				ELSE option_value
 			END",
@@ -260,7 +262,9 @@ final class LoginAttempts {
 			$address_hash,
 			$prefix,
 			self::MAX_FAILURES,
-			$suffix
+			rtrim( $owner, '|' ),
+			'|' . $owner,
+			$expires
 		);
 
 		$result = false;
@@ -281,6 +285,21 @@ final class LoginAttempts {
 		wp_cache_delete( $option_name, 'options' );
 
 		return false === $result ? self::MAX_FAILURES : $this->read( $address, $now );
+	}
+
+	/**
+	 * Only a single known account can clear its own failures.
+	 *
+	 * A mixed, legacy or anonymous record has no owner and expires normally.
+	 *
+	 * @param string      $address Address resolved by the trusted IP resolver.
+	 * @param string|null $token Captured record.
+	 * @param string      $username Authenticated account.
+	 */
+	public function reset_for_login( string $address, ?string $token, string $username ): void {
+		if ( '' !== $username && null !== $token && preg_match( self::RECORD_PATTERN, $token, $matches ) && hash_equals( $matches[3], $this->owner( $username ) ) ) {
+			$this->reset( $address, $token );
+		}
 	}
 
 	/**
@@ -411,7 +430,7 @@ final class LoginAttempts {
 		}
 
 		$count   = (int) $matches[2];
-		$expires = (int) $matches[3];
+		$expires = (int) $matches[4];
 
 		if ( $count < 1 || $count > self::MAX_FAILURES || $expires < 1 ) {
 			return null;
@@ -425,16 +444,26 @@ final class LoginAttempts {
 	}
 
 	/**
+	 * Identify an account without retaining the submitted name.
+	 *
+	 * @param string $username Username.
+	 */
+	private function owner( string $username ): string {
+		return substr( hash_hmac( 'sha256', strtolower( $username ), wp_salt( 'auth' ) ), 0, 32 );
+	}
+
+	/**
 	 * Encode a stored record.
 	 *
 	 * @param string $address_hash Address hash.
 	 * @param int    $count        Failure count.
 	 * @param int    $expires      Expiration timestamp.
+	 * @param string $owner Optional account digest with separator.
 	 *
 	 * @return string
 	 */
-	private function encode( string $address_hash, int $count, int $expires ): string {
-		return $address_hash . '|' . $count . '|' . $expires;
+	private function encode( string $address_hash, int $count, int $expires, string $owner = '' ): string {
+		return $address_hash . '|' . $count . '|' . $owner . $expires;
 	}
 
 	/**

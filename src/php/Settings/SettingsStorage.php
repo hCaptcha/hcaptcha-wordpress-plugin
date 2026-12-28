@@ -67,7 +67,18 @@ class SettingsStorage {
 			}
 		}
 
-		$value    = array_merge( $value, $changes );
+		return self::write_prepared( array_merge( $value, $changes ), $network );
+	}
+
+	/**
+	 * Persist an already prepared value without applying active tab defaults again.
+	 *
+	 * @param array $value   Complete settings.
+	 * @param bool  $network Network scope.
+	 *
+	 * @return bool
+	 */
+	public static function write_prepared( array $value, bool $network ): bool {
 		$previous = self::$write;
 
 		self::$write = [

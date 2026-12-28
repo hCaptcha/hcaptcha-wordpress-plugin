@@ -76,6 +76,7 @@ coverage:
         - ./src/php/Helpers/FormSubmitTime.php
         - ./src/php/Helpers/HCaptcha.php
         - ./src/php/Helpers/Install.php
+        - ./src/php/Helpers/Interactivity.php
         - ./src/php/Helpers/LoginAttempts.php
         - ./src/php/Helpers/Minify/CSS.php
         - ./src/php/Helpers/Minify/JS.php

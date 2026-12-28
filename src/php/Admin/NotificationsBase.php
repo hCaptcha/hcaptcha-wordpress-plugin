@@ -57,7 +57,7 @@ abstract class NotificationsBase {
 			$urls['post_leadership']         = 'https://www.hcaptcha.com/post/hcaptcha-named-a-technology-leader-in-bot-management' . $utm_not;
 			$urls['rate']                    = 'https://wordpress.org/support/plugin/hcaptcha-for-forms-and-more/reviews/#new-post';
 			$urls['search_integrations']     = $urls['integrations'] . '#hcaptcha-integrations-search';
-			$urls['enterprise_features']     = 'https://www.hcaptcha.com/#enterprise-features' . $utm_not;
+			$urls['enterprise_features']     = 'https://www.hcaptcha.com' . $utm_not . '#enterprise-features';
 			$urls['statistics']              = $urls['advanced'] . '#statistics_1';
 			$urls['force']                   = $urls['general'] . '#force_1';
 			$urls['elementor_edit_form']     = HCAPTCHA_URL . '/assets/images/elementor-edit-form.png';
@@ -65,10 +65,10 @@ abstract class NotificationsBase {
 			$urls['passive_mode_demo']       = HCAPTCHA_URL . '/assets/images/demo/passive-mode.gif';
 			$urls['protect_content']         = $urls['advanced'] . '#protect_content_1';
 			$urls['protect_content_demo']    = HCAPTCHA_URL . '/assets/images/demo/protect-content.gif';
-			$urls['antispam']                = $urls['general'] . '#antispam_1';
+			$urls['antispam']                = $urls['anti_spam_page'] . '#antispam_1';
 			$urls['antispam_demo']           = HCAPTCHA_URL . '/assets/images/demo/antispam.gif';
-			$urls['token']                   = $urls['general'] . '#set_min_submit_time_1';
-			$urls['honeypot']                = $urls['general'] . '#honeypot_1';
+			$urls['token']                   = $urls['anti_spam_page'] . '#set_min_submit_time_1';
+			$urls['honeypot']                = $urls['anti_spam_page'] . '#honeypot_1';
 			$urls['honeypot_demo']           = HCAPTCHA_URL . '/assets/images/demo/honeypot.png';
 			$urls['onboarding']              = add_query_arg(
 				[
@@ -81,7 +81,7 @@ abstract class NotificationsBase {
 			$urls['ai_abilities']            = 'https://wordpress.org/plugins/hcaptcha-for-forms-and-more/#how%20do%20i%20use%20the%20new%20ai%20/%20abilities%20features%3F';
 			$urls['ai_abilities_img']        = HCAPTCHA_URL . '/assets/images/ai-abilities.png';
 			$urls['export_import_img']       = HCAPTCHA_URL . '/assets/images/export-import.png';
-			$urls['country_access']          = $urls['general'] . '#blacklisted_countries';
+			$urls['country_access']          = $urls['anti_spam_page'] . '#blacklisted_countries';
 			$urls['country_access_img']      = HCAPTCHA_URL . '/assets/images/country-access.png';
 			$urls['migration_wizard']        = $urls['tools'] . '#hcaptcha-migration-wizard';
 			$urls['migration_wizard_img']    = HCAPTCHA_URL . '/assets/images/migration-wizard.png';
@@ -89,7 +89,6 @@ abstract class NotificationsBase {
 			$urls['trusted_ip_headers_img']  = HCAPTCHA_URL . '/assets/images/trusted-ip-headers.png';
 			$urls['forms_events_trash']      = $urls['forms'];
 			$urls['forms_events_trash_img']  = HCAPTCHA_URL . '/assets/images/forms-events-trash.png';
-			$urls['events_dashboard_img']    = HCAPTCHA_URL . '/assets/images/events-dashboard.png';
 			$urls['paypal_payments']         = $urls['integrations'] . '#paypal_payments_status_1';
 			$urls['paypal_payments_img']     = HCAPTCHA_URL . '/assets/images/woocommerce-paypal-payments.png';
 			$urls['command_palette']         = $urls['general'];

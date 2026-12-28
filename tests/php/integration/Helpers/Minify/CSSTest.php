@@ -28,7 +28,7 @@ use Mockery;
 class CSSTest extends HCaptchaWPTestCase {
 
 	/**
-	 * Test canImportFile().
+	 * Inline CSS and readable paths must both be treated as literal input.
 	 *
 	 * @return void
 	 */
@@ -37,10 +37,7 @@ class CSSTest extends HCaptchaWPTestCase {
 
 		$subject->shouldAllowMockingProtectedMethods();
 
-		// Some CSS.
 		self::assertFalse( $subject->canImportFile( '.some-css { display: block; }' ) );
-
-		// Some file.
-		self::assertTrue( $subject->canImportFile( __FILE__ ) );
+		self::assertFalse( $subject->canImportFile( __FILE__ ) );
 	}
 }

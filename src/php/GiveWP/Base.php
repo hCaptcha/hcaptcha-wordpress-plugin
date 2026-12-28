@@ -57,6 +57,7 @@ abstract class Base {
 	private function init_hooks(): void {
 		add_action( static::ADD_CAPTCHA_HOOK, [ $this, 'add_captcha' ] );
 		add_action( static::VERIFY_HOOK, [ $this, 'verify' ] );
+		add_action( 'give_checkout_error_checks', [ $this, 'keep_proof' ], PHP_INT_MAX );
 		add_action( 'wp_ajax_give_paypal_commerce_create_order', [ $this, 'verify_paypal_order' ], 0 );
 		add_action( 'wp_ajax_nopriv_give_paypal_commerce_create_order', [ $this, 'verify_paypal_order' ], 0 );
 
@@ -85,11 +86,13 @@ abstract class Base {
 	/**
 	 * Add captcha to the form.
 	 *
-	 * @param int $form_id Form id.
+	 * @param int|mixed $form_id Form id.
 	 *
 	 * @return void
 	 */
-	public function add_captcha( int $form_id ): void {
+	public function add_captcha( $form_id ): void {
+		$form_id = (int) $form_id;
+
 		$args = [
 			'action' => static::ACTION,
 			'name'   => static::NAME,
@@ -129,6 +132,25 @@ abstract class Base {
 	}
 
 	/**
+	 * Keep the proof of the form accepted by GiveWP's AJAX check.
+	 *
+	 * GiveWP checks a legacy form via AJAX without a donation, and then sends it again with the same response.
+	 * A rejected form gets no grant, so one response still gives one donation or one attempt to log in.
+	 *
+	 * @return void
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	public function keep_proof(): void {
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- These are the native GiveWP markers of the check and login.
+		$is_check = ! empty( $_POST['give_ajax'] ) && ! isset( $_POST['give_login_submit'] );
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
+
+		if ( $is_check && ! give_get_errors() ) {
+			DonationGrant::keep();
+		}
+	}
+
+	/**
 	 * Verify the native GiveWP nonce and hCaptcha before PayPal creates an order.
 	 *
 	 * @return void
@@ -161,7 +183,7 @@ abstract class Base {
 			$this->reject_paypal_order( hcap_get_error_messages()['fail'] );
 		}
 
-		$error = API::verify( $entry );
+		$error = DonationGrant::verify( $entry );
 
 		if ( null !== $error ) {
 			$this->reject_paypal_order( $error );
@@ -228,7 +250,8 @@ abstract class Base {
 				: API::verify_preverified( $entry, $proof );
 		}
 
-		return API::verify( $entry );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- This is the native GiveWP marker of the check.
+		return $block || isset( $_POST['give_ajax'] ) ? API::verify( $entry ) : DonationGrant::verify( $entry );
 	}
 
 	/**
@@ -400,6 +423,11 @@ abstract class Base {
 		// The nonce is checked by API::verify() after this data is collected.
 		$emails = [];
 		// phpcs:disable WordPress.Security.NonceVerification.Missing, WordPress.Security.NonceVerification.Recommended
+		if ( $check_nonce && isset( $_POST['give_email'] ) ) {
+			// Mirror give_clean() for the scalar donor address.
+			$data['email'] = sanitize_text_field( wp_unslash( $_POST['give_email'] ) );
+		}
+
 		if ( ! $check_nonce && array_key_exists( 'email', $_REQUEST ) ) {
 			$emails[] = is_scalar( $_REQUEST['email'] )
 				? sanitize_text_field( wp_unslash( $_REQUEST['email'] ) )

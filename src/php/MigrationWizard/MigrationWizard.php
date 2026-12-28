@@ -111,10 +111,11 @@ class MigrationWizard {
 		wp_enqueue_script(
 			self::HANDLE,
 			constant( 'HCAPTCHA_URL' ) . "/assets/js/migration-wizard$min.js",
-			[ self::DIALOG_HANDLE ],
+			[ self::DIALOG_HANDLE, 'wp-i18n' ],
 			constant( 'HCAPTCHA_VERSION' ),
 			true
 		);
+		wp_set_script_translations( self::HANDLE, 'hcaptcha-for-forms-and-more', constant( 'HCAPTCHA_PATH' ) . '/languages' );
 
 		wp_localize_script(
 			self::HANDLE,
@@ -144,12 +145,23 @@ class MigrationWizard {
 		}
 		// @codeCoverageIgnoreEnd
 
-		$site_key         = $settings->get( 'site_key' );
-		$secret_key       = $settings->get( 'secret_key' );
-		$has_keys         = ! empty( $site_key ) && ! empty( $secret_key );
+		$has_keys         = $this->has_keys();
 		$general_url      = $settings->tab_url( General::class );
 		$integrations_url = $settings->tab_url( Integrations::class );
+		$providers        = __( 'reCAPTCHA, Cloudflare Turnstile, MTCaptcha, Really Simple CAPTCHA, or Prosopo Procaptcha', 'hcaptcha-for-forms-and-more' );
 		$saved_state      = get_transient( self::STATE_TRANSIENT );
+
+		// The user may have applied only part of the scan or edited integrations in another tab.
+		if ( isset( $saved_state['scan_data']['results'] ) ) {
+			$scan_result                                 = ScanResult::from_array( $saved_state['scan_data'] );
+			$saved_state['scan_data']['already_enabled'] = $this->get_already_enabled_surfaces( $scan_result );
+		}
+
+		if ( '1' === Request::filter_input( INPUT_GET, 'hcap_review_migration' ) ) {
+			echo '<div class="notice notice-warning inline"><p>';
+			esc_html_e( 'Automatic setup could not finish. Review the scan results and complete the migration manually.', 'hcaptcha-for-forms-and-more' );
+			echo '</p></div>';
+		}
 
 		?>
 			<div id="hcaptcha-migration-wizard" class="hcaptcha-migration-wizard"
@@ -161,7 +173,13 @@ class MigrationWizard {
 				<div class="wizard-step" data-step="welcome" style="display:none;">
 					<div class="wizard-step-content">
 						<p>
-							<?php esc_html_e( 'This wizard will scan your site for existing reCAPTCHA, Cloudflare Turnstile, MTCaptcha, or Really Simple CAPTCHA protection and help you migrate supported surfaces to hCaptcha.', 'hcaptcha-for-forms-and-more' ); ?>
+							<?php
+							printf(
+								/* translators: %s: list of CAPTCHA providers. */
+								esc_html__( 'This wizard will scan your site for existing %s protection and help you migrate supported surfaces to hCaptcha.', 'hcaptcha-for-forms-and-more' ),
+								esc_html( $providers )
+							);
+							?>
 						</p>
 						<ul class="wizard-info-list">
 							<li><?php esc_html_e( 'We will detect active CAPTCHA plugins and their settings.', 'hcaptcha-for-forms-and-more' ); ?></li>
@@ -190,7 +208,15 @@ class MigrationWizard {
 					<div class="wizard-step-content">
 						<h3><?php esc_html_e( 'Scan Results', 'hcaptcha-for-forms-and-more' ); ?></h3>
 						<div id="wizard-no-results" style="display:none;">
-							<p><?php esc_html_e( 'No existing reCAPTCHA, Turnstile, MTCaptcha, or Really Simple CAPTCHA configuration was detected on your site.', 'hcaptcha-for-forms-and-more' ); ?></p>
+							<p>
+								<?php
+								printf(
+									/* translators: %s: list of CAPTCHA providers. */
+									esc_html__( 'No existing %s configuration was detected on your site.', 'hcaptcha-for-forms-and-more' ),
+									esc_html( $providers )
+								);
+								?>
+							</p>
 							<p>
 								<?php
 
@@ -215,7 +241,8 @@ class MigrationWizard {
 									<thead>
 										<tr>
 											<th class="check-column">
-												<label for="wizard-select-all"></label><input type="checkbox" id="wizard-select-all" checked>
+												<label for="wizard-select-all" class="screen-reader-text"><?php esc_html_e( 'Select all surfaces', 'hcaptcha-for-forms-and-more' ); ?></label>
+												<input type="checkbox" id="wizard-select-all" checked>
 											</th>
 											<th><?php esc_html_e( 'Surface', 'hcaptcha-for-forms-and-more' ); ?></th>
 											<th><?php esc_html_e( 'Provider', 'hcaptcha-for-forms-and-more' ); ?></th>
@@ -352,6 +379,9 @@ class MigrationWizard {
 		];
 
 		set_transient( self::STATE_TRANSIENT, $state, self::STATE_EXPIRATION );
+
+		// Keys can change after the Tools tab opens. Do not cache their status with the scan.
+		$data['has_keys'] = $this->has_keys();
 
 		return $data;
 	}
@@ -500,16 +530,21 @@ class MigrationWizard {
 	}
 
 	/**
+	 * Check the current connection settings without sending key values to the browser.
+	 */
+	private function has_keys(): bool {
+		$settings = hcaptcha()->settings();
+
+		return ! empty( $settings->get( 'site_key' ) ) && ! empty( $settings->get( 'secret_key' ) );
+	}
+
+	/**
 	 * Verify hCaptcha keys are configured.
 	 *
 	 * @return WP_Error|null
 	 */
 	private function get_keys_error(): ?WP_Error {
-		$settings   = hcaptcha()->settings();
-		$site_key   = $settings->get( 'site_key' );
-		$secret_key = $settings->get( 'secret_key' );
-
-		if ( ! $site_key || ! $secret_key ) {
+		if ( ! $this->has_keys() ) {
 			return new WP_Error( 'keys_not_configured', __( 'hCaptcha keys are not configured.', 'hcaptcha-for-forms-and-more' ) );
 		}
 
@@ -555,8 +590,8 @@ class MigrationWizard {
 				continue;
 			}
 
-			$selected[] = $surface_id;
-			$changes    = $this->get_surface_changes( $surface_id, $changes + $stored ) + $changes;
+			$selected[ $surface_id ] = $surface_id;
+			$changes                 = $this->get_surface_changes( $surface_id, $changes + $stored ) + $changes;
 		}
 
 		if ( $changes && $this->save_surface_changes( $settings, $changes, $network ) ) {
@@ -595,11 +630,7 @@ class MigrationWizard {
 			return false;
 		}
 
-		foreach ( $changes as $key => $value ) {
-			// Initialize the cached field before setting its new value.
-			$settings->get( $key );
-			$settings->set( $key, $value );
-		}
+		$settings->refresh_settings();
 
 		return true;
 	}
@@ -702,11 +733,11 @@ class MigrationWizard {
 				: in_array( $option_val, $current, true );
 
 			if ( $enabled ) {
-				$already_enabled[] = $surface_id;
+				$already_enabled[ $surface_id ] = $surface_id;
 			}
 		}
 
-		return $already_enabled;
+		return array_values( $already_enabled );
 	}
 
 	/**
@@ -721,18 +752,6 @@ class MigrationWizard {
 			'applyError'         => __( 'An error occurred while applying migration. Please try again.', 'hcaptcha-for-forms-and-more' ),
 			'noSurfacesSelected' => __( 'Please select at least one surface to migrate.', 'hcaptcha-for-forms-and-more' ),
 			'okBtnText'          => __( 'OK', 'hcaptcha-for-forms-and-more' ),
-			'foundSurfaces'      => [
-				/* translators: %d: number of detected surfaces. */
-				__( 'We found existing CAPTCHA protection on %d surface.', 'hcaptcha-for-forms-and-more' ),
-				/* translators: %d: number of detected surfaces. */
-				__( 'We found existing CAPTCHA protection on %d surfaces.', 'hcaptcha-for-forms-and-more' ),
-			],
-			'migratableCount'    => [
-				/* translators: %d: number of migratable surfaces. */
-				__( '%d surface can be migrated to hCaptcha.', 'hcaptcha-for-forms-and-more' ),
-				/* translators: %d: number of migratable surfaces. */
-				__( '%d surfaces can be migrated to hCaptcha.', 'hcaptcha-for-forms-and-more' ),
-			],
 			'alreadyEnabled'     => __( 'Already enabled in hCaptcha.', 'hcaptcha-for-forms-and-more' ),
 			'providerRecaptcha'  => __( 'reCAPTCHA', 'hcaptcha-for-forms-and-more' ),
 			'providerTurnstile'  => __( 'Turnstile', 'hcaptcha-for-forms-and-more' ),

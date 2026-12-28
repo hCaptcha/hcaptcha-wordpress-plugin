@@ -14,6 +14,8 @@ namespace HCaptcha\Tests\Integration\Admin\Events;
 
 use Exception;
 use HCaptcha\Admin\Events\Events;
+use HCaptcha\Admin\Events\EventsTable;
+use HCaptcha\Admin\Events\FormsTable;
 use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Migrations\Migrations;
@@ -66,6 +68,55 @@ class EventsTest extends HCaptchaWPTestCase {
 		wp_cache_delete( Migrations::MIGRATED_VERSIONS_OPTION_NAME, 'options' );
 
 		parent::tearDown();
+	}
+
+	/**
+	 * Give the row checkbox a distinct, escaped name without changing the bulk action value.
+	 */
+	public function test_row_checkbox_labels(): void {
+		$item = (object) [
+			'id'      => 17,
+			'source'  => wp_json_encode( [ 'WordPress' ] ),
+			'form_id' => 'login "A"',
+		];
+
+		foreach ( [ FormsTable::class, EventsTable::class ] as $class ) {
+			$table  = ( new \ReflectionClass( $class ) )->newInstanceWithoutConstructor();
+			$column = $this->set_method_accessibility( $table, 'column_cb' );
+			$html   = $column->invoke( $table, $item );
+			$label  = FormsTable::class === $class ? 'Select WordPress form' : 'Select event 17 for WordPress form';
+
+			self::assertStringContainsString( 'aria-label="' . $label . ' login &quot;A&quot;"', $html );
+			self::assertStringContainsString( 'name="bulk-checkbox[]" value="17"', $html );
+		}
+	}
+
+	/**
+	 * The local event date and its UTC timestamp identify the same instant.
+	 */
+	public function test_date_column_identifies_utc_at_midnight(): void {
+		$table = ( new \ReflectionClass( EventsTable::class ) )->newInstanceWithoutConstructor();
+		$this->set_protected_property(
+			$table,
+			'datetime_format',
+			[
+				'date' => 'Y-m-d',
+				'time' => 'H:i',
+			]
+		);
+		$column = $this->set_method_accessibility( $table, 'column_date_gmt' );
+
+		$timezone = static fn(): string => 'Asia/Kathmandu';
+		add_filter( 'pre_option_timezone_string', $timezone );
+
+		try {
+			self::assertSame(
+				'<time datetime="2026-12-13T22:30:00Z">2026-12-14 04:15</time>',
+				$column->invoke( $table, (object) [ 'date_gmt' => '2026-12-13 22:30:00' ] )
+			);
+		} finally {
+			remove_filter( 'pre_option_timezone_string', $timezone );
+		}
 	}
 
 	/**
@@ -485,7 +536,7 @@ class EventsTest extends HCaptchaWPTestCase {
 		$expected_query  = "CREATE TABLE {$wpdb->prefix}hcaptcha_events (
 		    id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
 		    source      VARCHAR(256)    NOT NULL,
-		    form_id     VARCHAR(20)     NOT NULL,
+		    form_id     VARCHAR(63)     NOT NULL,
 		    ip          VARCHAR(39)     NOT NULL,
 		    user_agent  VARCHAR(256)    NOT NULL,
 		    uuid        VARCHAR(36)     NOT NULL,
@@ -496,13 +547,13 @@ class EventsTest extends HCaptchaWPTestCase {
 		    PRIMARY KEY (id),
 		    KEY source (source(191)),
 		    KEY form_id (form_id),
-		    KEY hcaptcha_id (source(191), form_id),
+		    KEY hcaptcha_id (source(191), form_id(20)),
 		    KEY ip (ip),
 		    KEY uuid (uuid),
 		    KEY date_gmt (date_gmt),
 		    KEY status_date_gmt (status, date_gmt),
 		    KEY status_trashed_at_gmt (status, trashed_at_gmt),
-		    KEY status_source_form (status, source(191), form_id)
+		    KEY status_source_form (status, source(191), form_id(20))
 		) $charset_collate";
 		$filter          = static function ( $queries ) use ( &$actual_query ) {
 			$actual_query = $queries;
@@ -1271,6 +1322,62 @@ class EventsTest extends HCaptchaWPTestCase {
 		);
 	}
 
+	/** The Source header must sort by the database column on both screens. */
+	public function test_source_sort(): void {
+		$this->drop_table();
+		Events::create_table( true );
+		$this->set_trash_schema_ready( true );
+		foreach ( [ 'Lima', 'Zulu', 'Alpha' ] as $source ) {
+			$this->insert_event( [ 'source' => wp_json_encode( [ $source ] ) ] );
+		}
+
+		set_current_screen( 'tools' );
+
+		try {
+			foreach ( [ new EventsTable( 'tools' ), new FormsTable( 'tools' ) ] as $table ) {
+				$_GET['orderby'] = $table->get_sortable_columns()['name'][0];
+				foreach ( [ 'asc', 'desc' ] as $order ) {
+					$_GET['order'] = $order;
+					$table->prepare_items();
+					$expected = [ '["Alpha"]', '["Lima"]', '["Zulu"]' ];
+					self::assertSame( 'asc' === $order ? $expected : array_reverse( $expected ), wp_list_pluck( $table->items, 'source' ) );
+				}
+			}
+		} finally {
+			unset( $_GET['orderby'], $_GET['order'] );
+			set_current_screen( 'front' );
+		}
+	}
+
+	/** Pages must be disjoint even when the primary sort key is identical. */
+	public function test_stable_event_pages(): void {
+		$this->drop_table();
+		Events::create_table( true );
+		$this->set_trash_schema_ready( true );
+		$now = gmdate( 'Y-m-d H:i:s' );
+
+		foreach ( [ '03', '01', '04', '02' ] as $id ) {
+			$this->insert_event(
+				[
+					'form_id'  => $id,
+					'date_gmt' => $now,
+				]
+			);
+		}
+
+		foreach ( [ 'date_gmt', 'form_id' ] as $column ) {
+			$args  = [
+				'columns' => [ 'date_gmt', 'form_id' ],
+				'orderby' => $column,
+				'limit'   => 2,
+			];
+			$first = Events::get_events( $args );
+			$next  = Events::get_events( $args + [ 'offset' => 2 ] );
+			$ids   = array_column( array_merge( $first['items'], $next['items'] ), 'form_id' );
+			self::assertSame( 'form_id' === $column ? [ '01', '02', '03', '04' ] : [ '03', '01', '04', '02' ], $ids );
+		}
+	}
+
 	/**
 	 * Test get_events() handles a failed SQL query.
 	 *
@@ -1287,6 +1394,34 @@ class EventsTest extends HCaptchaWPTestCase {
 			],
 			Events::get_events( [ 'columns' => [ 'missing_column' ] ] )
 		);
+	}
+
+	/** Count each source and form ID pair once per status on Forms only. */
+	public function test_grouped_status_counts(): void {
+		$this->drop_table();
+		Events::create_table( true );
+		$this->set_trash_schema_ready( true );
+		$this->insert_event();
+		$this->insert_event();
+		$this->insert_event( [ 'source' => '["Other"]' ] );
+		$this->insert_event( [ 'form_id' => 'second' ] );
+		$this->insert_event( [ 'status' => Events::STATUS_TRASH ] );
+		$this->insert_event( [ 'status' => Events::STATUS_TRASH ] );
+
+		set_current_screen( 'tools' );
+
+		try {
+			foreach ( [ new FormsTable( 'tools' ), new EventsTable( 'tools' ) ] as $table ) {
+				$views = $this->set_method_accessibility( $table, 'get_views' )->invoke( $table );
+				self::assertStringContainsString( $table instanceof FormsTable ? '(3)' : '(4)', wp_strip_all_tags( $views[ Events::STATUS_ACTIVE ] ) );
+				self::assertStringContainsString( $table instanceof FormsTable ? '(1)' : '(2)', wp_strip_all_tags( $views[ Events::STATUS_TRASH ] ) );
+			}
+		} finally {
+			set_current_screen( 'front' );
+		}
+
+		$this->set_trash_schema_ready( false );
+		self::assertSame( 3, Events::get_status_counts( [ 'group_by_form' => true ] )[ Events::STATUS_ACTIVE ] );
 	}
 
 	/**

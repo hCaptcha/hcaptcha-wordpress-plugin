@@ -88,6 +88,8 @@ abstract class Base {
 		);
 
 		if ( null !== $error_message ) {
+			// The default attachment filter runs later even when the post data is false.
+			unset( $_FILES['attachfile'] );
 			WPF()->notice->add( $error_message, 'error' );
 
 			return false;
@@ -111,14 +113,20 @@ abstract class Base {
 	}
 
 	/**
-	 * Filter printed hCaptcha scripts status and return true if WPForo template filter was used.
+	 * Keep the SDK available for dynamic wpForo forms except on tags and error pages.
 	 *
 	 * @param bool|mixed $status Print scripts status.
 	 *
 	 * @return bool
 	 */
 	public function print_hcaptcha_scripts( $status ): bool {
-		return did_filter( 'wpforo_template' ) || $status;
+		if ( $status || ! did_filter( 'wpforo_template' ) ) {
+			return (bool) $status;
+		}
+
+		$current = function_exists( 'WPF' ) ? WPF()->current_object : [];
+
+		return empty( $current['is_404'] ) && ! in_array( $current['template'] ?? '', [ 'tags', '404' ], true );
 	}
 
 	/**

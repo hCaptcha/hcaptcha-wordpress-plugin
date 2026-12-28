@@ -20,10 +20,44 @@ class Register {
 	/** Nonce name. */
 	private const NONCE = 'hcaptcha_download_manager_register_nonce';
 
+	/** Script handle. */
+	private const HANDLE = 'hcaptcha-download-manager';
+
 	/** Constructor. */
 	public function __construct() {
+		add_action( 'init', [ $this, 'verify_before_session' ], 9 );
 		add_action( 'wpdm_register_form', [ $this, 'add_captcha' ] );
 		add_filter( 'registration_errors', [ $this, 'verify' ], 10, 3 );
+	}
+
+	/** Download Manager copies registration data to the session at init priority 10. */
+	public function verify_before_session(): void {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified below.
+		if ( ! isset( $_POST['wpdm_reg'] ) ) {
+			return;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$login = is_string( $_POST['wpdm_reg']['user_login'] ?? null ) ? sanitize_user( wp_unslash( $_POST['wpdm_reg']['user_login'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$email  = is_string( $_POST['wpdm_reg']['user_email'] ?? null ) ? sanitize_email( wp_unslash( $_POST['wpdm_reg']['user_email'] ) ) : '';
+		$errors = $this->verify( new WP_Error(), $login, $email );
+
+		if ( ! $errors->has_errors() ) {
+			return;
+		}
+
+		$message = $errors->get_error_message();
+		if ( function_exists( 'wpdm_is_ajax' ) && wpdm_is_ajax() ) {
+			wp_send_json(
+				[
+					'success' => false,
+					'message' => $message,
+				]
+			);
+		}
+
+		wp_die( esc_html( $message ), '', [ 'response' => 403 ] );
 	}
 
 	/** Add the challenge to Download Manager's form. */
@@ -34,6 +68,16 @@ class Register {
 				'name'   => self::NONCE,
 				'id'     => $this->get_expected_id(),
 			]
+		);
+
+		$min = hcap_min_suffix();
+
+		wp_enqueue_script(
+			self::HANDLE,
+			HCAPTCHA_URL . "/assets/js/hcaptcha-download-manager$min.js",
+			[ 'jquery' ],
+			HCAPTCHA_VERSION,
+			true
 		);
 	}
 

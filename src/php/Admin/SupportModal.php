@@ -260,9 +260,12 @@ class SupportModal {
 				</div>
 
 				<div class="hcaptcha-support-modal-footer">
+					<p id="hcaptcha-support-paste-info" class="description">
+						<?php esc_html_e( 'Choosing GitHub or WordPress.org copies the report. In the new tab, press Ctrl+V (Cmd+V on Mac) to paste it into the description.', 'hcaptcha-for-forms-and-more' ); ?>
+					</p>
 					<div class="hcaptcha-support-actions">
 						<div class="hcaptcha-support-action" data-hcaptcha-support-action="github">
-							<button type="button" class="button button-primary" data-hcaptcha-support-continue="github">
+							<button type="button" class="button button-primary" data-hcaptcha-support-continue="github" aria-describedby="hcaptcha-support-paste-info">
 								<?php esc_html_e( 'Continue on GitHub', 'hcaptcha-for-forms-and-more' ); ?>
 							</button>
 							<span class="hcaptcha-support-recommended" hidden>
@@ -278,7 +281,7 @@ class SupportModal {
 							</div>
 						</div>
 						<div class="hcaptcha-support-action" data-hcaptcha-support-action="wordpress">
-							<button type="button" class="button button-secondary" data-hcaptcha-support-continue="wordpress" aria-describedby="hcaptcha-support-wordpress-description hcaptcha-support-wordpress-copy-description" disabled>
+							<button type="button" class="button button-secondary" data-hcaptcha-support-continue="wordpress" aria-describedby="hcaptcha-support-paste-info">
 								<?php esc_html_e( 'Continue on WordPress.org', 'hcaptcha-for-forms-and-more' ); ?>
 							</button>
 							<span class="hcaptcha-support-recommended" hidden>
@@ -292,17 +295,12 @@ class SupportModal {
 									<?php esc_html_e( 'Best for general setup questions and public community support.', 'hcaptcha-for-forms-and-more' ); ?>
 								</p>
 								<p id="hcaptcha-support-wordpress-copy-description" class="description">
-									<?php esc_html_e( 'First copy the report, then open the WordPress.org new topic form and paste it into the topic description.', 'hcaptcha-for-forms-and-more' ); ?>
+									<?php esc_html_e( 'Enter a topic title and paste the report into the description.', 'hcaptcha-for-forms-and-more' ); ?>
 								</p>
 							</div>
 						</div>
-						<div class="hcaptcha-support-action hcaptcha-support-copy-action" data-hcaptcha-support-action="copy">
-							<button type="button" class="button button-secondary" data-hcaptcha-support-copy>
-								<?php esc_html_e( 'Copy report', 'hcaptcha-for-forms-and-more' ); ?>
-							</button>
-							<div id="hcaptcha-support-status" class="hcaptcha-support-status" role="status" aria-live="polite"></div>
-						</div>
 					</div>
+					<div id="hcaptcha-support-status" class="hcaptcha-support-status" role="status" aria-live="polite"></div>
 				</div>
 			</div>
 		</div>
@@ -453,8 +451,11 @@ class SupportModal {
 		return [
 			'copySuccess'     => __( 'Report copied to clipboard.', 'hcaptcha-for-forms-and-more' ),
 			'copyError'       => __( 'Cannot copy the report automatically. Please copy it from the report field.', 'hcaptcha-for-forms-and-more' ),
+			'pasteReport'     => __( 'Press Ctrl+V (Cmd+V on Mac) to paste the full report here.', 'hcaptcha-for-forms-and-more' ),
+			'openGithub'      => __( 'Open GitHub', 'hcaptcha-for-forms-and-more' ),
+			'openWordPress'   => __( 'Open WordPress.org', 'hcaptcha-for-forms-and-more' ),
 			'summaryRequired' => __( 'Please enter a summary before continuing.', 'hcaptcha-for-forms-and-more' ),
-			'openFailed'      => __( 'Your browser blocked the new tab. Please allow popups and try again.', 'hcaptcha-for-forms-and-more' ),
+			'openFailed'      => __( 'Report copied. Your browser blocked the new tab.', 'hcaptcha-for-forms-and-more' ),
 			'emptyValue'      => __( 'Not provided', 'hcaptcha-for-forms-and-more' ),
 			'report'          => [
 				'summary'      => __( 'Summary', 'hcaptcha-for-forms-and-more' ),

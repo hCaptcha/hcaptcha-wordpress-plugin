@@ -74,13 +74,10 @@ class Login extends Base {
 			return;
 		}
 
-		$hcaptcha    = $this->get_hcap_form();
-		$pattern     = '/(<div class="elementor-field-group.+?<button type="submit")/s';
-		$replacement = $hcaptcha . "\n$1";
-		$form        = preg_replace( $pattern, $replacement, $form );
+		$pattern = '/<div class="elementor-field-group.+?<button type="submit"/s';
 
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
-		echo $form;
+		echo HCaptcha::insert_before( $pattern, $this->get_hcap_form() . "\n", $form );
 	}
 
 	/**
@@ -93,7 +90,11 @@ class Login extends Base {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function verify( $user, string $password ) {
-		if ( ! doing_action( 'wp_ajax_nopriv_uael_login_form_submit' ) ) {
+		$ajax = doing_action( 'wp_ajax_nopriv_uael_login_form_submit' ) || doing_action( 'wp_ajax_uael_login_form_submit' );
+
+		// UAEL checks its login nonce before calling wp_signon() during init.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Match the native submit marker, including an empty button value.
+		if ( ! $ajax && ! ( doing_action( 'init' ) && isset( $_POST['uael-login-submit'], $_POST['uael-login-nonce'] ) ) ) {
 			return $user;
 		}
 
@@ -106,7 +107,7 @@ class Login extends Base {
 				'nonce_name'   => self::NONCE,
 				'nonce_action' => self::ACTION,
 				'data'         => EntryData::from_array(
-					(array) Request::filter_input( INPUT_POST, 'data' ),
+					$ajax ? (array) Request::filter_input( INPUT_POST, 'data' ) : [ 'username' => Request::filter_input( INPUT_POST, 'username' ) ],
 					[
 						'username' => 'username',
 					]
@@ -117,6 +118,10 @@ class Login extends Base {
 
 		if ( null === $error_message ) {
 			return $user;
+		}
+
+		if ( ! $ajax ) {
+			return new WP_Error( 'incorrect_password', $error_message );
 		}
 
 		wp_send_json_error( [ 'hCaptchaError' => $error_message ] );

@@ -1,5 +1,14 @@
 // noinspection JSUnresolvedFunction,JSUnresolvedVariable
 
+afterEach( () => {
+	const app = window.hCaptchaACFE;
+	if ( app?.submittedHandler ) {
+		document.removeEventListener( 'hCaptchaSubmitted', app.submittedHandler );
+		window.removeEventListener( 'pageshow', app.pageShowHandler );
+	}
+	delete window.hCaptchaACFE;
+} );
+
 describe( 'hCaptcha ACFE', () => {
 	let hcaptchaParams;
 	let ajaxPrefilterCallback;
@@ -12,18 +21,7 @@ describe( 'hCaptcha ACFE', () => {
 		};
 	}
 
-	// Init params
-	hcaptchaParams = initParams();
-
-	// Mock window.hCaptcha object and methods
-	window.hCaptcha = {
-		getParams: jest.fn( () => hcaptchaParams ),
-		setParams: jest.fn( ( params ) => {
-			hcaptchaParams = params;
-		} ),
-	};
-
-	window.hCaptchaBindEvents = jest.fn();
+	let originalOnLoad;
 
 	// Mock ACFE reCAPTCHA field type.
 	const acfeRecaptchaField = function() {};
@@ -31,23 +29,6 @@ describe( 'hCaptcha ACFE', () => {
 	const nativeRender = jest.fn();
 	const nativeReset = jest.fn();
 	const nativeOnInvalidField = jest.fn();
-
-	acfeRecaptchaField.prototype.initialize = nativeInitialize;
-	acfeRecaptchaField.prototype.render = nativeRender;
-	acfeRecaptchaField.prototype.reset = nativeReset;
-	acfeRecaptchaField.prototype.onInvalidField = nativeOnInvalidField;
-
-	window.acf = {
-		getFieldType: jest.fn( () => acfeRecaptchaField ),
-		val: jest.fn( ( $el, value ) => {
-			$el.val( value );
-		} ),
-	};
-	global.acf = window.acf;
-
-	// Mock window.hCaptchaOnLoad
-	window.hCaptchaOnLoad = jest.fn();
-	const originalOnLoad = window.hCaptchaOnLoad;
 
 	// Provide a minimal jQuery stub for the asset under test
 	const jqOn = jest.fn();
@@ -64,16 +45,33 @@ describe( 'hCaptcha ACFE', () => {
 		ajaxPrefilterCallback = callback;
 	} );
 
-	global.jQuery = jqFn;
-	window.jQuery = jqFn;
-
-	document.body.innerHTML = '<div class="acfe-field-recaptcha"><input type="hidden" id="acf-field_test" value=""></div>';
-
-	require( '../../../assets/js/hcaptcha-acfe.js' );
-
-	afterEach( () => {
-		// Initialize hcaptchaParams
+	beforeEach( () => {
+		jest.resetModules();
+		jest.clearAllMocks();
 		hcaptchaParams = initParams();
+		window.hCaptcha = {
+			getParams: jest.fn( () => hcaptchaParams ),
+			setParams: jest.fn( ( params ) => {
+				hcaptchaParams = params;
+			} ),
+		};
+		window.hCaptchaBindEvents = jest.fn();
+		originalOnLoad = jest.fn();
+		window.hCaptchaOnLoad = originalOnLoad;
+		acfeRecaptchaField.prototype.initialize = nativeInitialize;
+		acfeRecaptchaField.prototype.render = nativeRender;
+		acfeRecaptchaField.prototype.reset = nativeReset;
+		acfeRecaptchaField.prototype.onInvalidField = nativeOnInvalidField;
+		window.acf = {
+			getFieldType: jest.fn( () => acfeRecaptchaField ),
+			val: jest.fn( ( $el, value ) => {
+				$el.val( value );
+			} ),
+		};
+		window.jQuery = jqFn;
+		document.body.innerHTML = '<div class="acfe-field-recaptcha"><input type="hidden" id="acf-field_test" value=""></div>';
+
+		require( '../../../assets/js/hcaptcha-acfe.js' );
 	} );
 
 	test( 'sets custom callbacks and calls original hCaptchaOnLoad', () => {
@@ -120,6 +118,21 @@ describe( 'hCaptcha ACFE', () => {
 		expect( acfeRecaptchaField.prototype.render ).not.toBe( nativeRender );
 		expect( acfeRecaptchaField.prototype.reset ).not.toBe( nativeReset );
 		expect( acfeRecaptchaField.prototype.onInvalidField ).not.toBe( nativeOnInvalidField );
+	} );
+
+	test( 'a successful core callback updates the hidden field only once', () => {
+		const change = jest.fn();
+		const input = document.getElementById( 'acf-field_test' );
+		input.addEventListener( 'change', change );
+		hcaptchaParams.callback = ( token ) => {
+			document.dispatchEvent( new CustomEvent( 'hCaptchaSubmitted', { detail: { token } } ) );
+		};
+		window.hCaptchaACFE.installCallbacks();
+		hcaptchaParams.callback( 'new-token' );
+		input.removeEventListener( 'change', change );
+
+		expect( change ).toHaveBeenCalledTimes( 1 );
+		expect( input.value ).toBe( 'new-token' );
 	} );
 
 	test( 'syncs submitted token into ACFE hidden field', () => {

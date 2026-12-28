@@ -78,10 +78,10 @@ class Form {
 			'id'     => $this->get_id( (int) ( $form_attrs['job_id'] ?? 0 ) ),
 		];
 
-		$html = preg_replace(
-			'#(<div class="awsm-job-form-group">\s*?<input type="submit")#',
-			'<div class="awsm-job-form-group">' . HCaptcha::form( $args ) . "</div>\n$1",
-			$html
+		$html = HCaptcha::insert_before(
+			'#<div class="awsm-job-form-group">\s*?<input type="submit"#',
+			'<div class="awsm-job-form-group">' . HCaptcha::form( $args ) . "</div>\n",
+			(string) $html
 		);
 
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped

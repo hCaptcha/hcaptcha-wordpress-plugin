@@ -35,10 +35,15 @@ describe( 'HCaptcha', () => {
 			submitButtonSelector: 'test-selector',
 		};
 
-		hCaptcha.foundForms.push( testForm );
+		const form = document.createElement( 'form' );
+		form.dataset.hCaptchaId = testForm.hCaptchaId;
+		document.body.append( form );
+		hCaptcha.formBindings.set( form, testForm );
 
 		expect( hCaptcha.getFoundFormById( 'test-id' ) ).toEqual( testForm );
 		expect( hCaptcha.getFoundFormById( 'non-existent-id' ) ).toBeNull();
+		form.remove();
+		expect( hCaptcha.getFoundFormById( 'test-id' ) ).toBeNull();
 	} );
 
 	test( 'isSameOrDescendant', () => {
@@ -62,6 +67,59 @@ describe( 'HCaptcha', () => {
 		expect( hCaptcha.getParams() ).not.toEqual( testParams );
 		hCaptcha.setParams( testParams );
 		expect( hCaptcha.getParams() ).toEqual( testParams );
+	} );
+
+	test.each( [ 'cr-qna-new-q-form', 'cr-qna-list-inl-answ' ] )( 'Customer Reviews binds only the nearest %s container', ( className ) => {
+		const tab = createElement( 'div', { id: 'tab-cr_qna' } );
+		const form = createElement( 'div', { class: className } );
+		const widget = createElement( 'div', { class: 'h-captcha', 'data-size': 'normal' } );
+		form.appendChild( widget );
+		tab.appendChild( form );
+		document.body.appendChild( tab );
+
+		global.wp.hooks.applyFilters.mockImplementation( ( hook, value ) =>
+			hook === 'hcaptcha.formSelector' ? value + ', div#tab-cr_qna, div.' + className : value,
+		);
+		const render = jest.spyOn( hCaptcha, 'render' ).mockReturnValue( 'widget' );
+
+		try {
+			hCaptcha.bindEvents( widget );
+			expect( render ).toHaveBeenCalledTimes( 1 );
+			expect( form.dataset.hCaptchaId ).toBeTruthy();
+			expect( tab.dataset.hCaptchaId ).toBeUndefined();
+
+			hCaptcha.bindEvents();
+			expect( render ).toHaveBeenCalledTimes( 2 );
+			expect( hCaptcha.formBindings.has( tab ) ).toBe( false );
+		} finally {
+			tab.remove();
+		}
+	} );
+
+	test( 'targeted binding only searches the connected widget owner', () => {
+		const host = document.createElement( 'div' );
+		host.innerHTML = '<form><h-captcha class="h-captcha"></h-captcha></form>'.repeat( 10 );
+		document.body.appendChild( host );
+		const forms = [ ...host.querySelectorAll( 'form' ) ];
+		const widgets = [ ...host.querySelectorAll( '.h-captcha' ) ];
+		const lookups = forms.map( ( form ) => jest.spyOn( form, 'querySelector' ) );
+		const render = jest.spyOn( hCaptcha, 'render' ).mockReturnValue( 'widget' );
+
+		try {
+			hCaptcha.bindEvents( widgets[ 4 ] );
+			expect( render ).toHaveBeenCalledTimes( 1 );
+			expect( render ).toHaveBeenCalledWith( widgets[ 4 ] );
+			expect( lookups.filter( ( spy ) => spy.mock.calls.length ) ).toEqual( [ lookups[ 4 ] ] );
+
+			forms[ 0 ].remove();
+			hCaptcha.bindEvents( widgets[ 0 ] );
+			expect( render ).toHaveBeenCalledTimes( 1 );
+
+			hCaptcha.bindEvents();
+			expect( render ).toHaveBeenCalledTimes( 10 );
+		} finally {
+			host.remove();
+		}
 	} );
 
 	test( 'bindEvents and reset', () => {
@@ -155,7 +213,7 @@ describe( 'HCaptcha', () => {
 		form.dataset.hCaptchaId = hCaptchaId;
 
 		// Found forms should contain an entry mapping id -> widgetId
-		hCaptcha.foundForms.push( { hCaptchaId, widgetId, submitButtonElement: null } );
+		hCaptcha.formBindings.set( form, { hCaptchaId, widgetId, submitButtonElement: null } );
 
 		expect( hCaptcha.getWidgetId( child ) ).toBe( widgetId );
 
@@ -224,7 +282,7 @@ describe( 'HCaptcha', () => {
 		const widgetId = 'widget-5678';
 
 		form.dataset.hCaptchaId = hCaptchaId;
-		hCaptcha.foundForms.push( { hCaptchaId, widgetId, submitButtonElement: null } );
+		hCaptcha.formBindings.set( form, { hCaptchaId, widgetId, submitButtonElement: null } );
 
 		// Mock hcaptcha API
 		global.hcaptcha = {
@@ -258,7 +316,7 @@ describe( 'HCaptcha', () => {
 		const widgetId = 'widget-1';
 
 		form.dataset.hCaptchaId = hCaptchaId;
-		hCaptcha.foundForms.push( { hCaptchaId, widgetId, submitButtonElement: submit } );
+		hCaptcha.formBindings.set( form, { hCaptchaId, widgetId, submitButtonElement: submit } );
 
 		// Mock the event as it would be on the 'submit' button (listener attached to button)
 		const preventDefault = jest.fn();
@@ -303,7 +361,7 @@ describe( 'HCaptcha', () => {
 		const widgetId = 'widget-2';
 
 		form.dataset.hCaptchaId = hCaptchaId;
-		hCaptcha.foundForms.push( { hCaptchaId, widgetId, submitButtonElement: submit } );
+		hCaptcha.formBindings.set( form, { hCaptchaId, widgetId, submitButtonElement: submit } );
 
 		const preventDefault = jest.fn();
 		const stopPropagation = jest.fn();
@@ -339,7 +397,7 @@ describe( 'HCaptcha', () => {
 		form.dataset.hCaptchaId = hCaptchaId;
 
 		// Push found form without widgetId
-		hCaptcha.foundForms.push( { hCaptchaId, widgetId: '', submitButtonElement: submit } );
+		hCaptcha.formBindings.set( form, { hCaptchaId, widgetId: '', submitButtonElement: submit } );
 
 		const preventDefault = jest.fn();
 		const stopPropagation = jest.fn();
@@ -389,7 +447,7 @@ describe( 'HCaptcha', () => {
 		const widgetId = 'wid-1';
 
 		form.dataset.hCaptchaId = hCaptchaId;
-		hCaptcha.foundForms.push( { hCaptchaId, widgetId, submitButtonElement: submit } );
+		hCaptcha.formBindings.set( form, { hCaptchaId, widgetId, submitButtonElement: submit } );
 
 		// Mock hcaptcha API
 		global.hcaptcha = { execute: jest.fn() };
@@ -436,7 +494,7 @@ describe( 'HCaptcha', () => {
 		const widgetId = 'wid-2';
 
 		form.dataset.hCaptchaId = hCaptchaId;
-		hCaptcha.foundForms.push( { hCaptchaId, widgetId, submitButtonElement: submit } );
+		hCaptcha.formBindings.set( form, { hCaptchaId, widgetId, submitButtonElement: submit } );
 
 		// Mocks
 		global.hcaptcha = { execute: jest.fn() };
@@ -449,7 +507,7 @@ describe( 'HCaptcha', () => {
 
 		hCaptcha.validate( event );
 
-		expect( callbackSpy ).toHaveBeenCalledWith( 'tok-123' );
+		expect( callbackSpy ).toHaveBeenCalledWith( 'tok-123', widget );
 		expect( global.hcaptcha.execute ).not.toHaveBeenCalled();
 
 		// Cleanup
@@ -530,7 +588,7 @@ describe( 'HCaptcha', () => {
 		const widgetId = 'wid-x';
 
 		form.dataset.hCaptchaId = hCaptchaId;
-		hCaptcha.foundForms.push( { hCaptchaId, widgetId, submitButtonElement: submit } );
+		hCaptcha.formBindings.set( form, { hCaptchaId, widgetId, submitButtonElement: submit } );
 
 		// Mock hcaptcha API so execute exists
 		global.hcaptcha = { execute: jest.fn() };
@@ -596,6 +654,37 @@ describe( 'HCaptcha', () => {
 
 		// Cleanup
 		document.body.removeChild( style );
+	} );
+
+	test.each( [ true, false ] )( 'Twenty Twenty-One with Droit and theme toggle %s', ( enabled ) => {
+		const container = document.createElement( 'div' );
+		container.innerHTML = '<style id="twenty-twenty-one-style-css"></style><style id="dtdr-public-inline-css"></style>';
+		if ( enabled ) {
+			container.innerHTML += '<button id="dark-mode-toggler"></button>';
+		}
+		document.body.appendChild( container );
+
+		try {
+			hCaptcha.setDarkData();
+			expect( hCaptcha.darkElement ).toBe( enabled ? document.body : document.documentElement );
+			expect( hCaptcha.darkClass ).toBe( enabled ? 'is-dark-theme' : 'drdt-dark-mode' );
+		} finally {
+			container.remove();
+		}
+	} );
+
+	test.each( [ 'wp-dark-mode-css', 'wp-dark-mode-frontend-css' ] )( 'detects WP Dark Mode using %s', ( id ) => {
+		const style = document.createElement( 'style' );
+		style.id = id;
+		document.head.appendChild( style );
+
+		try {
+			hCaptcha.setDarkData();
+			expect( hCaptcha.darkElement ).toBe( document.documentElement );
+			expect( hCaptcha.darkClass ).toBe( 'wp-dark-mode-active' );
+		} finally {
+			style.remove();
+		}
 	} );
 
 	test( 'setDarkData uses filtered darkData including custom provider', () => {
@@ -683,12 +772,32 @@ describe( 'HCaptcha', () => {
 		hCaptcha.observeDarkMode();
 
 		// Assert
-		expect( hCaptcha.observingDarkMode ).toBe( true );
+		expect( hCaptcha.observingDarkMode ).toBe( false );
 		expect( global.MutationObserver ).not.toHaveBeenCalled();
 		expect( bindSpy ).not.toHaveBeenCalled();
 
 		// Cleanup
 		global.MutationObserver = MOBackup;
+	} );
+
+	test.each( [ 'light', 'dark' ] )( 'a late auto widget follows the site after a %s widget', ( theme ) => {
+		const widget = document.createElement( 'div' );
+		const host = document.createElement( 'div' );
+		host.className = 'dark-on';
+		jest.spyOn( hCaptcha, 'getParams' ).mockReturnValue( { theme } );
+		jest.spyOn( hCaptcha, 'observePasswordManagers' ).mockImplementation( () => {} );
+		jest.spyOn( hCaptcha, 'setDarkData' ).mockImplementation( () => {
+			hCaptcha.darkElement = host;
+			hCaptcha.darkClass = 'dark-on';
+		} );
+		global.hcaptcha = { render: jest.fn() };
+		widget.dataset.theme = theme;
+		hCaptcha.render( widget );
+		expect( hCaptcha.observingDarkMode ).toBe( false );
+		widget.dataset.theme = 'auto';
+		hCaptcha.render( widget );
+		expect( hCaptcha.observingDarkMode ).toBe( true );
+		expect( global.hcaptcha.render ).toHaveBeenLastCalledWith( widget, expect.objectContaining( { theme: 'dark' } ) );
 	} );
 
 	test( 'observeDarkMode sets observer and triggers bindEvents on dark class change', () => {
@@ -814,6 +923,45 @@ describe( 'HCaptcha', () => {
 		global.MutationObserver = MOBackup;
 	} );
 
+	test.each( [ 'auto', 'light' ] )( 'system changes refresh only Auto widgets with global %s', ( theme ) => {
+		const previousMedia = window.matchMedia;
+		const previousSDK = window.hcaptcha;
+		const media = { matches: false, addEventListener: jest.fn() };
+		const page = document.createElement( 'div' );
+		page.innerHTML = '<form><div class="h-captcha"></div></form><form><div class="h-captcha" data-theme="dark"></div></form>';
+		const [ auto, fixed ] = page.querySelectorAll( '.h-captcha' );
+		if ( theme !== 'auto' ) {
+			auto.dataset.theme = 'auto';
+		}
+		document.body.appendChild( page );
+		window.matchMedia = jest.fn( () => media );
+		window.hcaptcha = { render: jest.fn( () => 'widget' ) };
+		const frame = jest.spyOn( window, 'requestAnimationFrame' ).mockImplementation( ( callback ) => callback() );
+		hCaptcha.setParams( { theme } );
+
+		try {
+			hCaptcha.bindEvents();
+			expect( window.hcaptcha.render ).toHaveBeenCalledWith( auto, expect.objectContaining( { theme: 'light' } ) );
+			expect( window.hcaptcha.render ).toHaveBeenCalledWith( fixed, expect.objectContaining( { theme: 'dark' } ) );
+			const [ event, change ] = media.addEventListener.mock.calls[ 0 ];
+			expect( event ).toBe( 'change' );
+
+			for ( const matches of [ true, false ] ) {
+				window.hcaptcha.render.mockClear();
+				media.matches = matches;
+				change();
+				expect( window.hcaptcha.render ).toHaveBeenCalledTimes( 1 );
+				expect( window.hcaptcha.render ).toHaveBeenCalledWith( auto, expect.objectContaining( { theme: matches ? 'dark' : 'light' } ) );
+			}
+			expect( media.addEventListener ).toHaveBeenCalledTimes( 1 );
+		} finally {
+			page.remove();
+			frame.mockRestore();
+			window.matchMedia = previousMedia;
+			window.hcaptcha = previousSDK;
+		}
+	} );
+
 	// observePasswordManagers tests
 	test( 'observePasswordManagers does nothing if already observing', () => {
 		// Arrange
@@ -860,7 +1008,7 @@ describe( 'HCaptcha', () => {
 
 		const hCaptchaId = 'pm-1';
 		form.dataset.hCaptchaId = hCaptchaId;
-		hCaptcha.foundForms.push( { hCaptchaId, submitButtonElement: submit, widgetId: 'w1' } );
+		hCaptcha.formBindings.set( form, { hCaptchaId, submitButtonElement: submit, widgetId: 'w1' } );
 
 		const aelSpy = jest.spyOn( submit, 'addEventListener' );
 
@@ -903,7 +1051,7 @@ describe( 'HCaptcha', () => {
 			instance = this;
 		} );
 
-		hCaptcha.foundForms.push( {
+		hCaptcha.formBindings.set( document.createElement( 'form' ), {
 			hCaptchaId: 'removed',
 			submitButtonElement: document.createElement( 'button' ),
 			widgetId: 'removed-widget',
@@ -918,7 +1066,7 @@ describe( 'HCaptcha', () => {
 		form.appendChild( widget );
 		form.appendChild( submit );
 		document.body.appendChild( form );
-		hCaptcha.foundForms.push( {
+		hCaptcha.formBindings.set( form, {
 			hCaptchaId: 'present',
 			submitButtonElement: submit,
 			widgetId: 'present-widget',
@@ -965,7 +1113,7 @@ describe( 'HCaptcha', () => {
 
 		const hCaptchaId = 'pm-2';
 		form.dataset.hCaptchaId = hCaptchaId;
-		hCaptcha.foundForms.push( { hCaptchaId, submitButtonElement: submit, widgetId: 'w2' } );
+		hCaptcha.formBindings.set( form, { hCaptchaId, submitButtonElement: submit, widgetId: 'w2' } );
 
 		const aelSpy = jest.spyOn( submit, 'addEventListener' );
 
@@ -1009,7 +1157,7 @@ describe( 'HCaptcha', () => {
 		document.body.appendChild( formA );
 		const idA = 'pm-a';
 		formA.dataset.hCaptchaId = idA;
-		hCaptcha.foundForms.push( { hCaptchaId: idA, submitButtonElement: submitA, widgetId: 'wa' } );
+		hCaptcha.formBindings.set( formA, { hCaptchaId: idA, submitButtonElement: submitA, widgetId: 'wa' } );
 		const aelASpy = jest.spyOn( submitA, 'addEventListener' );
 
 		// Form B: already forced -> skip
@@ -1025,7 +1173,7 @@ describe( 'HCaptcha', () => {
 		document.body.appendChild( formB );
 		const idB = 'pm-b';
 		formB.dataset.hCaptchaId = idB;
-		hCaptcha.foundForms.push( { hCaptchaId: idB, submitButtonElement: submitB, widgetId: 'wb' } );
+		hCaptcha.formBindings.set( formB, { hCaptchaId: idB, submitButtonElement: submitB, widgetId: 'wb' } );
 		const aelBSpy = jest.spyOn( submitB, 'addEventListener' );
 
 		// Form C: no Submit button -> skip
@@ -1037,7 +1185,7 @@ describe( 'HCaptcha', () => {
 		document.body.appendChild( formC );
 		const idC = 'pm-c';
 		formC.dataset.hCaptchaId = idC;
-		hCaptcha.foundForms.push( { hCaptchaId: idC, submitButtonElement: null, widgetId: 'wc' } );
+		hCaptcha.formBindings.set( formC, { hCaptchaId: idC, submitButtonElement: null, widgetId: 'wc' } );
 
 		// Start observing and then add the LastPass element
 		hCaptcha.observePasswordManagers();
@@ -1088,7 +1236,7 @@ describe( 'HCaptcha', () => {
 
 		const hCaptchaId = 'pm-continue';
 		form.dataset.hCaptchaId = hCaptchaId;
-		hCaptcha.foundForms.push( { hCaptchaId, submitButtonElement: submit, widgetId: 'w-cont' } );
+		hCaptcha.formBindings.set( form, { hCaptchaId, submitButtonElement: submit, widgetId: 'w-cont' } );
 
 		const aelSpy = jest.spyOn( submit, 'addEventListener' );
 
@@ -1434,7 +1582,7 @@ describe( 'HCaptcha', () => {
 			theme: 'light',
 			callback: pluginCallback,
 		} );
-		window.widgetCallbacks = { onSuccess: jest.fn() };
+		window.widgetCallbacks = { onSuccess: jest.fn(), onChallengeExpired: jest.fn(), onClose: jest.fn() };
 
 		global.hcaptcha = {
 			render: jest.fn( () => 'wid-params' ),
@@ -1449,9 +1597,9 @@ describe( 'HCaptcha', () => {
 			hl: 'fr',
 			tabindex: '-1',
 			'expired-callback': 'widgetCallbacks.onExpired',
-			'chalexpired-callback': 'widgetCallbacks.onChallengeExpired',
+			'chalexpired-callback': expect.any( Function ),
 			'open-callback': 'widgetCallbacks.onOpen',
-			'close-callback': 'widgetCallbacks.onClose',
+			'close-callback': expect.any( Function ),
 			'error-callback': 'widgetCallbacks.onError',
 			orientation: 'landscape',
 		} );
@@ -1462,6 +1610,13 @@ describe( 'HCaptcha', () => {
 
 		expect( pluginCallback ).toHaveBeenCalledWith( 'token', 'response-key' );
 		expect( window.widgetCallbacks.onSuccess ).toHaveBeenCalledWith( 'token', 'response-key' );
+
+		renderParams[ 'chalexpired-callback' ]();
+		expect( window.widgetCallbacks.onChallengeExpired ).toHaveBeenCalledTimes( 1 );
+		expect( window.widgetCallbacks.onClose ).not.toHaveBeenCalled();
+
+		renderParams[ 'close-callback' ]();
+		expect( window.widgetCallbacks.onClose ).toHaveBeenCalledTimes( 1 );
 
 		delete window.widgetCallbacks;
 	} );
@@ -1970,6 +2125,29 @@ describe( 'bindEvents', () => {
 		// Cleanup
 		document.body.removeChild( form );
 		global.hcaptcha = backup;
+	} );
+
+	test( 'replaces a form binding and releases removed form controls', () => {
+		const inst = new HCaptcha();
+		global.wp = { hooks: { applyFilters: ( hook, content ) => content } };
+		jest.spyOn( inst, 'render' ).mockReturnValue( 'current-widget' );
+
+		for ( let i = 0; i < 25; i++ ) {
+			const form = document.createElement( 'form' );
+			form.innerHTML = '<div class="h-captcha"></div><button type="submit"></button>';
+			document.body.append( form );
+			inst.bindEvents();
+			const button = form.querySelector( 'button' );
+			const replacement = button.cloneNode();
+			button.replaceWith( replacement );
+			inst.bindEvents();
+
+			expect( inst.foundForms ).toHaveLength( 1 );
+			expect( inst.foundForms[ 0 ].submitButtonElement ).toBe( replacement );
+			expect( inst.getWidgetId( form ) ).toBe( 'current-widget' );
+			form.remove();
+			expect( inst.foundForms ).toHaveLength( 0 );
+		}
 	} );
 
 	test( 'binds an implicit submit button for invisible challenges', () => {

@@ -11,7 +11,6 @@
 namespace HCaptcha\SimpleMembership;
 
 use HCaptcha\Helpers\API;
-use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
 use SimpleWpMembership;
 
@@ -102,13 +101,10 @@ class LostPassword {
 			'id'     => $this->get_expected_id(),
 		];
 
-		$hcaptcha = HCaptcha::form( $args );
-
-		$pattern     = '/(<div class="swpm-pw-reset-submit-button">)/';
-		$replacement = $hcaptcha . "\n$1";
+		$pattern = '/<div class="swpm-pw-reset-submit-button">/';
 
 		// Insert hCaptcha.
-		return (string) preg_replace( $pattern, $replacement, $output );
+		return HCaptcha::insert_before( $pattern, HCaptcha::form( $args ) . "\n", (string) $output );
 	}
 
 	/**
@@ -117,18 +113,7 @@ class LostPassword {
 	 * @return string
 	 */
 	public function verify(): string {
-		// The native password-reset handler sanitizes this named field.
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing
-		$email = isset( $_POST['swpm_reset_email'] ) && is_scalar( $_POST['swpm_reset_email'] ) ? sanitize_email( wp_unslash( (string) $_POST['swpm_reset_email'] ) ) : '';
-
-		$error_message = API::verify_post(
-			self::NONCE,
-			self::ACTION,
-			$this->get_expected_id(),
-			EntryData::with_emails( [], [ $email ] )
-		);
-
-		return (string) $error_message;
+		return (string) API::verify_post( self::NONCE, self::ACTION, $this->get_expected_id() );
 	}
 
 	/**

@@ -78,16 +78,103 @@ class Form extends Base {
 		}
 
 		add_filter( 'gform_form_after_open', [ $this, 'gform_open' ], 10, 2 );
+		add_filter( 'gform_form_tag', [ $this, 'add_shared_widget' ], 10, 2 );
 		add_filter( 'gform_get_form_filter', [ $this, 'gform_close' ], 10, 2 );
+		add_filter( 'gform_get_form_save_confirmation_filter', [ $this, 'gform_close' ], 10, 2 );
 		add_filter( 'gform_pre_render', [ $this, 'remove_native_captcha_fields' ] );
+		add_filter( 'gform_pre_render', [ $this, 'prepare_shared_widget' ], 20 );
 		add_filter( 'gform_pre_validation', [ $this, 'remove_native_captcha_fields' ] );
 		add_filter( 'gform_pre_submission_filter', [ $this, 'remove_native_captcha_fields' ] );
 
+		add_filter( 'gform_pre_process', [ $this, 'verify_draft' ] );
+		add_filter( 'gform_multifile_upload_field', [ $this, 'verify_upload' ], 10, 2 );
 		add_filter( 'gform_validation', [ $this, 'verify' ], 10, 2 );
 		add_filter( 'gform_form_validation_errors', [ $this, 'form_validation_errors' ], 10, 2 );
 		add_filter( 'gform_form_validation_errors_markup', [ $this, 'form_validation_errors_markup' ], 10, 2 );
 		add_action( 'wp_head', [ $this, 'print_inline_styles' ], 20 );
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
+	}
+
+	/**
+	 * Save and Continue skips the normal validation filter.
+	 *
+	 * @param array|mixed $form Form resolved by Gravity Forms.
+	 *
+	 * @return array|mixed
+	 */
+	public function verify_draft( $form ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified below.
+		if ( empty( $_POST['gform_save'] ) ) {
+			return $form;
+		}
+
+		// Gravity Forms saves its own copy of the form when another callback returns nothing.
+		$draft = is_array( $form ) ? $form : $this->get_submitted_form();
+
+		if ( ! $this->mode_auto && ! $this->has_hcaptcha( $draft ) ) {
+			return $form;
+		}
+
+		$error = API::verify_post( self::NONCE, self::ACTION, $this->get_expected_id( (int) ( $draft['id'] ?? 0 ) ) );
+
+		if ( null !== $error ) {
+			wp_die(
+				esc_html( $error ),
+				'',
+				[
+					'response'  => 403,
+					'back_link' => true,
+				]
+			);
+		}
+
+		return $form;
+	}
+
+	/**
+	 * Get the saved form that is being submitted.
+	 *
+	 * @return array
+	 */
+	private function get_submitted_form(): array {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified by the caller.
+		$form_id = isset( $_POST['gform_submit'] ) ? absint( $_POST['gform_submit'] ) : 0;
+
+		return (array) GFFormsModel::get_form_meta( $form_id );
+	}
+
+	/**
+	 * Stop unverified uploads before Gravity Forms creates its temporary directory.
+	 *
+	 * @param mixed $field File upload field.
+	 * @param array $form  Form resolved by Gravity Forms.
+	 * @return mixed
+	 */
+	public function verify_upload( $field, array $form ) {
+		if ( ! $this->mode_auto && ! $this->has_hcaptcha( $form ) ) {
+			return $field;
+		}
+
+		// The entry screen in the admin has the same upload field, but no widget.
+		if ( GFCommon::current_user_can_any( 'gravityforms_edit_entries' ) ) {
+			return $field;
+		}
+
+		$error = API::verify_upload( self::NONCE, self::ACTION, $this->get_expected_id( (int) $form['id'] ) );
+		if ( null !== $error ) {
+			wp_send_json(
+				[
+					'status' => 'error',
+					'error'  => [
+						'code'    => 403,
+						'message' => $error,
+					],
+				],
+				403
+			);
+		}
+
+		return $field;
 	}
 
 	/**
@@ -127,6 +214,73 @@ class Form extends Base {
 	}
 
 	/**
+	 * Keep one challenge outside the pages that Gravity Forms hides or replaces.
+	 * Only the rendering copy changes. Verification still uses the saved fields.
+	 *
+	 * @param array|mixed $form Gravity Forms form.
+	 *
+	 * @return array|mixed
+	 */
+	public function prepare_shared_widget( $form ) {
+		if ( ! is_array( $form ) || ( is_admin() && ! wp_doing_ajax() ) || ! GFCommon::has_pages( $form ) ) {
+			return $form;
+		}
+
+		if ( empty( $form['save']['enabled'] ) && ! $this->has_file_upload( $form ) ) {
+			return $form;
+		}
+
+		foreach ( $form['fields'] as $index => $field ) {
+			if ( $this->mode_embed && $field instanceof Field ) {
+				$form['hcaptcha_shared'] = $field;
+				unset( $form['fields'][ $index ] );
+				$form['fields'] = array_values( $form['fields'] );
+
+				return $form;
+			}
+
+			$shortcode = $this->get_shortcode( $field->content ?? '' );
+			if ( $shortcode ) {
+				[ $tag, $offset ]                  = $shortcode;
+				$form['hcaptcha_shared']           = $tag;
+				$form['fields'][ $index ]          = clone $field;
+				$form['fields'][ $index ]->content = substr_replace( $field->content, '', $offset, strlen( $tag ) );
+
+				return $form;
+			}
+		}
+
+		if ( $this->mode_auto ) {
+			$form['hcaptcha_shared'] = true;
+		}
+
+		return $form;
+	}
+
+	/**
+	 * Render the challenge inside the form before its paginated body.
+	 *
+	 * @param string|mixed $tag  Opening form tag.
+	 * @param array        $form Gravity Forms form.
+	 *
+	 * @return string
+	 */
+	public function add_shared_widget( $tag, array $form ): string {
+		$tag    = (string) $tag;
+		$widget = $form['hcaptcha_shared'] ?? null;
+
+		if ( ! $widget ) {
+			return $tag;
+		}
+
+		if ( is_string( $widget ) ) {
+			return $tag . do_shortcode( $widget );
+		}
+
+		return $tag . ( $widget instanceof Field ? $widget->get_field_input( $form ) : HCaptcha::form() );
+	}
+
+	/**
 	 * Filter the `submit` button element HTML.
 	 *
 	 * @param string|mixed $button_input Button HTML.
@@ -135,11 +289,11 @@ class Form extends Base {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function add_hcaptcha( $button_input, array $form ): string {
-		if ( is_admin() ) {
+		if ( is_admin() && ! wp_doing_ajax() ) {
 			return $button_input;
 		}
 
-		if ( $this->has_hcaptcha( $form ) ) {
+		if ( ! empty( $form['hcaptcha_shared'] ) || $this->has_hcaptcha( $form ) ) {
 			return $button_input;
 		}
 
@@ -189,6 +343,24 @@ class Form extends Base {
 	}
 
 	/**
+	 * Whether a file can be uploaded before submitting the form.
+	 *
+	 * @param array $form          Gravity Forms form.
+	 * @param bool  $multiple_only Only check for asynchronous multi-file fields.
+	 */
+	private function has_file_upload( array $form, bool $multiple_only = false ): bool {
+		foreach ( $form['fields'] ?? [] as $field ) {
+			// Post images and custom fields can receive a file too.
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Gravity Forms field property.
+			if ( $field instanceof \GF_Field_FileUpload && ( ! $multiple_only || ! empty( $field->multipleFiles ) ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
 	 * Add hCaptcha args filter on opening the form.
 	 *
 	 * @param string|mixed $markup The current string to append.
@@ -198,6 +370,10 @@ class Form extends Base {
 	 */
 	public function gform_open( $markup, array $form ): string {
 		$this->form_id = (int) ( $form['id'] ?? 0 );
+
+		if ( $this->has_file_upload( $form, true ) ) {
+			HCaptcha::enqueue_form_upload();
+		}
 
 		add_filter( 'hcap_form_args', [ $this, 'hcap_form_args' ] );
 
@@ -292,7 +468,42 @@ class Form extends Base {
 		$validation_result['is_valid']                  = false;
 		$validation_result['form']['validationSummary'] = '1';
 
+		// Gravity Forms persists new single files even on invalid forms unless the field itself failed.
+		foreach ( $validation_result['form']['fields'] as $field ) {
+			$files = $this->get_pending_single_upload( $field );
+
+			if ( ! $files ) {
+				continue;
+			}
+
+			$field->failed_validation = true;
+
+			// Older versions skip persistence but leave the rejected upload in the submission.
+			if ( method_exists( $field, 'set_submission_files' ) ) {
+				$files['new'] = [];
+				$field->set_submission_files( $files );
+			}
+		}
+
 		return $validation_result;
+	}
+
+	/**
+	 * Get submission files only when a single-file field has a new upload.
+	 *
+	 * @param mixed $field Form field.
+	 *
+	 * @return array
+	 */
+	private function get_pending_single_upload( $field ): array {
+		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Native Gravity Forms property.
+		if ( ! $field instanceof \GF_Field_FileUpload || $field->multipleFiles || ! method_exists( $field, 'get_submission_files' ) ) {
+			return [];
+		}
+
+		$files = $field->get_submission_files();
+
+		return empty( $files['new'] ) ? [] : $files;
 	}
 
 	/**
@@ -334,10 +545,14 @@ class Form extends Base {
 			return $validation_errors_markup;
 		}
 
-		return preg_replace(
-			'#<a .+hCaptcha: .+?/a>#',
-			'<div>' . $this->error_message . '</div>',
-			$validation_errors_markup
+		// Our empty field selector produces an empty href. A real field can also be named hCaptcha.
+		return preg_replace_callback(
+			'#<a\b[^>]*\shref\s*=\s*(?:""|\'\')[^>]*>\s*hCaptcha:\s*(?:(?!</a>).)*</a>#is',
+			function (): string {
+				return '<div>' . esc_html( $this->error_message ) . '</div>';
+			},
+			$validation_errors_markup,
+			1
 		);
 	}
 
@@ -461,7 +676,14 @@ class Form extends Base {
 		$source_page = isset( $_POST[ $source_page_name ] ) ? (int) $_POST[ $source_page_name ] : 0;
 		$form_meta   = $form ?: (array) GFFormsModel::get_form_meta( $form_id );
 
-		// Return false and do not verify hCaptcha when switching between form pages.
+		// Gravity Forms persists new single files on Next, even without an entry.
+		foreach ( $form_meta['fields'] ?? [] as $field ) {
+			if ( $this->get_pending_single_upload( $field ) ) {
+				return true;
+			}
+		}
+
+		// Plain page navigation needs no proof.
 		return (
 			0 === $target_page ||
 			$target_page === $source_page ||
@@ -482,18 +704,34 @@ class Form extends Base {
 	 */
 	private function has_hcaptcha( array $form ): bool {
 		foreach ( $form['fields'] ?? [] as $field ) {
-			$type    = $field->type ?? '';
-			$content = $field->content ?? '';
-
-			if (
-				( $this->mode_embed && 'hcaptcha' === $type ) ||
-				has_shortcode( $content, 'hcaptcha' )
-			) {
+			if ( ( $this->mode_embed && 'hcaptcha' === ( $field->type ?? '' ) ) || $this->get_shortcode( $field->content ?? '' ) ) {
 				return true;
 			}
 		}
 
 		return false;
+	}
+
+	/**
+	 * Find the first active shortcode and its byte offset, leaving escaped examples alone.
+	 *
+	 * @param string $content Field content.
+	 */
+	private function get_shortcode( string $content ): array {
+		if ( false === strpos( $content, '[hcaptcha' ) || ! shortcode_exists( 'hcaptcha' ) ) {
+			return [];
+		}
+
+		$regex = get_shortcode_regex( [ 'hcaptcha' ] );
+		preg_match_all( "/$regex/", $content, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE );
+
+		foreach ( $matches as $match ) {
+			if ( '[' !== $match[1][0] || ']' !== $match[6][0] ) {
+				return $match[0];
+			}
+		}
+
+		return [];
 	}
 
 	/**
@@ -572,6 +810,11 @@ class Form extends Base {
 		foreach ( $fields as $field ) {
 			$type  = $field->type;
 			$label = $field->label;
+			if ( $field instanceof \GF_Field_Repeater ) {
+				$emails = array_merge( $emails, $this->repeater_emails( $field->fields, (array) $field->get_value_submission( [] ) ) );
+				continue;
+			}
+
 			$email = 'email' === $type ? $this->get_value( $field ) : null;
 
 			if ( null !== $email ) {
@@ -635,5 +878,28 @@ class Form extends Base {
 		$values = array_map( [ $this, 'normalize_value' ], $value );
 
 		return implode( ' ', array_filter( $values ) );
+	}
+
+	/**
+	 * Use Gravity Forms row and confirmation input IDs, including nested repeaters.
+	 *
+	 * @param array $fields Saved children.
+	 * @param array $rows   Hydrated values.
+	 */
+	private function repeater_emails( array $fields, array $rows ): array {
+		$emails = [];
+		foreach ( $fields as $child ) {
+			if ( 'repeater' === $child->type ) {
+				foreach ( $rows as $row ) {
+					$emails = array_merge( $emails, $this->repeater_emails( $child->fields, (array) ( $row[ $child->id ] ?? [] ) ) );
+				}
+			} elseif ( 'email' === $child->type ) {
+				$inputs = $child->get_repeater_inputs();
+				$key    = $inputs[0]['id'] ?? $child->id;
+				$emails = array_merge( $emails, array_column( $rows, $key ) );
+			}
+		}
+
+		return $emails;
 	}
 }

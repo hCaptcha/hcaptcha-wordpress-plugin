@@ -91,7 +91,7 @@ class LoginBaseTest extends HCaptchaWPTestCase {
 		// The same form in another requester context uses that requester's state.
 		$other_ip = '203.0.113.81';
 		$this->set_protected_property( $subject, 'ip', $other_ip );
-		$store->increment( $other_ip, $future, 15 * MINUTE_IN_SECONDS );
+		$store->increment( $other_ip, $future, 15 * MINUTE_IN_SECONDS, 'test-user' );
 		$this->set_protected_property(
 			$subject,
 			'login_attempts_reset_token',
@@ -164,6 +164,82 @@ class LoginBaseTest extends HCaptchaWPTestCase {
 		unset( $_POST['h-captcha-response'] );
 		hcaptcha()->has_result = false;
 		self::assertInstanceOf( WP_Error::class, apply_filters( 'wp_authenticate_user', $user, 'password' ) );
+	}
+
+	/**
+	 * Test the native login form is verified before the other handlers of the same filter.
+	 *
+	 * @return void
+	 */
+	public function test_native_login_is_verified_before_other_handlers(): void {
+		$this->prepare_login_request( 0 );
+
+		$subject  = new WPLogin();
+		$user     = new WP_User( 1 );
+		$received = [];
+
+		ob_start();
+		$subject->add_captcha();
+		ob_end_clean();
+		$this->submit_signature( $subject );
+
+		// A two-factor plugin checks the password here. The last handler drops the error of the previous ones.
+		add_filter(
+			'wp_authenticate_user',
+			static function ( $value ) use ( &$received, $user ) {
+				$received[] = $value;
+
+				return $user;
+			},
+			11
+		);
+
+		$result = apply_filters( 'wp_authenticate_user', $user, 'password' );
+
+		self::assertInstanceOf( WP_Error::class, $received[0] );
+		self::assertSame( $received[0], $result );
+
+		$this->prepare_verify_post( 'hcaptcha_login_nonce', 'hcaptcha_login' );
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+			[
+				'source'  => [ 'WordPress' ],
+				'form_id' => 'login',
+			]
+		);
+
+		$verification_count = 0;
+		add_filter(
+			'hcap_verify_request',
+			static function ( $result ) use ( &$verification_count ) {
+				++$verification_count;
+
+				return $result;
+			}
+		);
+
+		self::assertSame( $user, apply_filters( 'wp_authenticate_user', $user, 'password' ) );
+		self::assertSame( $user, $received[1] );
+		self::assertSame( 1, $verification_count );
+
+		// An error of another plugin is kept.
+		$error = new WP_Error( 'two_factor', 'Enter the code.' );
+		add_filter(
+			'wp_authenticate_user',
+			static function () use ( $error ) {
+				return $error;
+			},
+			12
+		);
+
+		self::assertSame( $error, apply_filters( 'wp_authenticate_user', $user, 'password' ) );
+
+		// A site that removes the verification does not get the early one either.
+		remove_filter( 'wp_authenticate_user', [ $subject, 'check_signature' ], PHP_INT_MAX );
+		unset( $_POST['h-captcha-response'] );
+		hcaptcha()->has_result = false;
+		apply_filters( 'wp_authenticate_user', $user, 'password' );
+
+		self::assertSame( $user, end( $received ) );
 	}
 
 	/**
@@ -265,7 +341,8 @@ class LoginBaseTest extends HCaptchaWPTestCase {
 
 		self::assertFalse( has_filter( 'wp_authenticate_user', [ $subject, 'check_signature' ] ) );
 		self::assertFalse( has_filter( 'hcap_wp_login_can_skip_verification', [ $subject, 'allow_wp_login_skip_verification' ] ) );
-		self::assertSame( 10, has_filter( $hook, [ $subject, 'verify' ] ) );
+		$priority = $subject instanceof \HCaptcha\UM\Login ? 1 : 10;
+		self::assertSame( $priority, has_filter( $hook, [ $subject, 'verify' ] ) );
 	}
 
 	/**

@@ -85,12 +85,10 @@ class Login extends LoginBase {
 
 		$signatures = (string) ob_get_clean();
 
-		$pattern     = '/(<div class="elementor-field-group.+?<button type="submit")/s';
-		$replacement = $hcaptcha . $signatures . "\n$1";
-		$form        = preg_replace( $pattern, $replacement, $form );
+		$pattern = '/<div class="elementor-field-group.+?<button type="submit"/s';
 
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
-		echo $form;
+		echo HCaptcha::insert_before( $pattern, $hcaptcha . $signatures . "\n", $form );
 	}
 
 	/**

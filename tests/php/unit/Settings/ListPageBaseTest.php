@@ -44,25 +44,24 @@ class ListPageBaseTest extends HCaptchaTestCase {
 	 */
 	public function test_date_picker_display(): void {
 		$choices       = [
-			'<label >Today<input type="radio" aria-hidden="true" name="timespan" value="2024-05-27 - 2024-05-27"  ></label>',
-			'<label >Yesterday<input type="radio" aria-hidden="true" name="timespan" value="2024-05-26 - 2024-05-27"  ></label>',
-			'<label >Last 7 days<input type="radio" aria-hidden="true" name="timespan" value="2024-05-20 - 2024-05-27"  ></label>',
-			'<label class="is-selected">Last 30 days<input type="radio" aria-hidden="true" name="timespan" value="2024-04-27 - 2024-05-27"  checked=&#039;checked&#039; data-default></label>',
-			'<label >Last 90 days<input type="radio" aria-hidden="true" name="timespan" value="2024-02-27 - 2024-05-27"  ></label>',
-			'<label >Last 1 year<input type="radio" aria-hidden="true" name="timespan" value="2023-05-28 - 2024-05-27"  ></label>',
-			'<label >Custom<input type="radio" aria-hidden="true" name="timespan" value="custom"  ></label>',
+			'<label >Today<input type="radio" name="timespan" value="2024-05-27 - 2024-05-27"  ></label>',
+			'<label >Yesterday<input type="radio" name="timespan" value="2024-05-26 - 2024-05-27"  ></label>',
+			'<label >Last 7 days<input type="radio" name="timespan" value="2024-05-20 - 2024-05-27"  ></label>',
+			'<label class="is-selected">Last 30 days<input type="radio" name="timespan" value="2024-04-27 - 2024-05-27"  checked=&#039;checked&#039; data-default></label>',
+			'<label >Last 90 days<input type="radio" name="timespan" value="2024-02-27 - 2024-05-27"  ></label>',
+			'<label >Last 1 year<input type="radio" name="timespan" value="2023-05-28 - 2024-05-27"  ></label>',
+			'<label >Custom<input type="radio" name="timespan" value="custom"  ></label>',
 		];
 		$chosen_filter = 'Last 30 days';
 		$value         = '2024-04-27 - 2024-05-27';
 		$expected      = '		<div class="hcaptcha-filter">
-			<button id="hcaptcha-datepicker-popover-button" class="button" role="button" aria-haspopup="true">
+			<button id="hcaptcha-datepicker-popover-button" class="button" type="button" aria-expanded="false" aria-controls="hcaptcha-datepicker-popover">
 				Last 30 days			</button>
-			<div class="hcaptcha-datepicker-popover">
+			<div id="hcaptcha-datepicker-popover" class="hcaptcha-datepicker-popover">
 				<div class="hcaptcha-datepicker-popover-content">
 					<ul class="hcaptcha-datepicker-choices"
-						aria-label="Datepicker options"
-						aria-orientation="vertical">
-						<li><label >Today<input type="radio" aria-hidden="true" name="timespan" value="2024-05-27 - 2024-05-27"  ></label></li><li><label >Yesterday<input type="radio" aria-hidden="true" name="timespan" value="2024-05-26 - 2024-05-27"  ></label></li><li><label >Last 7 days<input type="radio" aria-hidden="true" name="timespan" value="2024-05-20 - 2024-05-27"  ></label></li><li><label class="is-selected">Last 30 days<input type="radio" aria-hidden="true" name="timespan" value="2024-04-27 - 2024-05-27"  checked=&#039;checked&#039; data-default></label></li><li><label >Last 90 days<input type="radio" aria-hidden="true" name="timespan" value="2024-02-27 - 2024-05-27"  ></label></li><li><label >Last 1 year<input type="radio" aria-hidden="true" name="timespan" value="2023-05-28 - 2024-05-27"  ></label></li><li><label >Custom<input type="radio" aria-hidden="true" name="timespan" value="custom"  ></label></li>					</ul>
+						aria-label="Datepicker options">
+						<li><label >Today<input type="radio" name="timespan" value="2024-05-27 - 2024-05-27"  ></label></li><li><label >Yesterday<input type="radio" name="timespan" value="2024-05-26 - 2024-05-27"  ></label></li><li><label >Last 7 days<input type="radio" name="timespan" value="2024-05-20 - 2024-05-27"  ></label></li><li><label class="is-selected">Last 30 days<input type="radio" name="timespan" value="2024-04-27 - 2024-05-27"  checked=&#039;checked&#039; data-default></label></li><li><label >Last 90 days<input type="radio" name="timespan" value="2024-02-27 - 2024-05-27"  ></label></li><li><label >Last 1 year<input type="radio" name="timespan" value="2023-05-28 - 2024-05-27"  ></label></li><li><label >Custom<input type="radio" name="timespan" value="custom"  ></label></li>					</ul>
 					<div class="hcaptcha-datepicker-calendar">
 						<label for="hcaptcha-datepicker">
 							<input
@@ -153,9 +152,8 @@ class ListPageBaseTest extends HCaptchaTestCase {
 
 		WP_Mock::passthruFunction( 'wp_unslash' );
 		WP_Mock::passthruFunction( 'sanitize_text_field' );
-		WP_Mock::userFunction( 'set_transient' )->once()
-			->with( 'hcaptcha_page_base', 'Selected items have been successfully moved to Trash.' );
-		WP_Mock::userFunction( 'wp_send_json_success' )->once()->with();
+		WP_Mock::userFunction( 'wp_send_json_success' )->once()
+			->with( 'Selected items have been successfully moved to Trash.' );
 
 		$subject->bulk_action();
 	}
@@ -213,29 +211,6 @@ class ListPageBaseTest extends HCaptchaTestCase {
 	}
 
 	/**
-	 * Test get_clean_transient().
-	 *
-	 * @return void
-	 */
-	public function test_get_clean_transient(): void {
-		$subject = Mockery::mock( ListPageBase::class )->makePartial();
-		$subject->shouldAllowMockingProtectedMethods();
-
-		// With transient.
-		$message = 'some';
-
-		WP_Mock::userFunction( 'get_transient' )->once()->with( 'hcaptcha_page_base' )->andReturn( $message );
-		WP_Mock::userFunction( 'delete_transient' )->once()->with( 'hcaptcha_page_base' );
-
-		self::assertSame( $message, $subject->get_clean_transient() );
-
-		// With empty transient.
-		WP_Mock::userFunction( 'get_transient' )->once()->with( 'hcaptcha_page_base' )->andReturn( false );
-
-		self::assertSame( '', $subject->get_clean_transient() );
-	}
-
-	/**
 	 * Test process_datepicker_choices().
 	 *
 	 * @return void
@@ -255,13 +230,13 @@ class ListPageBaseTest extends HCaptchaTestCase {
 			'custom' => 'Custom',
 		];
 		$choices       = [
-			'<label >Today<input type="radio" aria-hidden="true" name="timespan" value="2024-05-27 - 2024-05-27"  ></label>',
-			'<label >Yesterday<input type="radio" aria-hidden="true" name="timespan" value="2024-05-26 - 2024-05-27"  ></label>',
-			'<label >Last 7 days<input type="radio" aria-hidden="true" name="timespan" value="2024-05-20 - 2024-05-27"  ></label>',
-			'<label >Last 30 days<input type="radio" aria-hidden="true" name="timespan" value="2024-04-27 - 2024-05-27"  data-default></label>',
-			'<label >Last 90 days<input type="radio" aria-hidden="true" name="timespan" value="2024-02-27 - 2024-05-27"  ></label>',
-			'<label >Last 1 year<input type="radio" aria-hidden="true" name="timespan" value="2023-05-28 - 2024-05-27"  ></label>',
-			'<label >Custom<input type="radio" aria-hidden="true" name="timespan" value="custom"  ></label>',
+			'<label >Today<input type="radio" name="timespan" value="2024-05-27 - 2024-05-27"  ></label>',
+			'<label >Yesterday<input type="radio" name="timespan" value="2024-05-26 - 2024-05-27"  ></label>',
+			'<label >Last 7 days<input type="radio" name="timespan" value="2024-05-20 - 2024-05-27"  ></label>',
+			'<label >Last 30 days<input type="radio" name="timespan" value="2024-04-27 - 2024-05-27"  data-default></label>',
+			'<label >Last 90 days<input type="radio" name="timespan" value="2024-02-27 - 2024-05-27"  ></label>',
+			'<label >Last 1 year<input type="radio" name="timespan" value="2023-05-28 - 2024-05-27"  ></label>',
+			'<label >Custom<input type="radio" name="timespan" value="custom"  ></label>',
 		];
 		$chosen_filter = 'Last 30 days';
 		$value         = '2024-04-27 - 2024-05-27';
@@ -309,8 +284,8 @@ class ListPageBaseTest extends HCaptchaTestCase {
 	 * @noinspection PhpVariableIsUsedOnlyInClosureInspection
 	 */
 	public function test_process_timespan(): void {
-		$dates      = '2024-04-27 - 2024-05-27';
-		$start_date = date_create_immutable( '2024-04-27 00:00:00' );
+		$dates      = '2024-04-28 - 2024-05-27';
+		$start_date = date_create_immutable( '2024-04-28 00:00:00' );
 		$end_date   = date_create_immutable( '2024-05-27 23:59:59' );
 		$expected   = [ $start_date, $end_date, '30', 'Last 30 days' ];
 
@@ -498,7 +473,7 @@ class ListPageBaseTest extends HCaptchaTestCase {
 		$date           = Mockery::mock();
 		$subject        = Mockery::mock( ListPageBase::class )->makePartial();
 
-		$date->shouldReceive( 'modify' )->with( '-30 day' )->andThrow( new Exception( 'bad date' ) );
+		$date->shouldReceive( 'modify' )->with( '-29 day' )->andThrow( new Exception( 'bad date' ) );
 		$date->shouldReceive( 'setTime' )->with( 0, 0 )->andReturn( $expected_start );
 		$date->shouldReceive( 'setTime' )->with( 23, 59, 59 )->andReturn( $expected_end );
 		$subject->shouldAllowMockingProtectedMethods();
@@ -525,11 +500,19 @@ class ListPageBaseTest extends HCaptchaTestCase {
 	 * @return array
 	 */
 	public function dp_test_get_timespan_dates(): array {
-		$start_date      = date_create_immutable( '2024-04-27 00:00:00' );
+		$start_date      = date_create_immutable( '2024-04-28 00:00:00' );
 		$end_date        = date_create_immutable( '2024-05-27 23:59:59' );
 		$exception_start = date_create_immutable( '2024-05-27 00:00:00' );
 
 		return [
+			[
+				'1',
+				[ date_create_immutable( '2024-05-26' ), date_create_immutable( '2024-05-26 23:59:59' ), '1', 'Yesterday' ],
+			],
+			[
+				'7',
+				[ date_create_immutable( '2024-05-21' ), $end_date, '7', 'Last 7 days' ],
+			],
 			[
 				'30',
 				[ $start_date, $end_date, '30', 'Last 30 days' ],

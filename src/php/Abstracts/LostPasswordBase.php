@@ -11,7 +11,6 @@ use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
 use WP_Error;
-use WP_User;
 
 /**
  * Class LostPasswordBase
@@ -40,7 +39,7 @@ abstract class LostPasswordBase extends FormOwnerBase {
 		$this->init_auto_verify_hooks();
 
 		add_action( static::ADD_CAPTCHA_ACTION, [ $this, 'add_captcha' ] );
-		add_action( 'lostpassword_post', [ $this, 'verify' ], 10, 2 );
+		add_action( 'lostpassword_post', [ $this, 'verify' ] );
 	}
 
 	/**
@@ -61,12 +60,11 @@ abstract class LostPasswordBase extends FormOwnerBase {
 	/**
 	 * Verify a lost password form.
 	 *
-	 * @param WP_Error|mixed     $errors Error.
-	 * @param WP_User|false|null $user   Native resolved recovery recipient.
+	 * @param WP_Error|mixed $errors Error.
 	 *
 	 * @return void
 	 */
-	public function verify( $errors, $user = null ): void {
+	public function verify( $errors ): void {
 		if ( ! $this->can_handle_request() ) {
 			// This class cannot handle a submitted lost password form.
 			return;
@@ -84,17 +82,21 @@ abstract class LostPasswordBase extends FormOwnerBase {
 			return;
 		}
 
-		$entry         = [
-			'nonce_name'   => static::NONCE,
-			'nonce_action' => static::ACTION,
-			'data'         => EntryData::from_post(
-				[
-					'username' => [ 'user_login', 'user_email' ],
-				]
-			),
-			'expected_id'  => $this->get_expected_id(),
-		];
-		$error_message = API::verify( EntryData::with_emails( $entry, $user instanceof WP_User ? [ $user->user_email ] : [] ) );
+		// The email policy must not stop the owner of an existing account.
+		$entry         = EntryData::with_emails(
+			[
+				'nonce_name'   => static::NONCE,
+				'nonce_action' => static::ACTION,
+				'data'         => EntryData::from_post(
+					[
+						'username' => [ 'user_login', 'user_email' ],
+					]
+				),
+				'expected_id'  => $this->get_expected_id(),
+			],
+			[]
+		);
+		$error_message = API::verify( $entry );
 
 		HCaptcha::add_error_message( $errors, $error_message );
 	}

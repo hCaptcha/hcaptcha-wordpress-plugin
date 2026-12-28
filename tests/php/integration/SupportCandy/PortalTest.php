@@ -10,6 +10,7 @@ namespace HCaptcha\Tests\Integration\SupportCandy;
 use HCaptcha\SupportCandy\Portal;
 use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
 use Mockery;
+use WPSC_Current_User;
 
 /**
  * Test the SupportCandy portal scripts.
@@ -38,6 +39,7 @@ class PortalTest extends HCaptchaWPTestCase {
 		parent::setUp();
 
 		require_once WP_PLUGIN_DIR . '/supportcandy/includes/class-wpsc-functions.php';
+		require_once WP_PLUGIN_DIR . '/supportcandy/includes/class-wpsc-current-user.php';
 
 		hcaptcha()->settings()->set( 'supportcandy_status', [ 'login' ] );
 		update_option(
@@ -102,5 +104,73 @@ class PortalTest extends HCaptchaWPTestCase {
 		}
 
 		self::assertFalse( wp_script_is( self::HANDLE ) );
+	}
+
+	/**
+	 * The dashboard ticket form needs the core script before its AJAX response arrives.
+	 */
+	public function test_admin_ticket_form_only(): void {
+		set_current_screen( 'toplevel_page_wpsc-tickets' );
+		hcaptcha()->settings()->set( 'supportcandy_status', [ 'form' ] );
+		hcaptcha()->form_shown = false;
+
+		try {
+			( new Portal() )->enqueue_scripts( 'toplevel_page_wpsc-tickets' );
+			ob_start();
+			hcaptcha()->print_footer_scripts();
+			ob_end_clean();
+
+			self::assertTrue( wp_script_is( self::HANDLE ) );
+			self::assertTrue( wp_script_is( 'hcaptcha', 'registered' ) );
+			wp_scripts()->all_deps( [ self::HANDLE ] );
+			self::assertContains( self::HANDLE, wp_scripts()->to_do );
+		} finally {
+			unset( $GLOBALS['current_screen'] );
+		}
+	}
+
+	/** Both editor upload handlers must enforce the File Upload setting. */
+	public function test_editor_uploads(): void {
+		hcaptcha()->settings()->set( 'supportcandy_status', [ 'upload' ] );
+		$portal = new Portal();
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter(
+			'wp_die_ajax_handler',
+			static function () {
+				return static function () {};
+			}
+		);
+		foreach ( [ 'wp_ajax_', 'wp_ajax_nopriv_' ] as $prefix ) {
+			$action = $prefix . 'wpsc_tinymce_upload_file';
+			self::assertSame( 0, has_action( $action, [ $portal, 'verify' ] ) );
+			ob_start();
+			do_action( $action );
+			$response = json_decode( (string) ob_get_clean(), true );
+			self::assertFalse( $response['success'] );
+		}
+	}
+
+	/**
+	 * Only creation by a customer requires the upload widget.
+	 */
+	public function test_rest_attachments(): void {
+		hcaptcha()->settings()->set( 'supportcandy_status', [ 'upload' ] );
+		$portal  = new Portal();
+		$route   = '/supportcandy/v2/attachments';
+		$request = new \WP_REST_Request( 'GET', $route );
+
+		self::assertNull( $portal->verify_attachment( null, $request, $route ) );
+		$request->set_method( 'POST' );
+		self::assertWPError( $portal->verify_attachment( null, $request, $route ) );
+
+		$current_user = WPSC_Current_User::$current_user;
+
+		try {
+			WPSC_Current_User::$current_user = (object) [ 'is_agent' => true ];
+
+			self::assertNull( $portal->verify_attachment( null, $request, $route ) );
+		} finally {
+			WPSC_Current_User::$current_user = $current_user;
+		}
 	}
 }

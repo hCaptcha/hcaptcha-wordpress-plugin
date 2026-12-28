@@ -35,6 +35,21 @@ class EntryData {
 	}
 
 	/**
+	 * Attach addresses read from an existing account, not from the submitted form.
+	 *
+	 * The email policy answers for them only after the challenge is verified, so that a visitor
+	 * cannot learn about the account without solving it.
+	 *
+	 * @param array $entry  Verification entry.
+	 * @param array $emails Email addresses of the account, empty if there is no account.
+	 *
+	 * @return array
+	 */
+	public static function with_account_emails( array $entry, array $emails ): array {
+		return self::with_emails( $entry, $emails ) + [ 'account_emails' => true ];
+	}
+
+	/**
 	 * Get authoritative addresses, with the previous scalar contract as fallback.
 	 *
 	 * @param array $entry Verification entry.
@@ -107,7 +122,7 @@ class EntryData {
 	 * @return array
 	 */
 	public static function for_antispam( array $entry ): array {
-		unset( $entry['post_data'], $entry['email_addresses'] );
+		unset( $entry['post_data'], $entry['email_addresses'], $entry['account_emails'] );
 
 		return self::without_sensitive_fields( $entry );
 	}
@@ -283,7 +298,7 @@ class EntryData {
 				continue;
 			}
 
-			$value = self::sanitize_value( $value );
+			$value = self::sanitize_additional_value( $key, $value, ! $field_map );
 
 			if ( null !== $value && '' !== $value && [] !== $value ) {
 				self::add_field( $data, $key, $value );
@@ -364,5 +379,44 @@ class EntryData {
 		}
 
 		return null;
+	}
+
+	/**
+	 * Preserve literal percent escapes in the local part of a canonical mailbox.
+	 *
+	 * @param string $key       Submitted field name.
+	 * @param mixed  $value     Submitted value.
+	 * @param bool   $unmapped Whether the form has no aliases.
+	 *
+	 * @return mixed
+	 */
+	private static function sanitize_additional_value( string $key, $value, bool $unmapped ) {
+		if ( $unmapped && 'email' === $key && is_string( $value ) && is_email( $value ) ) {
+			return $value;
+		}
+
+		return self::sanitize_value( $value );
+	}
+
+	/**
+	 * Convert only the domain as the native mail consumer does.
+	 *
+	 * @param string $address Original mailbox.
+	 * @param int    $flags   UTS 46 conversion profile.
+	 */
+	public static function ascii_mailbox( string $address, int $flags = 0 ): string {
+		$at = strrpos( $address, '@' );
+		if ( false === $at || ! function_exists( 'idn_to_ascii' ) || ! defined( 'INTL_IDNA_VARIANT_UTS46' ) ) {
+			return $address;
+		}
+
+		$domain = substr( $address, $at + 1 );
+		if ( '' === $domain || ! preg_match( '/[^\x00-\x7f]/', $domain ) ) {
+			return $address;
+		}
+
+		$ascii = idn_to_ascii( $domain, $flags, INTL_IDNA_VARIANT_UTS46 );
+
+		return $ascii ? substr( $address, 0, $at + 1 ) . $ascii : $address;
 	}
 }

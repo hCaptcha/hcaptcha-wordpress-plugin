@@ -165,6 +165,8 @@ describe( 'hCaptcha FST', () => {
 			require( '../../../assets/js/hcaptcha-fst.js' );
 			await window.hCaptchaFST.getToken();
 			expect( window.hCaptchaFST.isReady( form ) ).toBe( true );
+			expect( window.hCaptchaFST.isReady( form, 54_000 ) ).toBe( true );
+			expect( window.hCaptchaFST.isReady( form, 55_000 ) ).toBe( false );
 
 			now.mockReturnValue( 156000 );
 			expect( window.hCaptchaFST.isReady( form ) ).toBe( false );

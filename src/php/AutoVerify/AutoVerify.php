@@ -34,6 +34,11 @@ class AutoVerify {
 	private const QUERY_SELECTORS = [ 'page_id', 'p', 'pagename', 'name', 'attachment_id', 'subpost_id', 'attachment', 'subpost' ];
 
 	/**
+	 * Prefixes of the fields added to a form by the hCaptcha widget and its nonce.
+	 */
+	private const SERVICE_FIELDS = [ 'hcap_', 'hcaptcha-', 'hcaptcha_', 'h-captcha-response', '_wp_http_referer' ];
+
+	/**
 	 * Legacy transient size limit, retained for compatibility.
 	 *
 	 * @deprecated Registrations are stored in persistent options.
@@ -304,7 +309,26 @@ class AutoVerify {
 			}
 		}
 
-		return null;
+		return $this->get_signed_form();
+	}
+
+	/**
+	 * Get the form of a request that has our widget, but comes to an address without registered forms.
+	 *
+	 * A list of posts and a 404 page do not own the forms in their widgets, and a form can be sent to another page.
+	 * The signed id proves that this class has to verify the form, wherever it is sent.
+	 *
+	 * @return array|null
+	 */
+	private function get_signed_form(): ?array {
+		$info = HCaptcha::decode_id_info();
+
+		if ( ! $info['valid'] || [ self::class ] !== $info['id']['source'] ) {
+			return null;
+		}
+
+		// Only a registration has the names of the nonce, so it is not checked here.
+		return [ 'args' => [ 'id' => $info['id'] ] ];
 	}
 
 	/**
@@ -320,8 +344,8 @@ class AutoVerify {
 		}
 
 		$args   = $registered_form['args'] ?? [];
-		$action = $args['action'] ?? '';
-		$name   = $args['name'] ?? '';
+		$action = $args['action'] ?? null;
+		$name   = $args['name'] ?? null;
 
 		return API::verify(
 			$this->get_entry( $name, $action, $this->get_expected_id( $args ) )
@@ -331,13 +355,13 @@ class AutoVerify {
 	/**
 	 * Get entry.
 	 *
-	 * @param string $name        Nonce field name.
-	 * @param string $action      Nonce action name.
-	 * @param array  $expected_id Expected hCaptcha widget id.
+	 * @param string|null $name        Nonce field name. The nonce is not checked if the name and the action are null.
+	 * @param string|null $action      Nonce action name.
+	 * @param array       $expected_id Expected hCaptcha widget id.
 	 *
 	 * @return array
 	 */
-	private function get_entry( string $name, string $action, array $expected_id ): array {
+	private function get_entry( ?string $name, ?string $action, array $expected_id ): array {
 		$entry = [
 			'nonce_name'         => $name,
 			'nonce_action'       => $action,
@@ -371,30 +395,34 @@ class AutoVerify {
 	 * @return array
 	 */
 	private function get_data(): array {
-		$data          = [];
-		$excluded_keys = [
-			'hcap_',
-			'hcaptcha-',
-			'hcaptcha_',
-			'h-captcha-response',
-			'_wp_http_referer',
-		];
+		$data = [];
 
 		// Nonce is verified later, in \HCaptcha\Helpers\API::verify().
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing
 		foreach ( $_POST as $key => $value ) {
-			$key_str = (string) $key;
-
-			foreach ( $excluded_keys as $excluded_key ) {
-				if ( 0 === strpos( $key_str, $excluded_key ) ) {
-					continue 2;
-				}
+			if ( ! $this->is_service_field( (string) $key ) ) {
+				$data[ $key ] = Request::filter_input( INPUT_POST, $key );
 			}
-
-			$data[ $key ] = Request::filter_input( INPUT_POST, $key );
 		}
 
 		return $data;
+	}
+
+	/**
+	 * Whether the field is added to a form by the hCaptcha widget and its nonce.
+	 *
+	 * @param string $name Field name.
+	 *
+	 * @return bool
+	 */
+	private function is_service_field( string $name ): bool {
+		foreach ( self::SERVICE_FIELDS as $prefix ) {
+			if ( 0 === strpos( $name, $prefix ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -423,6 +451,10 @@ class AutoVerify {
 				continue;
 			}
 
+			if ( $source === $action && ! empty( $args['auto'] ) && ! $this->allow_path( $action ) ) {
+				continue;
+			}
+
 			$registration = [
 				'action'    => $action,
 				'inputs'    => $this->get_visible_input_names( $form ),
@@ -438,10 +470,63 @@ class AutoVerify {
 				$registration['content_hash'] = $this->content_hash( $source );
 			}
 
+			if ( $this->get_path( home_url( '/' ) ) === $action ) {
+				// AJAX, API and webhook requests of other plugins come to the site address too.
+				$registration['fields'] = $this->get_field_names( $form, (string) ( $args['name'] ?? '' ) );
+			}
+
 			$forms_data[] = $registration;
 		}
 
 		$this->update_form_registrations( $forms_data );
+	}
+
+	/**
+	 * Limit the number of self-posting paths that have no persistent WordPress owner.
+	 *
+	 * @param string $action Normalized action path.
+	 */
+	private function allow_path( string $action ): bool {
+		global $wpdb;
+
+		if ( is_404() || strlen( $action ) > 2048 ) {
+			return false;
+		}
+
+		$key   = self::OPTION_PREFIX . 'paths';
+		$id    = hash( 'sha256', $action );
+		$paths = get_option( $key, [] );
+		if ( isset( $paths[ $id ] ) || false !== get_option( $this->get_option_name( $action ), false ) ) {
+			return true;
+		}
+
+		if ( count( $paths ) >= 256 ) {
+			return false;
+		}
+
+		// Serialize first visits so concurrent requests cannot grow the registry past the limit.
+		$lock = 'hcap_paths_' . md5( $wpdb->options );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$acquired = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 1)', $lock ) );
+
+		// Only 0 means that the lock is taken. A database without named locks, such as SQLite, returns something else.
+		if ( '0' === (string) $acquired ) {
+			return false;
+		}
+
+		try {
+			wp_cache_delete( $key, 'options' );
+			wp_cache_delete( 'notoptions', 'options' );
+			$paths = get_option( $key, [] );
+			if ( isset( $paths[ $id ] ) ) {
+				return true;
+			}
+
+			return count( $paths ) < 256 && update_option( $key, $paths + [ $id => true ], false );
+		} finally {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
+		}
 	}
 
 	/**
@@ -816,7 +901,7 @@ class AutoVerify {
 		$post_id = $post_id ?: get_queried_object_id();
 		$post_id = $post_id ?: url_to_postid( Request::current_url() );
 
-		return $post_id ? 'post:' . $post_id : $this->get_request_uri();
+		return $post_id ? 'post:' . $post_id : $this->get_path( $this->get_request_uri() );
 	}
 
 	/**
@@ -851,7 +936,11 @@ class AutoVerify {
 			return 0 === strpos( $action, 'post:' . $post_id . ':' );
 		}
 
-		return $action !== $this->get_path( home_url( '/' ) ) && $action === $this->get_target_key( $permalink );
+		if ( $action === $this->get_path( home_url( '/' ) ) ) {
+			return 'page' === get_option( 'show_on_front' ) && (int) get_option( 'page_on_front' ) === $post_id;
+		}
+
+		return $action === $this->get_target_key( $permalink );
 	}
 
 	/**
@@ -922,6 +1011,42 @@ class AutoVerify {
 		}
 
 		return $names;
+	}
+
+	/**
+	 * Get names of all form fields, except the ones added by hCaptcha and WordPress.
+	 *
+	 * @param string $form       Form.
+	 * @param string $nonce_name Name of the hCaptcha nonce field.
+	 *
+	 * @return array
+	 */
+	private function get_field_names( string $form, string $nonce_name ): array {
+		$names = [];
+
+		// Start after the form tag, which has its own name. Do not parse other tags, as a missed field weakens protection.
+		$found = preg_match_all(
+			'#(?<![\w-])name\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+))#i',
+			$form,
+			$matches,
+			PREG_SET_ORDER,
+			(int) strpos( $form, '>' )
+		);
+
+		foreach ( $found ? $matches : [] as $match ) {
+			$name = html_entity_decode( end( $match ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+
+			// Let PHP normalize the root key, as it does in a submission.
+			parse_str( rawurlencode( $name ) . '=1', $parsed );
+
+			$name = (string) array_key_first( $parsed );
+
+			if ( ! in_array( $name, [ '', '_wpnonce', $nonce_name ], true ) && ! $this->is_service_field( $name ) ) {
+				$names[] = $name;
+			}
+		}
+
+		return array_values( array_unique( $names ) );
 	}
 
 	/**
@@ -1021,39 +1146,97 @@ class AutoVerify {
 
 		unset( $data['action'] );
 
-		$inputs       = (array) $data['inputs'];
-		$widget_id    = (string) ( $data['widget_id'] ?? '' );
 		$option_name  = $this->get_option_name( $action );
 		$saved_forms  = get_option( $option_name, false );
-		$key          = false;
 		$action_forms = is_array( $saved_forms ) ? $saved_forms : ( $registered_forms[ $action ] ?? [] );
 
-		foreach ( $action_forms as $index => $action_form ) {
-			if (
-				( ! isset( $action_form['source'] ) || ( $data['source'] ?? null ) === $action_form['source'] ) &&
-				$this->is_same_registered_form_identity( (array) $action_form, $inputs, $widget_id )
-			) {
-				$key = $index;
-				break;
-			}
+		// Retire query-specific copies from older versions when the same form is rendered again.
+		$path_owned = $this->is_path_registration( $data, $action );
+		if ( $path_owned ) {
+			$action_forms = $this->canonicalize_sources( $action_forms, $action );
 		}
 
-		$registered = false !== $key;
+		$key = $this->registration_key( $action_forms, $data );
 
 		if ( $data['args']['auto'] ) {
-			if ( $registered ) {
+			if ( false !== $key ) {
 				$action_forms[ $key ] = $data;
+			} elseif ( $path_owned && 64 <= count( $action_forms ) ) {
+				return false;
 			} else {
 				$action_forms[] = $data;
 			}
 
 			$registered_forms[ $action ] = array_values( $action_forms );
-			update_option( $option_name, $registered_forms[ $action ], false );
+			if ( $saved_forms !== $registered_forms[ $action ] ) {
+				update_option( $option_name, $registered_forms[ $action ], false );
+			}
 
 			return true;
 		}
 
 		return $this->remove_form_registration( $registered_forms, $data, $action, $action_forms, $key );
+	}
+
+	/**
+	 * Locate an existing form belonging to this source.
+	 *
+	 * @param array $forms Registrations for one action.
+	 * @param array $data  Current registration.
+	 *
+	 * @return int|false
+	 */
+	private function registration_key( array $forms, array $data ) {
+		$inputs    = (array) $data['inputs'];
+		$widget_id = (string) ( $data['widget_id'] ?? '' );
+
+		foreach ( $forms as $index => $form ) {
+			if (
+				( ! isset( $form['source'] ) || ( $data['source'] ?? null ) === $form['source'] ) &&
+				$this->is_same_registered_form_identity( (array) $form, $inputs, $widget_id )
+			) {
+				return $index;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Identify self-posting forms without a post owner.
+	 *
+	 * @param array  $data   Registration data.
+	 * @param string $action Form action.
+	 *
+	 * @return bool
+	 */
+	private function is_path_registration( array $data, string $action ): bool {
+		return empty( $data['trusted'] ) && 0 === strpos( $action, '/' ) && ( $data['source'] ?? '' ) === $action;
+	}
+
+	/**
+	 * Collapse duplicate path owners without changing registrations owned by posts or trusted integrations.
+	 *
+	 * @param array  $forms  Existing registrations.
+	 * @param string $action Canonical target path.
+	 *
+	 * @return array
+	 */
+	private function canonicalize_sources( array $forms, string $action ): array {
+		$result = [];
+		foreach ( $forms as $form ) {
+			$owner = $form['source'] ?? '';
+			if ( ! empty( $form['trusted'] ) || 0 !== strpos( $owner, '/' ) || $this->get_path( $owner ) !== $action ) {
+				$result[] = $form;
+				continue;
+			}
+
+			$form['source']                = $action;
+			$identity                      = ! empty( $form['widget_id'] ) ? $form['widget_id'] : wp_json_encode( $form['inputs'] ?? [] );
+			$result[ 'form:' . $identity ] = $form;
+		}
+
+		return array_values( $result );
 	}
 
 	/**
@@ -1298,12 +1481,20 @@ class AutoVerify {
 					$source = (array) ( $id['source'] ?? [] );
 
 					// The saved identity also scopes legacy path-only registrations on wp-login.php.
-					if ( [ 'bbpress/bbpress.php' ] === $source && 'lost_password' === ( $id['form_id'] ?? '' ) ) {
-						return $this->is_bbpress_recovery_request();
+					if (
+						'lost_password' === ( $id['form_id'] ?? '' ) &&
+						in_array( $source, [ [ 'bbpress/bbpress.php' ], [ 'sfwd-lms/sfwd_lms.php' ] ], true )
+					) {
+						// LearnDash verifies its recovery itself. Older versions registered it and locked wp-login.php.
+						return [ 'bbpress/bbpress.php' ] === $source && $this->is_bbpress_recovery_request();
 					}
 
 					if ( in_array( 'mailin/sendinblue.php', $source, true ) ) {
 						return $brevo;
+					}
+
+					if ( isset( $form['fields'] ) && ! $this->is_form_request( $form ) ) {
+						return false;
 					}
 
 					if ( ! empty( $form['trusted'] ) ) {
@@ -1320,6 +1511,26 @@ class AutoVerify {
 				}
 			)
 		);
+	}
+
+	/**
+	 * Whether a request to the site address can come from the registered form.
+	 *
+	 * Any field of the form is enough, so a request cannot avoid verification by omitting the widget or other fields.
+	 * A form without named fields cannot be recognized and claims all requests.
+	 *
+	 * @param array $form Registered form.
+	 *
+	 * @return bool
+	 */
+	private function is_form_request( array $form ): bool {
+		if ( ! $form['fields'] || Request::filter_input( INPUT_POST, HCaptcha::HCAPTCHA_WIDGET_ID ) === $form['widget_id'] ) {
+			return true;
+		}
+
+		// Nonce is verified later, in \HCaptcha\Helpers\API::verify().
+		// phpcs:ignore WordPress.Security.NonceVerification
+		return (bool) array_intersect_key( $_GET + $_POST + $_FILES, array_flip( $form['fields'] ) );
 	}
 
 	/**

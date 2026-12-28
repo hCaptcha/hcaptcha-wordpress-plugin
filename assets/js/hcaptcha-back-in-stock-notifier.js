@@ -2,14 +2,33 @@
 
 import { helper } from './hcaptcha-helper.js';
 
+function findStockForm( productId, variationId ) {
+	return Array.from( document.querySelectorAll( '.cwginstock-subscribe-form' ) ).find( ( form ) => {
+		const product = form.querySelector( '.cwg-product-id' )?.value;
+		const variation = form.querySelector( '.cwg-variation-id' )?.value;
+
+		return product === String( productId ) && ( variation || '0' ) === String( variationId || '0' );
+	} );
+}
+
 ( function( $ ) {
 	// noinspection JSCheckFunctionSignatures
 	$.ajaxPrefilter( function( options ) {
+		const params = new URLSearchParams( options.data );
+		if ( params.get( 'action' ) !== 'cwginstock_product_subscribe' ) {
+			return;
+		}
+
+		const form = findStockForm( params.get( 'product_id' ), params.get( 'variation_id' ) );
+		if ( ! form ) {
+			return;
+		}
+
 		helper.addHCaptchaData(
 			options,
 			'cwginstock_product_subscribe',
 			'hcaptcha_back_in_stock_notifier_nonce',
-			$( '.cwginstock-subscribe-form' ),
+			$( form ),
 		);
 	} );
 }( jQuery ) );
@@ -35,12 +54,7 @@ jQuery( document ).on( 'cwginstock_success_ajax cwginstock_error_ajax', function
 		return;
 	}
 
-	const forms = document.querySelectorAll( '.cwginstock-subscribe-form' );
-	const form = Array.from( forms ).find( ( currentForm ) => {
-		const productId = currentForm.querySelector( '.cwg-product-id' )?.value;
-
-		return String( productId ) === String( data.product_id );
-	} );
+	const form = findStockForm( data.product_id, data.variation_id );
 
 	if ( ! form ) {
 		return;

@@ -37,13 +37,15 @@ class Login extends LoginBase {
 	/**
 	 * Mark a bbPress login form rendered from a template part.
 	 *
-	 * @param array       $templates Possible template files.
+	 * @param array|mixed $templates Possible template files.
 	 * @param string      $slug      Template slug.
 	 * @param string|null $name      Template name.
 	 *
 	 * @return array
 	 */
-	public function mark_template_login_form( array $templates, string $slug, ?string $name ): array {
+	public function mark_template_login_form( $templates, string $slug, ?string $name ): array {
+		$templates = (array) $templates;
+
 		if ( 'form' === $slug && 'user-login' === $name && ! is_user_logged_in() ) {
 			$this->bbpress_login_form = true;
 		}

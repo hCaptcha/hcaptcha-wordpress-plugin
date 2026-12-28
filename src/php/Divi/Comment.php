@@ -43,6 +43,7 @@ class Comment {
 	 */
 	private function init_hooks(): void {
 		add_filter( self::TAG . '_shortcode_output', [ $this, 'add_captcha' ], 10, 2 );
+		add_filter( 'render_block_divi/comments', [ $this, 'add_captcha' ] );
 	}
 
 	/**
@@ -55,7 +56,7 @@ class Comment {
 	 * @noinspection PhpUnusedParameterInspection
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
-	public function add_captcha( $output, string $module_slug ) {
+	public function add_captcha( $output, string $module_slug = '' ) {
 		if ( ! is_string( $output ) || false !== strpos( $output, 'h-captcha' ) || $this->is_frontend_builder() ) {
 			// Do not add captcha in the frontend builder, or if it already added by \HCaptcha\WP\Comment class.
 			return $output;
@@ -82,11 +83,8 @@ class Comment {
 			],
 		];
 
-		$pattern     = '/(<button name="submit")/';
-		$replacement = HCaptcha::form( $args ) . "\n" . '$1';
-
 		// Insert hcaptcha.
-		return preg_replace( $pattern, $replacement, $output );
+		return HCaptcha::insert_before( '/<button name="submit"/', HCaptcha::form( $args ) . "\n", $output );
 	}
 
 	/** Check whether Divi is rendering the frontend builder. */

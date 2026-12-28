@@ -34,6 +34,7 @@ class UninstallTest extends WPTestCase {
 		$local_settings   = [ 'cleanup_on_uninstall' => $local ? [ 'on' ] : [] ];
 		$network_settings = [ 'cleanup_on_uninstall' => $network ? [ 'on' ] : [] ];
 		$shared           = $network_wide ? [ 'on' ] : [];
+		$blocks           = 'hcaptcha_offender_blocks_v1';
 
 		delete_site_option( $scope );
 		delete_site_option( $option );
@@ -42,6 +43,8 @@ class UninstallTest extends WPTestCase {
 		add_site_option( $option, $network_settings );
 		add_site_option( $scope, $shared );
 		add_blog_option( $blog_id, $option, [ 'theme' => 'dark' ] );
+		update_option( $blocks, [ 'main-site-block' ], false );
+		add_blog_option( $blog_id, $blocks, [ 'subsite-block' ] );
 
 		// Record table drops without committing the WordPress test transaction.
 		$drops = [];
@@ -72,6 +75,8 @@ class UninstallTest extends WPTestCase {
 		if ( $cleanup ) {
 			self::assertFalse( get_option( $option ) );
 			self::assertFalse( get_blog_option( $blog_id, $option ) );
+			self::assertFalse( get_option( $blocks ) );
+			self::assertFalse( get_blog_option( $blog_id, $blocks ) );
 			self::assertFalse( get_site_option( $option ) );
 			self::assertFalse( get_site_option( $scope ) );
 			self::assertEqualsCanonicalizing( [ get_current_blog_id(), $blog_id ], $drops );
@@ -81,9 +86,36 @@ class UninstallTest extends WPTestCase {
 
 		self::assertSame( $local_settings, get_option( $option ) );
 		self::assertSame( [ 'theme' => 'dark' ], get_blog_option( $blog_id, $option ) );
+		self::assertSame( [ 'main-site-block' ], get_option( $blocks ) );
+		self::assertSame( [ 'subsite-block' ], get_blog_option( $blog_id, $blocks ) );
 		self::assertSame( $network_settings, get_site_option( $option ) );
 		self::assertSame( $shared, get_site_option( $scope ) );
 		self::assertSame( [], $drops );
+	}
+
+	/** Verify the page boundary without deleting data from synthetic sites. */
+	public function test_site_batches(): void {
+		if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
+			define( 'WP_UNINSTALL_PLUGIN', true );
+		}
+
+		require_once HCAPTCHA_PATH . '/uninstall.php';
+
+		foreach ( [ 100, 101, 251 ] as $count ) {
+			$ids   = range( 1, $count );
+			$sites = static function ( $result, $query ) use ( $ids ) {
+				$args = $query->query_vars;
+				self::assertSame( 'ids', $args['fields'] );
+				self::assertSame( 100, $args['number'] );
+				return array_slice( $ids, $args['offset'], $args['number'] );
+			};
+			add_filter( 'sites_pre_query', $sites, 10, 2 );
+			try {
+				self::assertSame( $ids, array_map( 'intval', iterator_to_array( hcap_uninstall_site_ids(), false ) ) );
+			} finally {
+				remove_filter( 'sites_pre_query', $sites );
+			}
+		}
 	}
 
 	/**

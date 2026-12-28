@@ -80,8 +80,9 @@ class Notifications extends NotificationsBase {
 	 * @noinspection HtmlUnknownTarget
 	 */
 	protected function get_notifications(): array {
-		$settings = hcaptcha()->settings();
-		$urls     = $this->prepare_urls();
+		$settings  = hcaptcha()->settings();
+		$urls      = $this->prepare_urls();
+		$has_stats = $settings->is_on( 'statistics' );
 
 		$notifications = [
 			'register'            => [
@@ -195,28 +196,10 @@ class Notifications extends NotificationsBase {
 			// Added in 4.0.0.
 			'events_page'         => [
 				'title'   => __( 'Events admin page', 'hcaptcha-for-forms-and-more' ),
-				'message' => sprintf(
-				/* translators: 1: statistics switch link, 2: Pro link, 3: the 'forms' page link. */
-					__( '%1$s events statistics and %2$s to %3$s retained statistics on form events.', 'hcaptcha-for-forms-and-more' ),
-					sprintf(
-						'<a href="%1$s" target="_blank">%2$s</a>',
-						$urls['statistics'],
-						__( 'Turn on', 'hcaptcha-for-forms-and-more' )
-					),
-					sprintf(
-						'<a href="%1$s" target="_blank">%2$s</a>',
-						$urls['dashboard'],
-						__( 'upgrade to Pro', 'hcaptcha-for-forms-and-more' )
-					),
-					sprintf(
-						'<a href="%1$s" target="_blank">%2$s</a>',
-						$urls['events'],
-						__( 'see', 'hcaptcha-for-forms-and-more' )
-					)
-				),
+				'message' => $this->get_events_message( $urls ),
 				'button'  => [
-					'url'  => $urls['statistics'],
-					'text' => __( 'Turn on stats', 'hcaptcha-for-forms-and-more' ),
+					'url'  => $has_stats ? $urls['dashboard'] : $urls['statistics'],
+					'text' => $has_stats ? __( 'Upgrade to Pro', 'hcaptcha-for-forms-and-more' ) : __( 'Turn on stats', 'hcaptcha-for-forms-and-more' ),
 				],
 			],
 			// Added in 4.0.0.
@@ -250,20 +233,7 @@ class Notifications extends NotificationsBase {
 			// Added in 4.12.0.
 			'passive-mode'        => [
 				'title'   => __( 'Friction-free “No CAPTCHA” & 99.9% passive modes', 'hcaptcha-for-forms-and-more' ),
-				'message' => sprintf(
-				/* translators: 1: Pro link, 2: size select link. */
-					__( '%1$s and use %2$s. The hCaptcha widget will not appear, and the Challenge popup will be shown only to bots.', 'hcaptcha-for-forms-and-more' ),
-					sprintf(
-						'<a href="%1$s" target="_blank">%2$s</a>',
-						$urls['dashboard'],
-						__( 'Upgrade to Pro', 'hcaptcha-for-forms-and-more' )
-					),
-					sprintf(
-						'<a href="%1$s" target="_blank">%2$s</a>',
-						$urls['size'],
-						__( 'Invisible Size', 'hcaptcha-for-forms-and-more' )
-					)
-				),
+				'message' => $this->get_passive_mode_message( $urls ),
 				'button'  => [
 					'url'      => $urls['passive_mode_demo'],
 					'text'     => __( 'See an example', 'hcaptcha-for-forms-and-more' ),
@@ -389,6 +359,62 @@ class Notifications extends NotificationsBase {
 	}
 
 	/**
+	 * Describe the remaining steps for viewing events.
+	 *
+	 * @param array $urls Notification links.
+	 */
+	private function get_events_message( array $urls ): string {
+		$settings = hcaptcha()->settings();
+		$link     = '<a href="%s" target="_blank">%s</a>';
+
+		if ( $settings->is_pro() || $settings->is_on( 'statistics' ) ) {
+			$action = $settings->is_pro()
+				? sprintf( $link, $urls['statistics'], __( 'Turn on statistics', 'hcaptcha-for-forms-and-more' ) )
+				: sprintf( $link, $urls['dashboard'], __( 'Upgrade to Pro', 'hcaptcha-for-forms-and-more' ) );
+
+			/* translators: %s: Link to turn on statistics or upgrade to Pro. */
+			return sprintf( __( '%s to view recorded form events.', 'hcaptcha-for-forms-and-more' ), $action );
+		}
+
+		return sprintf(
+			/* translators: 1: Statistics switch link, 2: Pro link, 3: Events page link. */
+			__( '%1$s events statistics and %2$s to %3$s retained statistics on form events.', 'hcaptcha-for-forms-and-more' ),
+			sprintf( $link, $urls['statistics'], __( 'Turn on', 'hcaptcha-for-forms-and-more' ) ),
+			sprintf( $link, $urls['dashboard'], __( 'upgrade to Pro', 'hcaptcha-for-forms-and-more' ) ),
+			sprintf( $link, $urls['events'], __( 'see', 'hcaptcha-for-forms-and-more' ) )
+		);
+	}
+
+	/**
+	 * Describe the remaining steps for passive mode.
+	 *
+	 * @param array $urls Notification links.
+	 */
+	private function get_passive_mode_message( array $urls ): string {
+		$settings = hcaptcha()->settings();
+		$link     = '<a href="%s" target="_blank">%s</a>';
+		$upgrade  = sprintf( $link, $urls['dashboard'], __( 'Upgrade to Pro', 'hcaptcha-for-forms-and-more' ) );
+		$size     = sprintf( $link, $urls['size'], __( 'Invisible Size', 'hcaptcha-for-forms-and-more' ) );
+
+		if ( $settings->is_pro() ) {
+			/* translators: %s: Widget size link. */
+			return sprintf( __( 'Select %s to use passive mode without a visible widget.', 'hcaptcha-for-forms-and-more' ), $size );
+		}
+
+		if ( $settings->is( 'size', 'invisible' ) ) {
+			/* translators: %s: Upgrade link. */
+			return sprintf( __( '%s to use passive mode with your invisible widget.', 'hcaptcha-for-forms-and-more' ), $upgrade );
+		}
+
+		return sprintf(
+			/* translators: 1: Pro link, 2: Size select link. */
+			__( '%1$s and use %2$s. The hCaptcha widget will not appear, and the Challenge popup will be shown only to bots.', 'hcaptcha-for-forms-and-more' ),
+			$upgrade,
+			$size
+		);
+	}
+
+	/**
 	 * Contact Form 7 admin notification.
 	 *
 	 * @return array
@@ -411,16 +437,20 @@ class Notifications extends NotificationsBase {
 			return [];
 		}
 
-		$form_id  = $cf7_forms[0]->ID;
-		$edit_url = admin_url( "?page=wpcf7&post=$form_id&action=edit#postbox-container-live" );
+		$form_id = $cf7_forms[0]->ID;
+		$live    = hcaptcha()->settings()->is( 'cf7_status', 'live' );
 
 		return [
 			'admin-cf7' => [
 				'title'   => __( 'Live form in Contact Form 7 admin', 'hcaptcha-for-forms-and-more' ),
 				'message' => __( 'With the hCaptcha plugin, you can see a live form on the form edit admin page.', 'hcaptcha-for-forms-and-more' ),
 				'button'  => [
-					'url'  => $edit_url,
-					'text' => __( 'Use live form', 'hcaptcha-for-forms-and-more' ),
+					'url'  => $live
+						? admin_url( "?page=wpcf7&post=$form_id&action=edit#postbox-container-live" )
+						: $this->prepare_urls()['integrations'] . '#cf7_status_3',
+					'text' => $live
+						? __( 'Use live form', 'hcaptcha-for-forms-and-more' )
+						: __( 'Enable live form', 'hcaptcha-for-forms-and-more' ),
 				],
 			],
 		];
@@ -520,8 +550,8 @@ class Notifications extends NotificationsBase {
 						<?php esc_html_e( 'of', 'hcaptcha-for-forms-and-more' ); ?>
 						<span id="hcaptcha-navigation-pages"><?php echo count( $notifications ); ?></span>
 					</span>
-					<a class="prev button disabled"></a>
-					<a class="next button <?php echo esc_attr( $next_disabled ); ?>"></a>
+					<button type="button" class="prev button disabled" aria-label="<?php esc_attr_e( 'Previous notification', 'hcaptcha-for-forms-and-more' ); ?>" disabled></button>
+					<button type="button" class="next button <?php echo esc_attr( $next_disabled ); ?>" aria-label="<?php esc_attr_e( 'Next notification', 'hcaptcha-for-forms-and-more' ); ?>"<?php disabled( 1, count( $notifications ) ); ?>></button>
 				</div>
 			</div>
 		</div>
@@ -598,6 +628,7 @@ class Notifications extends NotificationsBase {
 				'ajaxUrl'                   => admin_url( 'admin-ajax.php' ),
 				'dismissNotificationAction' => self::DISMISS_NOTIFICATION_ACTION,
 				'dismissNotificationNonce'  => wp_create_nonce( self::DISMISS_NOTIFICATION_ACTION ),
+				'dismissNotificationError'  => __( 'Error dismissing notification.', 'hcaptcha-for-forms-and-more' ),
 				'resetNotificationAction'   => self::RESET_NOTIFICATIONS_ACTION,
 				'resetNotificationNonce'    => wp_create_nonce( self::RESET_NOTIFICATIONS_ACTION ),
 			]

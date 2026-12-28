@@ -4,7 +4,10 @@
 
 /* global hcaptcha, HCaptchaMainObject */
 
-import { getFormSelector, getSubmitButtonSelector } from './form-selector';
+import { getFormOwner, getFormSelector, getSubmitButtonSelector } from './form-selector';
+import { deferBinding } from './interactivity';
+
+const darkModeQuery = '(prefers-color-scheme: dark)';
 
 /**
  * @param form.submitButtonElement
@@ -15,9 +18,11 @@ import { getFormSelector, getSubmitButtonSelector } from './form-selector';
  */
 class HCaptcha {
 	constructor() {
-		this.foundForms = [];
+		this.formBindings = new WeakMap();
+		this.pendingForms = new WeakMap();
 		this.params = null;
 		this.observingDarkMode = false;
+		this.autoThemeWidgets = new WeakSet();
 		this.observingPasswordManagers = false;
 		this.darkElement = null;
 		this.darkClass = null;
@@ -41,6 +46,15 @@ class HCaptcha {
 	}
 
 	/**
+	 * List connected forms without retaining detached forms or their buttons.
+	 *
+	 * @return {Object[]} Current form bindings.
+	 */
+	get foundForms() {
+		return Array.from( document.querySelectorAll( '[data-h-captcha-id]' ), ( el ) => this.formBindings.get( el ) ).filter( Boolean );
+	}
+
+	/**
 	 * Get found form by id.
 	 *
 	 * @param {string} id hCaptcha id.
@@ -48,9 +62,7 @@ class HCaptcha {
 	 * @return {Object|null} Form data.
 	 */
 	getFoundFormById( id ) {
-		const forms = this.foundForms.filter( ( form ) => id === form.hCaptchaId );
-
-		return forms[ 0 ] ?? null;
+		return this.foundForms.find( ( form ) => id === form.hCaptchaId ) ?? null;
 	}
 
 	/**
@@ -65,13 +77,7 @@ class HCaptcha {
 			return '';
 		}
 
-		const id = el.closest( this.formSelector )?.dataset?.hCaptchaId ?? '';
-
-		if ( ! id ) {
-			return '';
-		}
-
-		const form = this.getFoundFormById( id );
+		const form = this.formBindings.get( el.closest( this.formSelector ) );
 
 		return form?.widgetId ?? '';
 	}
@@ -126,12 +132,12 @@ class HCaptcha {
 		/**
 		 * @type {HTMLFormElement} formElement
 		 */
-		const formElement = currentTarget.closest( this.formSelector ) ?? currentTarget.form;
+		const formElement = getFormOwner( currentTarget, this.formSelector );
 
 		/**
 		 * @type {{submitButtonElement: HTMLElement, widgetId: string}|null}
 		 */
-		const form = this.getFoundFormById( formElement?.dataset?.hCaptchaId );
+		const form = this.formBindings.get( formElement );
 
 		const submitButtonElement = form?.submitButtonElement;
 		const widgetId = form?.widgetId;
@@ -161,7 +167,21 @@ class HCaptcha {
 			return;
 		}
 
-		const { formElement, widgetId } = this.currentForm;
+		const { currentForm } = this;
+		const { formElement, submitButtonElement, widgetId } = currentForm;
+		if ( event instanceof MouseEvent ) {
+			currentForm.click = event;
+		}
+
+		// A theme can disable the clicked button at once to prevent repeated clicks. It does not cancel the submission.
+		setTimeout( () => {
+			currentForm.disabledByClick = submitButtonElement.disabled;
+		}, 100 );
+
+		const widget = formElement.querySelector( '.h-captcha:not(.hcaptcha-widget-id):not([data-hcap-cf7apps])' );
+		if ( widget ) {
+			this.pendingForms.set( widget, this.currentForm );
+		}
 
 		/**
 		 * @type {HTMLTextAreaElement}
@@ -173,7 +193,7 @@ class HCaptcha {
 		if ( token === '' ) {
 			hcaptcha.execute( widgetId, { async: false } );
 		} else {
-			this.callback( token );
+			this.callback( token, widget );
 		}
 	}
 
@@ -182,11 +202,18 @@ class HCaptcha {
 	}
 
 	/**
-	 * Get forms.
+	 * Get forms for a single widget or a page-wide binding.
 	 *
+	 * @param {HTMLElement|null} widget The widget being connected.
 	 * @return {Element[]} Forms.
 	 */
-	getForms() {
+	getForms( widget = null ) {
+		if ( widget instanceof HTMLElement ) {
+			const form = widget.isConnected && widget.closest( this.formSelector );
+
+			return form ? [ form ] : [];
+		}
+
 		return [ ...document.querySelectorAll( this.formSelector ) ];
 	}
 
@@ -235,7 +262,7 @@ class HCaptcha {
 			},
 			'wp-dark-mode': {
 				// WP Dark Mode plugin.
-				darkStyleId: 'wp-dark-mode-frontend-css',
+				darkStyleId: document.getElementById( 'wp-dark-mode-css' ) ? 'wp-dark-mode-css' : 'wp-dark-mode-frontend-css',
 				darkElement: document.documentElement,
 				darkClass: 'wp-dark-mode-active',
 			},
@@ -249,33 +276,41 @@ class HCaptcha {
 
 		darkData = wp.hooks.applyFilters( 'hcaptcha.darkData', darkData );
 
-		for ( const datum of Object.values( darkData ) ) {
-			if ( document.getElementById( datum.darkStyleId ) ) {
-				this.darkElement = datum.darkElement;
-				this.darkClass = datum.darkClass;
+		const providers = Object.values( darkData ).filter( ( datum ) => document.getElementById( datum.darkStyleId ) );
+		// Twenty Twenty-One loads its stylesheet even when its dark mode switch is disabled.
+		const provider = document.getElementById( 'dark-mode-toggler' )
+			? providers[ 0 ]
+			: providers.find( ( datum ) => datum !== darkData[ 'twenty-twenty-one' ] ) || providers[ 0 ];
 
-				return;
-			}
+		if ( provider ) {
+			this.darkElement = provider.darkElement;
+			this.darkClass = provider.darkClass;
 		}
 	}
 
 	/**
 	 * Observe dark mode changes and apply the auto theme.
+	 *
+	 * @param {string|Object} [theme] Resolved theme of the current widget.
 	 */
-	observeDarkMode() {
+	observeDarkMode( theme ) {
 		let scheduledRebind = false;
 
-		if ( this.observingDarkMode ) {
+		if ( this.observingDarkMode || ( theme ?? this.getParams().theme ) !== 'auto' ) {
 			return;
 		}
 
-		this.observingDarkMode = true;
+		const refreshTheme = () => {
+			if ( scheduledRebind ) {
+				return;
+			}
 
-		const params = this.getParams();
-
-		if ( params.theme !== 'auto' ) {
-			return;
-		}
+			scheduledRebind = true;
+			requestAnimationFrame( () => {
+				scheduledRebind = false;
+				this.bindEvents( null, true );
+			} );
+		};
 
 		const observerCallback = ( mutationList ) => {
 			let darkClassToggled = false;
@@ -296,14 +331,8 @@ class HCaptcha {
 				}
 			}
 
-			if ( darkClassToggled && ! scheduledRebind ) {
-				scheduledRebind = true;
-
-				requestAnimationFrame( () => {
-					this.bindEvents();
-
-					scheduledRebind = false;
-				} );
+			if ( darkClassToggled ) {
+				refreshTheme();
 			}
 		};
 
@@ -318,6 +347,17 @@ class HCaptcha {
 			const observer = new MutationObserver( observerCallback );
 
 			observer.observe( this.darkElement, config );
+			this.observingDarkMode = true;
+			return;
+		}
+
+		const media = window.matchMedia?.( darkModeQuery );
+		if ( media?.addEventListener ) {
+			media.addEventListener( 'change', refreshTheme );
+			this.observingDarkMode = true;
+		} else if ( media?.addListener ) {
+			media.addListener( refreshTheme );
+			this.observingDarkMode = true;
 		}
 	}
 
@@ -355,36 +395,32 @@ class HCaptcha {
 
 					observer.disconnect(); // Stop observer after a password manager element was found.
 
-					this.foundForms.map( ( form ) => {
-						const { hCaptchaId, submitButtonElement } = form;
+					document.querySelectorAll( '[data-h-captcha-id]' ).forEach( ( formElement ) => {
+						const submitButtonElement = this.formBindings.get( formElement )?.submitButtonElement;
 
 						if ( ! submitButtonElement ) {
-							return form;
+							return;
 						}
-
-						const formElement = document.querySelector( `[data-h-captcha-id="${ hCaptchaId }"]` );
 
 						/**
 						 * @type {HTMLElement}
 						 */
-						const hcaptchaElement = formElement?.querySelector( '.h-captcha' );
+						const hcaptchaElement = formElement.querySelector( '.h-captcha' );
 
 						if ( ! hcaptchaElement ) {
-							return form;
+							return;
 						}
 
 						const dataset = hcaptchaElement.dataset;
 
 						if ( dataset.size === 'invisible' || dataset.force === 'true' ) {
 							// Do not add the event listener again.
-							return form;
+							return;
 						}
 
 						hcaptchaElement.dataset.force = 'true';
 
 						submitButtonElement.addEventListener( 'click', this.validate, true );
-
-						return form;
 					} );
 
 					break;
@@ -417,21 +453,33 @@ class HCaptcha {
 	/**
 	 * Called when the user submits a successful response.
 	 *
-	 * @param {string} token The h-captcha-response token.
+	 * @param {string}      token  The h-captcha-response token.
+	 * @param {HTMLElement} widget The widget that completed the challenge.
 	 */
-	callback( token ) {
+	callback( token, widget ) {
+		const pending = widget ? this.pendingForms.get( widget ) : this.currentForm;
+		if ( widget ) {
+			this.pendingForms.delete( widget );
+		}
 		document.dispatchEvent(
 			new CustomEvent( 'hCaptchaSubmitted', {
 				detail: { token },
 			} ),
 		);
 
+		if ( widget ) {
+			if ( ! pending || ! widget.isConnected || ! pending.formElement.contains( widget ) ) {
+				return;
+			}
+			this.currentForm = pending;
+		}
+
 		const params = this.getParams();
-		const hcaptchaElement = this.getWidgetByToken( token );
+		const hcaptchaElement = widget ?? this.getWidgetByToken( token );
 		const force = hcaptchaElement ? hcaptchaElement.dataset.force : null;
 
 		if (
-			params.size === 'invisible' ||
+			( hcaptchaElement?.dataset.size ?? params.size ) === 'invisible' ||
 
 			// Prevent form submit when hCaptcha widget was manually solved.
 			( force === 'true' && this.isValidated() )
@@ -526,7 +574,7 @@ class HCaptcha {
 		params.theme = 'light';
 
 		if ( ! this.darkElement ) {
-			params.theme = window?.matchMedia( '(prefers-color-scheme: dark)' ).matches ? 'dark' : 'light';
+			params.theme = window.matchMedia?.( darkModeQuery )?.matches ? 'dark' : 'light';
 
 			return params;
 		}
@@ -549,11 +597,14 @@ class HCaptcha {
 	 * @return {string} Widget ID.
 	 */
 	render( hcaptchaElement ) {
-		this.observeDarkMode();
 		this.observePasswordManagers();
 
 		let globalParams = { ...this.getParams(), ...this.getWidgetParams( hcaptchaElement ) };
 		const widgetCallback = hcaptchaElement.dataset.callback;
+
+		if ( globalParams.callback === this.callback ) {
+			globalParams.callback = ( token ) => this.callback( token, hcaptchaElement );
+		}
 
 		if ( widgetCallback ) {
 			const pluginCallback = globalParams.callback;
@@ -561,6 +612,16 @@ class HCaptcha {
 			globalParams.callback = ( ...callbackArgs ) => {
 				this.runCallback( pluginCallback, ...callbackArgs );
 				this.runCallback( widgetCallback, ...callbackArgs );
+			};
+		}
+
+		// The visitor who leaves the challenge cancels the submission. The next response can be for another action.
+		for ( const name of [ 'close-callback', 'chalexpired-callback' ] ) {
+			const leaveCallback = globalParams[ name ];
+
+			globalParams[ name ] = ( ...callbackArgs ) => {
+				this.pendingForms.delete( hcaptchaElement );
+				this.runCallback( leaveCallback, ...callbackArgs );
 			};
 		}
 
@@ -573,9 +634,16 @@ class HCaptcha {
 				hcaptchaElement.dataset.theme = 'custom';
 			}
 		} else {
-			globalParams.theme = hcaptchaElement.dataset.theme;
+			globalParams.theme = hcaptchaElement.dataset.theme || globalParams.theme;
 		}
 
+		if ( globalParams.theme === 'auto' ) {
+			this.autoThemeWidgets.add( hcaptchaElement );
+		} else {
+			this.autoThemeWidgets.delete( hcaptchaElement );
+		}
+
+		this.observeDarkMode( globalParams.theme );
 		globalParams.size = hcaptchaElement.dataset.size;
 		globalParams = this.applyAutoTheme( globalParams );
 		globalParams = wp.hooks.applyFilters( 'hcaptcha.renderParams', globalParams, hcaptchaElement );
@@ -617,7 +685,9 @@ class HCaptcha {
 
 		// Choose a random reference position.
 		const idx = Math.floor( Math.random() * inputs.length );
-		const ref = inputs[ idx ];
+		const control = inputs[ idx ];
+		const label = control?.closest?.( 'label' );
+		const ref = label && formElement.contains( label ) ? label : control;
 
 		if ( ! ( ref && ref.parentNode ) ) {
 			return;
@@ -653,18 +723,19 @@ class HCaptcha {
 	/**
 	 * Bind events on forms containing hCaptcha.
 	 *
-	 * @param {HTMLElement|null} el Element.
+	 * @param {HTMLElement|null} el            Element.
+	 * @param {boolean}          autoThemeOnly Only refresh widgets following the current theme.
 	 */
-	bindEvents( el = null ) {
+	bindEvents( el = null, autoThemeOnly = false ) {
 		this.formSelector = getFormSelector();
 		this.submitButtonSelector = getSubmitButtonSelector();
 		this.responseSelector = 'textarea[name="h-captcha-response"]';
 
-		this.getForms().map( ( formElement ) => {
+		this.getForms( el ).map( ( formElement ) => {
 			const hcaptchaElement = formElement.querySelector( '.h-captcha:not([data-hcap-cf7apps])' );
 
 			// Ignore forms not having hcaptcha.
-			if ( null === hcaptchaElement ) {
+			if ( null === hcaptchaElement || hcaptchaElement.closest( this.formSelector ) !== formElement ) {
 				return formElement;
 			}
 
@@ -672,8 +743,17 @@ class HCaptcha {
 				return formElement;
 			}
 
+			if ( autoThemeOnly && ! this.autoThemeWidgets.has( hcaptchaElement ) ) {
+				return formElement;
+			}
+
 			// Do not deal with skipped hCaptcha.
 			if ( hcaptchaElement.classList.contains( 'hcaptcha-widget-id' ) ) {
+				return formElement;
+			}
+
+			// A page-wide rebind can run while other forms are still hydrating.
+			if ( deferBinding( hcaptchaElement ) ) {
 				return formElement;
 			}
 
@@ -684,31 +764,48 @@ class HCaptcha {
 			hcaptchaElement.innerHTML = '';
 
 			const hCaptchaId = this.generateID();
-			const defaultSubmitButton = formElement.querySelector( this.submitButtonSelector ) ??
+			const defaultSubmitButton = Array.from( formElement.querySelectorAll( this.submitButtonSelector ) )
+				.find( ( control ) => ! control.hasAttribute( 'form' ) || ( control.form ?? formElement ) === formElement ) ??
 				Array.from( formElement.elements ?? [] ).find( ( control ) => control.matches( this.submitButtonSelector ) );
 			const submitButtonElement = wp.hooks.applyFilters( 'hcaptcha.submitButton', defaultSubmitButton, formElement );
 			const widgetId = this.render( hcaptchaElement );
 			formElement.dataset.hCaptchaId = hCaptchaId;
 
-			this.foundForms.push( { hCaptchaId, submitButtonElement, widgetId } );
-
-			if ( ! submitButtonElement ) {
-				return formElement;
-			}
-
-			if ( submitButtonElement?.dataset?.hCaptchaDisabled === '1' ) {
-				submitButtonElement.dataset.hCaptchaDisabled = '0';
-				submitButtonElement.disabled = false;
-			}
-
-			const dataset = hcaptchaElement.dataset;
-
-			if ( dataset.size === 'invisible' || dataset.force === 'true' ) {
-				submitButtonElement.addEventListener( 'click', this.validate, true );
-			}
+			const previous = this.formBindings.get( formElement );
+			this.formBindings.set( formElement, { hCaptchaId, submitButtonElement: previous?.submitButtonElement, widgetId } );
+			this.bindSubmitButton( formElement, submitButtonElement, hcaptchaElement );
 
 			return formElement;
 		}, this );
+	}
+
+	/**
+	 * Update a changing submit button without rendering the widget again.
+	 *
+	 * @param {Element}      formElement         Form containing the widget.
+	 * @param {Element|null} submitButtonElement Current submit button, if present.
+	 * @param {Element}      widget              Bound widget.
+	 */
+	bindSubmitButton( formElement, submitButtonElement, widget ) {
+		const record = this.formBindings.get( formElement );
+		if ( ! record ) {
+			return;
+		}
+
+		record.submitButtonElement?.removeEventListener( 'click', this.validate, true );
+		record.submitButtonElement = submitButtonElement;
+		if ( ! submitButtonElement ) {
+			return;
+		}
+
+		if ( submitButtonElement.dataset.hCaptchaDisabled === '1' ) {
+			submitButtonElement.dataset.hCaptchaDisabled = '0';
+			submitButtonElement.disabled = false;
+		}
+
+		if ( widget.dataset.size === 'invisible' || widget.dataset.force === 'true' ) {
+			submitButtonElement.addEventListener( 'click', this.validate, true );
+		}
 	}
 
 	/**
@@ -719,10 +816,9 @@ class HCaptcha {
 	 * @return {boolean} Ajax submit button status.
 	 */
 	isAjaxSubmitButton( submitButtonElement ) {
-		let typeAttribute = submitButtonElement.getAttribute( 'type' );
-		typeAttribute = typeAttribute ? typeAttribute.toLowerCase() : '';
-
-		const isAjaxSubmitButton = 'submit' !== typeAttribute;
+		// In a form, a button without a type is a native submitter.
+		const type = submitButtonElement.form ? submitButtonElement.type : submitButtonElement.getAttribute( 'type' );
+		const isAjaxSubmitButton = 'submit' !== type?.toLowerCase();
 		return wp.hooks.applyFilters( 'hcaptcha.ajaxSubmitButton', isAjaxSubmitButton, submitButtonElement );
 	}
 
@@ -754,7 +850,38 @@ class HCaptcha {
 	 * @param {Object} currentForm Form being submitted.
 	 */
 	submitForm( currentForm ) {
-		const { formElement, submitButtonElement } = currentForm;
+		const { formElement } = currentForm;
+		let { submitButtonElement } = currentForm;
+
+		if ( currentForm.widgetId && ! submitButtonElement.isConnected ) {
+			const record = this.formBindings.get( formElement );
+			if ( ! formElement.isConnected || record?.widgetId !== currentForm.widgetId ) {
+				return;
+			}
+
+			// form.elements includes buttons associated through an explicit form attribute.
+			const controls = formElement.elements ?? formElement.querySelectorAll( this.submitButtonSelector );
+			const matches = [ ...controls ].filter( ( control ) => control.isEqualNode( submitButtonElement ) );
+			if ( matches.length !== 1 ) {
+				return;
+			}
+
+			submitButtonElement = matches[ 0 ];
+			record.submitButtonElement = submitButtonElement;
+			submitButtonElement.addEventListener( 'click', this.validate, true );
+		}
+
+		if ( currentForm.widgetId && getFormOwner( submitButtonElement, this.formSelector ) !== formElement ) {
+			return;
+		}
+
+		if ( currentForm.disabledByClick ) {
+			submitButtonElement.disabled = false;
+		}
+
+		if ( submitButtonElement.matches( ':disabled' ) ) {
+			return;
+		}
 
 		if (
 			'form' !== formElement.tagName.toLowerCase() ||
@@ -762,7 +889,12 @@ class HCaptcha {
 		) {
 			submitButtonElement.removeEventListener( 'click', this.validate, true );
 			try {
-				submitButtonElement.click();
+				if ( currentForm.click?.eventPhase ) {
+					// The browser suppresses a nested click() while the first click is in progress.
+					submitButtonElement.dispatchEvent( new MouseEvent( 'click', currentForm.click ) );
+				} else {
+					submitButtonElement.click();
+				}
 			} finally {
 				// AJAX adapters can reset the widget and reuse the button after a failed request.
 				submitButtonElement.addEventListener( 'click', this.validate, true );
@@ -773,12 +905,44 @@ class HCaptcha {
 			return;
 		}
 
-		if ( formElement.requestSubmit ) {
-			if ( ! formElement.noValidate && ! submitButtonElement.formNoValidate && ! formElement.reportValidity() ) {
+		if ( currentForm.click || formElement.requestSubmit ) {
+			if ( ! currentForm.click && ! formElement.noValidate && ! submitButtonElement.formNoValidate && ! formElement.reportValidity() ) {
 				return;
 			}
 
-			formElement.requestSubmit( submitButtonElement );
+			let submission;
+			const capture = ( event ) => {
+				submission = event;
+			};
+			formElement.addEventListener( 'submit', capture, true );
+			try {
+				if ( currentForm.click ) {
+					// dispatchEvent also works inside a synchronous button.click() for a solved Force widget.
+					submitButtonElement.removeEventListener( 'click', this.validate, true );
+					try {
+						submitButtonElement.dispatchEvent( new MouseEvent( 'click', {
+							bubbles: true,
+							cancelable: true,
+							composed: true,
+							view: window,
+							ctrlKey: currentForm.click.ctrlKey,
+							shiftKey: currentForm.click.shiftKey,
+							metaKey: currentForm.click.metaKey,
+							altKey: currentForm.click.altKey,
+						} ) );
+					} finally {
+						submitButtonElement.addEventListener( 'click', this.validate, true );
+					}
+				} else {
+					formElement.requestSubmit( submitButtonElement );
+				}
+			} finally {
+				formElement.removeEventListener( 'submit', capture, true );
+			}
+
+			if ( ! submission || submission.defaultPrevented ) {
+				return;
+			}
 		} else {
 			// Legacy fallback: click the submitter to preserve its name/value in POST.
 			submitButtonElement.removeEventListener( 'click', this.validate, true );
@@ -792,8 +956,7 @@ class HCaptcha {
 			return;
 		}
 
-		// Prevent repeated clicks for the requestSubmit path only.
-		// Must be set after requestSubmit(), otherwise submitter name/value may be omitted.
+		// Disable only after an uncancelled native submission includes the submitter.
 		submitButtonElement.disabled = true;
 		submitButtonElement.dataset.hCaptchaDisabled = '1';
 	}

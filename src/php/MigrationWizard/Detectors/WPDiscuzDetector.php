@@ -58,11 +58,35 @@ class WPDiscuzDetector extends AbstractDetector {
 			$results[] = $this->build_result( 'recaptcha', 'wpdiscuz_comment_form', DetectionResult::CONFIDENCE_HIGH );
 		}
 
-		if ( ! empty( $captcha['isShowOnSubscribeForm'] ) ) {
+		if ( ! empty( $captcha['isShowOnSubscribeForm'] ) && $this->has_subscription_bar() ) {
 			$results[] = $this->build_result( 'recaptcha', 'wpdiscuz_subscribe_form', DetectionResult::CONFIDENCE_HIGH );
 		}
 
 		return $results;
+	}
+
+	/**
+	 * Check whether any published form allows subscriptions.
+	 */
+	private function has_subscription_bar(): bool {
+		$enabled = false;
+
+		$this->each_post(
+			[
+				'post_type'   => 'wpdiscuz_form',
+				'post_status' => 'publish',
+			],
+			static function ( int $post_id ) use ( &$enabled ): bool {
+				$options = get_post_meta( $post_id, 'wpdiscuz_form_general_options', true );
+				// wpDiscuz enables the bar by default on forms saved before this switch existed.
+				$enabled = (bool) (int) ( $options['show_subscription_bar'] ?? 1 );
+
+				return $enabled;
+			},
+			true
+		);
+
+		return $enabled;
 	}
 
 	/**

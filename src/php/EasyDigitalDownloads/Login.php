@@ -7,7 +7,6 @@
 
 namespace HCaptcha\EasyDigitalDownloads;
 
-use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\HCaptcha;
 use WP_Block;
 
@@ -54,8 +53,10 @@ class Login {
 	 * @return void
 	 */
 	private function init_hooks(): void {
+		Gateway::init();
 		add_filter( 'render_block', [ $this, 'add_captcha' ], 10, 3 );
 		add_action( 'edd_checkout_login_fields_after', [ $this, 'add_checkout_captcha' ] );
+		add_action( 'edd_register_fields_before', [ $this, 'prepare_checkout_login' ] );
 		add_action( 'edd_user_login', [ $this, 'verify' ], 9 );
 		if ( ! hcaptcha()->settings()->is( 'easy_digital_downloads_status', 'checkout' ) ) {
 			$this->register_checkout_login_hooks();
@@ -64,22 +65,33 @@ class Login {
 		add_action( 'hcap_delay_api', [ $this, 'delay_api' ], 0 );
 	}
 
-	/**
-	 * Add hCaptcha to the checkout login form, including the checkout block.
-	 *
-	 * @return void
-	 */
-	public function add_checkout_captcha(): void {
+	/** Load the login scripts before EDD swaps registration for an AJAX login fragment. */
+	public function prepare_checkout_login(): void {
+		if ( 'both' !== edd_get_option( 'show_register_form', 'none' ) ) {
+			return;
+		}
+
+		hcaptcha()->form_shown = true;
+		$this->enqueue_checkout_login();
+	}
+
+	/** Enqueue the checkout login adapter. */
+	private function enqueue_checkout_login(): void {
 		$this->login_form_shown = true;
 
 		$min = hcap_min_suffix();
 		wp_enqueue_script(
 			'hcaptcha-easy-digital-downloads',
 			HCAPTCHA_URL . "/assets/js/hcaptcha-easy-digital-downloads$min.js",
-			[ 'jquery' ],
+			[ 'jquery', 'wp-hooks' ],
 			HCAPTCHA_VERSION,
 			true
 		);
+	}
+
+	/** Add hCaptcha to the checkout login form, including the checkout block. */
+	public function add_checkout_captcha(): void {
+		$this->enqueue_checkout_login();
 
 		if ( hcaptcha()->settings()->is( 'easy_digital_downloads_status', 'checkout' ) ) {
 			// The checkout integration already displays a challenge in this form.
@@ -118,9 +130,9 @@ class Login {
 			'id'     => $this->get_expected_id(),
 		];
 
-		return preg_replace(
-			'#(<div class="edd-blocks-form__group edd-blocks-form__group-submit">[\s\S]*?<input id="edd_login_submit")#',
-			'<div class="edd-blocks-form__group">' . HCaptcha::form( $args ) . '</div>$1',
+		return HCaptcha::insert_before(
+			'#<div class="edd-blocks-form__group edd-blocks-form__group-submit">[\s\S]*?<input id="edd_login_submit"#',
+			'<div class="edd-blocks-form__group">' . HCaptcha::form( $args ) . '</div>',
 			(string) $block_content
 		);
 	}
@@ -141,7 +153,13 @@ class Login {
 
 	/** Verify the login widget when checkout protection is disabled. */
 	private function verify_proof(): ?string {
-		return API::verify_post( self::NONCE, self::ACTION, $this->get_expected_id() );
+		return $this->verify_entry(
+			[
+				'nonce_name'   => self::NONCE,
+				'nonce_action' => self::ACTION,
+				'expected_id'  => $this->get_expected_id(),
+			]
+		);
 	}
 
 	/**

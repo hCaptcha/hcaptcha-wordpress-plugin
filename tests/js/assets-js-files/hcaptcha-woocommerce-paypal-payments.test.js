@@ -62,7 +62,7 @@ describe( 'hCaptcha WooCommerce PayPal Payments', () => {
 			} ) ),
 		};
 		jest.doMock( '../../../assets/js/hcaptcha-helper.js', () => ( {
-			helper: helperMock,
+			helper: options.helper || helperMock,
 		} ) );
 		setupGlobals( options );
 		delete window.hCaptchaWooCommercePayPalPayments;
@@ -97,6 +97,7 @@ describe( 'hCaptcha WooCommerce PayPal Payments', () => {
 		delete window.hcaptcha;
 		delete global.hcaptcha;
 		delete window.hCaptchaBindEvents;
+		delete window.hCaptchaFST;
 		document.body.innerHTML = '';
 		document.head.innerHTML = '';
 		jest.restoreAllMocks();
@@ -318,7 +319,7 @@ describe( 'hCaptcha WooCommerce PayPal Payments', () => {
 
 		document.body.innerHTML = '<div id="root"><div class="h-captcha"></div><textarea name="h-captcha-response"></textarea></div>';
 		const waitPromise = app.executeCaptcha( document.getElementById( 'root' ) );
-		expect( window.hcaptcha.execute ).toHaveBeenCalledWith( 'widget-id', { async: false } );
+		expect( window.hcaptcha.execute ).toHaveBeenCalledWith( 'widget-id', { async: true } );
 		await waitPromise;
 
 		expect( app.executeCaptcha( null ) ).resolves.toBeUndefined();
@@ -327,6 +328,26 @@ describe( 'hCaptcha WooCommerce PayPal Payments', () => {
 		window.hCaptcha.getWidgetId.mockReturnValueOnce( '' );
 		document.querySelector( '[name="h-captcha-response"]' ).value = '';
 		await expect( app.executeCaptcha( document.getElementById( 'root' ) ) ).resolves.toBeUndefined();
+	} );
+
+	test( 'a closed challenge cannot resume from another submission or a second click', async () => {
+		const app = loadPayPal( {
+			html: '<div class="hcaptcha-woocommerce-paypal-payments"><div class="h-captcha"></div></div>',
+		} );
+		const onClick = jest.fn();
+		const actions = { reject: jest.fn(), resolve: jest.fn() };
+		const button = app.wrapPayPalButtonOptions( '', { onClick } );
+		window.hcaptcha.execute.mockRejectedValueOnce( new Error( 'challenge-closed' ) );
+
+		await button.onClick( {}, actions );
+		document.dispatchEvent( new CustomEvent( 'hCaptchaSubmitted' ) );
+		expect( actions.reject ).toHaveBeenCalledTimes( 1 );
+		expect( onClick ).not.toHaveBeenCalled();
+
+		window.hcaptcha.execute.mockResolvedValueOnce( { response: 'new-token' } );
+		await button.onClick( {}, actions );
+		expect( onClick ).toHaveBeenCalledTimes( 1 );
+		expect( actions.resolve ).toHaveBeenCalledTimes( 1 );
 	} );
 
 	test( 'wrapper, root, and captcha data helpers resolve all supported shapes', () => {
@@ -365,11 +386,48 @@ describe( 'hCaptcha WooCommerce PayPal Payments', () => {
 		expect( app.getCaptchaData( 'nonce' ).shared ).toBe( 'form-shared' );
 	} );
 
-	test( 'block captcha observation and movement cover guard branches', () => {
+	test( 'leaves mini-cart PayPal alone when only Stripe supplies express buttons', () => {
+		const app = loadPayPal( {
+			html: `
+				<div class="widget_shopping_cart"><span class="hcaptcha-woocommerce-paypal-payments"></span></div>
+				<div class="wc-block-components-express-payment">
+					<div class="wc-block-components-express-payment__event-buttons">
+						<div id="express-payment-method-stripe_googlepay"></div>
+					</div>
+				</div>
+			`,
+		} );
+		app.moveBlockCaptcha();
+		expect( document.querySelector( '.widget_shopping_cart .hcaptcha-woocommerce-paypal-payments' ) ).not.toBeNull();
+	} );
+
+	test( 'follows PayPal eligibility inside a shared block', () => {
 		const app = loadPayPal( {
 			html: `
 				<div class="wc-block-components-express-payment">
 					<div class="wc-block-components-express-payment__event-buttons"></div>
+				</div>
+				<div class="hcaptcha-woocommerce-paypal-payments" style="display:none"></div>
+			`,
+		} );
+		const buttons = document.querySelector( '.wc-block-components-express-payment__event-buttons' );
+		const field = document.querySelector( '.hcaptcha-woocommerce-paypal-payments' );
+		expect( field.style.display ).toBe( 'none' );
+		buttons.innerHTML = '<div id="express-payment-method-ppcp-googlepay"></div>';
+		app.moveBlockCaptcha();
+		expect( field.style.display ).toBe( '' );
+		buttons.innerHTML = '<div id="express-payment-method-stripe_googlepay"></div>';
+		app.moveBlockCaptcha();
+		expect( field.style.display ).toBe( 'none' );
+	} );
+
+	test( 'block captcha observation and movement cover guard branches', () => {
+		const app = loadPayPal( {
+			html: `
+				<div class="wc-block-components-express-payment">
+					<div class="wc-block-components-express-payment__event-buttons">
+						<div id="express-payment-method-ppcp-gateway-paypal"></div>
+					</div>
 				</div>
 				<div class="hcaptcha-woocommerce-paypal-payments" style="display:none"></div>
 			`,
@@ -381,6 +439,20 @@ describe( 'hCaptcha WooCommerce PayPal Payments', () => {
 		expect( document.querySelector( '.wc-block-components-express-payment__event-buttons' ).previousElementSibling.classList.contains( 'hcaptcha-woocommerce-paypal-payments' ) ).toBe( true );
 		expect( document.querySelector( '.hcaptcha-woocommerce-paypal-payments' ).style.display ).toBe( '' );
 		expect( app.getBlockCaptcha( null ) ).toBeNull();
+	} );
+
+	test( 'restores the same widget when WooCommerce recreates its express area', () => {
+		const area = '<div class="wc-block-components-express-payment"><div class="wc-block-components-express-payment__event-buttons"><div id="express-payment-method-ppcp-gateway-paypal"></div></div></div>';
+		const app = loadPayPal( { html: area + '<div class="hcaptcha-woocommerce-paypal-payments"></div>' } );
+		const field = document.querySelector( '.hcaptcha-woocommerce-paypal-payments' );
+		document.querySelector( '.wc-block-components-express-payment' ).remove();
+		app.moveBlockCaptcha();
+		expect( field.isConnected ).toBe( false );
+		document.body.insertAdjacentHTML( 'beforeend', area );
+		app.moveBlockCaptcha();
+		app.moveBlockCaptcha();
+		expect( document.querySelectorAll( '.hcaptcha-woocommerce-paypal-payments' ) ).toHaveLength( 1 );
+		expect( document.querySelector( '.wc-block-components-express-payment__event-buttons' ).previousElementSibling ).toBe( field );
 	} );
 
 	test( 'moves classic cart captcha directly below the checkout button', () => {
@@ -489,5 +561,162 @@ describe( 'hCaptcha WooCommerce PayPal Payments', () => {
 		} );
 
 		expect( JSON.parse( config.body )[ 'h-captcha-response' ] ).toBe( 'paypal-token' );
+	} );
+
+	describe( 'saving of a payment method', () => {
+		const url = '/?wc-ajax=ppc-create-setup-token';
+		const accountNonce = 'hcaptcha_wc_add_payment_method_nonce';
+		const checkoutNonce = 'hcaptcha_wc_checkout_nonce';
+		const paypalNonce = 'hcaptcha_woocommerce_paypal_payments_nonce';
+
+		const widget = ( id, nonceName, response = '' ) => `
+			<input type="hidden" name="hcaptcha-widget-id" value="${ id }">
+			<div class="h-captcha" data-id="${ id }"></div>
+			<textarea name="h-captcha-response">${ response }</textarea>
+			<input type="hidden" name="hcap_fst_token" value="${ id }-time">
+			<input type="hidden" name="${ nonceName }" value="${ id }-nonce">
+		`;
+		const paypalWidget = ( id, response ) =>
+			`<span class="hcaptcha-woocommerce-paypal-payments">${ widget( id, paypalNonce, response ) }</span>`;
+
+		const accountForm = ( content ) => `<form id="add_payment_method">${ content }</form>`;
+		const checkoutForm = ( content ) => `<form class="checkout"><div id="order_review">${ content }</div></form>`;
+
+		let solved;
+
+		function loadSaving( html, result = { success: true, data: { id: 'setup-token' } } ) {
+			const setResponse = ( id, value ) => {
+				document.querySelector( `[data-id="${ id }"]` ).nextElementSibling.value = value;
+			};
+			const app = loadPayPal( {
+				html,
+				helper: jest.requireActual( '../../../assets/js/hcaptcha-helper.js' ).helper,
+			} );
+
+			solved = 0;
+			window.hCaptcha.getWidgetId = jest.fn( ( captcha ) => captcha.dataset.id );
+			window.hcaptcha.reset = jest.fn( ( id ) => setResponse( id, '' ) );
+			window.hcaptcha.execute = jest.fn( async ( id ) => {
+				solved += 1;
+				setResponse( id, `${ id }-${ solved }` );
+			} );
+			window.hCaptchaFST = {
+				getToken: jest.fn(),
+				runWhenReady: jest.fn( () => Promise.resolve( true ) ),
+			};
+			previousFetch.mockResolvedValue( {
+				clone: () => ( { json: () => ( result ? Promise.resolve( result ) : Promise.reject( new Error( 'no JSON' ) ) ) } ),
+			} );
+
+			return app;
+		}
+
+		const save = () => window.fetch( url, { method: 'POST', body: JSON.stringify( { nonce: 'native' } ) } );
+		const getSent = () => JSON.parse( previousFetch.mock.calls.at( -1 )[ 1 ].body );
+
+		test.each( [
+			[ 'widget of WooCommerce on the account page', paypalWidget( 'cart' ) + accountForm( widget( 'account', accountNonce ) ), 'account', accountNonce ],
+			[ 'widget of PayPal on the account page', paypalWidget( 'cart' ) + accountForm( paypalWidget( 'paypal' ) ), 'paypal', paypalNonce ],
+			[ 'subscription', paypalWidget( 'cart' ) + `<form id="order_review">${ widget( 'other', 'other_nonce' ) }${ paypalWidget( 'paypal' ) }</form>`, 'paypal', paypalNonce ],
+			[ 'protected checkout', paypalWidget( 'cart' ) + checkoutForm( widget( 'checkout', checkoutNonce ) ), 'checkout', checkoutNonce ],
+			[ 'unprotected checkout', checkoutForm( paypalWidget( 'paypal' ) ), 'paypal', paypalNonce ],
+			[ 'cart', paypalWidget( 'cart' ), 'cart', paypalNonce ],
+		] )( 'sends the fields of the form: %s', async ( name, html, id, nonceName ) => {
+			loadSaving( html );
+
+			await save();
+
+			expect( window.hcaptcha.execute.mock.calls ).toEqual( [ [ id, { async: true } ] ] );
+			expect( window.hCaptchaFST.runWhenReady ).toHaveBeenCalledTimes( 1 );
+			expect( previousFetch ).toHaveBeenCalledTimes( 1 );
+			expect( previousFetch.mock.calls[ 0 ][ 0 ] ).toBe( url );
+			expect( previousFetch.mock.calls[ 0 ][ 1 ].method ).toBe( 'POST' );
+			expect( getSent() ).toEqual( {
+				nonce: 'native',
+				'h-captcha-response': `${ id }-1`,
+				'hcaptcha-widget-id': id,
+				[ nonceName ]: `${ id }-nonce`,
+				hcap_hp_sig: '',
+				hcap_fst_token: `${ id }-time`,
+			} );
+		} );
+
+		test( 'does not ask to solve a solved widget again', async () => {
+			loadSaving( accountForm( widget( 'account', accountNonce, 'solved-before' ) ) );
+
+			await save();
+
+			expect( window.hcaptcha.execute ).not.toHaveBeenCalled();
+			expect( getSent()[ 'h-captcha-response' ] ).toBe( 'solved-before' );
+		} );
+
+		test( 'names the form excluded from the protection', async () => {
+			loadSaving( accountForm( '<input type="hidden" name="hcaptcha-widget-id" value="account">' ) );
+			delete window.hCaptchaFST;
+
+			await save();
+
+			expect( window.hcaptcha.execute ).not.toHaveBeenCalled();
+			expect( getSent() ).toMatchObject( { 'hcaptcha-widget-id': 'account', [ accountNonce ]: '' } );
+		} );
+
+		test( 'keeps the response for the following checkout only once', async () => {
+			const app = loadSaving( checkoutForm( widget( 'checkout', checkoutNonce ) ) );
+			const response = document.querySelector( '[name="h-captcha-response"]' );
+
+			await save();
+
+			// The form is submitted with the same response after the approval.
+			expect( window.hCaptchaBindEvents ).not.toHaveBeenCalled();
+			expect( window.hCaptchaFST.getToken ).toHaveBeenCalledTimes( 1 );
+			expect( response.value ).toBe( 'checkout-1' );
+
+			// The buyer has closed the window of PayPal and clicks the button again.
+			await app.executeCaptchaBeforePayPal( '' );
+
+			expect( window.hcaptcha.reset ).toHaveBeenCalledWith( 'checkout' );
+			expect( response.value ).toBe( 'checkout-2' );
+
+			await save();
+
+			expect( window.hcaptcha.execute ).toHaveBeenCalledTimes( 2 );
+			expect( getSent()[ 'h-captcha-response' ] ).toBe( 'checkout-2' );
+
+			// Card fields send the request without the click on the button of PayPal.
+			await save();
+
+			expect( window.hcaptcha.execute ).toHaveBeenCalledTimes( 3 );
+			expect( getSent()[ 'h-captcha-response' ] ).toBe( 'checkout-3' );
+		} );
+
+		test.each( [
+			[ 'saved on the account page', accountForm( widget( 'account', accountNonce ) ), { success: true } ],
+			[ 'refused on the account page', accountForm( paypalWidget( 'paypal' ) ), { success: false } ],
+			[ 'refused at the checkout', checkoutForm( widget( 'checkout', checkoutNonce ) ), { success: false } ],
+			[ 'broken answer at the checkout', checkoutForm( widget( 'checkout', checkoutNonce ) ), null ],
+		] )( 'resets the widget: %s', async ( name, html, result ) => {
+			loadSaving( html, result );
+
+			await save();
+
+			expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
+		} );
+
+		test( 'resets the widget when the request fails', async () => {
+			loadSaving( checkoutForm( widget( 'checkout', checkoutNonce ) ) );
+			previousFetch.mockRejectedValue( new Error( 'offline' ) );
+
+			await expect( save() ).rejects.toThrow( 'offline' );
+
+			expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
+		} );
+
+		test( 'the button of PayPal on the account page solves the widget of its form', async () => {
+			const app = loadSaving( paypalWidget( 'cart' ) + accountForm( widget( 'account', accountNonce ) ) );
+
+			await app.executeCaptchaBeforePayPal( '' );
+
+			expect( window.hcaptcha.execute.mock.calls ).toEqual( [ [ 'account', { async: true } ] ] );
+		} );
 	} );
 } );

@@ -44,7 +44,7 @@ class Contact {
 	private const NONCE = 'hcaptcha_divi_cf_nonce';
 
 	/**
-	 * Render counter.
+	 * Render counter of Divi 4 forms. A page can also contain Divi 5 forms, which have their own order index.
 	 *
 	 * @var int
 	 */
@@ -240,9 +240,7 @@ class Contact {
 			'id'             => $module_id,
 			'store_instance' => $store_instance,
 		];
-		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Native parser property.
-		$this->render_count = (int) ( $module->orderIndex ?? 0 );
-		$this->captcha      = 'off';
+		$this->captcha           = 'off';
 		$this->verify( $this->get_divi5_submission_id( $module_attrs, get_object_vars( $module ) ) );
 
 		if ( 'on' === $this->captcha ) {
@@ -266,7 +264,7 @@ class Contact {
 	protected function get_divi5_submission_id( array $module_attrs, array $parsed_block ): string {
 		return method_exists( ContactFormUtils::class, 'get_unique_id' )
 			? ContactFormUtils::get_unique_id( $module_attrs, $parsed_block )
-			: (string) $this->render_count;
+			: (string) ( $parsed_block['orderIndex'] ?? 0 );
 	}
 
 	/**
@@ -483,32 +481,39 @@ class Contact {
 	 * @return string[]
 	 */
 	private function get_shortcode_emails(): array {
-		$emails  = [];
-		$hidden  = $this->get_hidden_shortcode_fields();
-		$pattern = get_shortcode_regex( [ 'et_pb_contact_field' ] );
+		$emails    = [];
+		$hidden    = $this->get_hidden_shortcode_fields();
+		$selectors = $this->get_email_selectors();
+		$pattern   = get_shortcode_regex( [ 'et_pb_contact_field' ] );
 		preg_match_all( "/$pattern/", (string) $this->shortcode_content, $matches, PREG_SET_ORDER );
 
 		foreach ( $matches as $match ) {
-			$attrs = shortcode_parse_atts( $match[3] );
+			$attrs = wp_parse_args(
+				shortcode_parse_atts( $match[3] ),
+				[
+					'field_type'        => 'input',
+					'field_id'          => '',
+					'conditional_logic' => 'off',
+					'required_mark'     => 'on',
+				]
+			);
 
-			if ( 'email' !== ( $attrs['field_type'] ?? 'input' ) ) {
+			if ( 'email' !== $attrs['field_type'] ) {
 				continue;
 			}
 
-			$field_id = strtolower( (string) ( $attrs['field_id'] ?? '' ) );
+			$field_id = strtolower( (string) $attrs['field_id'] );
 			// Native get_form_map() compares decoded exclusions without strict typing.
 			// phpcs:ignore WordPress.PHP.StrictInArray.MissingTrueStrict
-			if ( 'on' === ( $attrs['conditional_logic'] ?? 'off' ) && in_array( $field_id, $hidden, true ) ) {
+			if ( 'on' === $attrs['conditional_logic'] && in_array( $field_id, $hidden, true ) ) {
 				continue;
 			}
 
-			$name = 'et_pb_contact_' . $field_id . '_' . $this->render_count;
-			// Native Divi verifies its nonce; API::verify() also verifies the hCaptcha nonce.
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-			$value = wp_unslash( $_POST[ $name ] ?? '' );
-
-			if ( is_string( $value ) ) {
-				$emails[] = sanitize_email( $value );
+			$required = $attrs['required_mark'];
+			$names    = $selectors[ $field_id ][ $required ] ?? [ 'et_pb_contact_' . $field_id . '_' . $this->render_count ];
+			foreach ( $names as $name ) {
+				// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Divi reads the slashed field after its nonce check.
+				$emails[] = sanitize_email( $_POST[ $name ] ?? '' );
 			}
 		}
 
@@ -753,5 +758,30 @@ class Contact {
 	/** Check whether Divi is rendering the frontend builder. */
 	protected function is_frontend_builder(): bool {
 		return et_core_is_fb_enabled();
+	}
+
+	/**
+	 * Index the email selectors from the same field map Divi reads after filtering.
+	 *
+	 * @return array
+	 */
+	private function get_email_selectors(): array {
+		$key = 'et_pb_contact_email_fields_' . $this->render_count;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput -- Match Divi's JSON decoding before checking each selector.
+		$json      = $_POST[ $key ] ?? '';
+		$fields    = is_string( $json ) ? Utils::json_decode_arr( str_replace( '\\', '', $json ) ) : [];
+		$selectors = [];
+
+		foreach ( $fields as $field ) {
+			if ( 'email' !== ( $field['field_type'] ?? '' ) || ! is_string( $field['field_id'] ?? null ) ||
+				! is_string( $field['original_id'] ?? null ) || ! isset( $field['required_mark'], $field['field_label'] ) ) {
+				continue;
+			}
+
+			$required = 'required' === $field['required_mark'] ? 'on' : 'off';
+			$selectors[ $field['original_id'] ][ $required ][] = $field['field_id'];
+		}
+
+		return $selectors;
 	}
 }

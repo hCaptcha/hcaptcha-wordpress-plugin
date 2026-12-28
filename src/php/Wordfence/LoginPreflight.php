@@ -180,22 +180,28 @@ class LoginPreflight {
 	 * Their challenge must be verified before Wordfence reports whether the password
 	 * is correct; a signed widget alone is public and does not prove a solved challenge.
 	 *
-	 * @param array $source Signed widget source.
+	 * @param array|null $source Signed widget source, or null to detect any login that protects the submitted form.
 	 * @return LoginBase|null
 	 */
-	private function get_other_login( array $source ): ?LoginBase {
+	private function get_other_login( ?array $source ): ?LoginBase {
 		foreach ( hcaptcha()->modules as $module ) {
 			foreach ( (array) $module[2] as $class_name ) {
 				$form = hcaptcha()->get( $class_name );
 
 				if (
-					$form instanceof LoginBase &&
-					HCaptcha::get_class_source( $class_name ) === $source &&
-					! in_array( get_class( $form ), [ Login::class, WCLogin::class ], true ) &&
-					null === HCaptcha::check_signature( $class_name ) &&
-					false !== has_filter( 'wp_authenticate_user', [ $form, 'check_signature' ] ) &&
-					$form->will_show_hcaptcha()
+					! $form instanceof LoginBase ||
+					in_array( get_class( $form ), [ Login::class, WCLogin::class ], true ) ||
+					false === has_filter( 'wp_authenticate_user', [ $form, 'check_signature' ] ) ||
+					! $form->will_show_hcaptcha()
 				) {
+					continue;
+				}
+
+				$owned = null === $source ?
+					! $form->is_signed_for_unprotected_page() :
+					HCaptcha::get_class_source( $class_name ) === $source && null === HCaptcha::check_signature( $class_name );
+
+				if ( $owned ) {
 					return $form;
 				}
 			}
@@ -215,8 +221,8 @@ class LoginPreflight {
 		$settings = hcaptcha()->settings();
 
 		// phpcs:disable WordPress.Security.NonceVerification.Missing -- Only the presence of the credential fields selects a form.
-		$core = isset( $_POST['log'], $_POST['pwd'] );
-		$woo  = isset( $_POST['username'], $_POST['password'] );
+		$core = $this->has_core_credentials();
+		$woo  = is_string( $_POST['username'] ?? null ) && is_string( $_POST['password'] ?? null );
 		if ( ! $core && ! $woo ) {
 			return null;
 		}
@@ -228,7 +234,12 @@ class LoginPreflight {
 		$woo_login    = $settings->is( 'woocommerce_status', 'login' ) ? hcaptcha()->get( WCLogin::class ) : null;
 		$login        = $core ? ( $native_login ?: $woo_login ) : ( $woo_login ?: $native_login );
 
-		return $login instanceof LoginBase ? $login : null;
+		// Other login forms cannot demand their widget from the WooCommerce form, which is not protected here.
+		if ( ! $login && ! $this->is_woocommerce_form() ) {
+			$login = $this->get_other_login( null );
+		}
+
+		return $login;
 	}
 
 	/** Whether the Wordfence password endpoint is being dispatched. */
@@ -256,10 +267,7 @@ class LoginPreflight {
 
 		if ( HCaptcha::get_class_source( WCLogin::class ) === $source ) {
 			$login = hcaptcha()->get( WCLogin::class );
-			$nonce = Request::filter_input( INPUT_POST, 'woocommerce-login-nonce' );
-			// Wordfence prefers the core credential pair if both pairs are present.
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The native nonce is verified here.
-			$owned = $login && ! isset( $_POST['log'], $_POST['pwd'] ) && is_string( $nonce ) && wp_verify_nonce( $nonce, 'woocommerce-login' ) &&
+			$owned = $login && $this->is_woocommerce_form() &&
 				false !== has_filter( 'woocommerce_process_login_errors', [ $login, 'verify' ] );
 			if ( $owned && $login->will_show_hcaptcha() ) {
 				return $login;
@@ -270,14 +278,36 @@ class LoginPreflight {
 	}
 
 	/**
+	 * Match Wordfence's selection of the core credential pair.
+	 *
+	 * @return bool
+	 */
+	private function has_core_credentials(): bool {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Only checking the field types.
+		return is_string( $_POST['log'] ?? null ) && is_string( $_POST['pwd'] ?? null );
+	}
+
+	/**
+	 * Whether Wordfence takes the credentials from the WooCommerce login form.
+	 *
+	 * Wordfence prefers the core credential pair if both pairs are present.
+	 *
+	 * @return bool
+	 */
+	private function is_woocommerce_form(): bool {
+		$nonce = Request::filter_input( INPUT_POST, 'woocommerce-login-nonce' );
+
+		return ! $this->has_core_credentials() && is_string( $nonce ) && wp_verify_nonce( $nonce, 'woocommerce-login' );
+	}
+
+	/**
 	 * Bind the remote proof to the credentials, rendered widget and timing policy.
 	 *
 	 * @param LoginBase $login Active form verifier.
 	 */
 	private function binding( LoginBase $login ): array {
 		// Match the credential pair selected by Wordfence, including alternate forms.
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Only field presence selects the credential pair; the challenge verifies its nonce.
-		$core     = isset( $_POST['log'], $_POST['pwd'] );
+		$core     = $this->has_core_credentials();
 		$field    = $core ? 'pwd' : 'password';
 		$username = Request::filter_input( INPUT_POST, $core ? 'log' : 'username' );
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput -- Passwords must remain opaque. Only a keyed digest participates in the binding.

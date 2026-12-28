@@ -12,6 +12,7 @@ namespace HCaptcha\MigrationWizard\Detectors;
 
 use HCaptcha\MigrationWizard\DetectionResult;
 use Quform_Repository;
+use TypeError;
 
 /**
  * Detects old CAPTCHA providers selected in active Quform forms.
@@ -75,6 +76,9 @@ class QuformDetector extends AbstractDetector {
 		foreach ( $this->get_active_forms() as $form ) {
 			if ( is_array( $form ) ) {
 				$this->collect_providers( $form, $enabled, $found );
+				if ( count( $found ) === count( $enabled ) ) {
+					break;
+				}
 			}
 		}
 
@@ -90,14 +94,40 @@ class QuformDetector extends AbstractDetector {
 	/**
 	 * Read only active Quform forms from its repository.
 	 *
-	 * @return array
+	 * @return iterable
 	 */
-	protected function get_active_forms(): array {
+	protected function get_active_forms(): iterable {
 		if ( ! class_exists( Quform_Repository::class ) ) {
-			return [];
+			return;
 		}
 
-		return ( new Quform_Repository() )->allForms( true );
+		$repository = new Quform_Repository();
+		$args       = [
+			'active'  => true,
+			'trashed' => false,
+			'orderby' => 'id',
+			'order'   => 'ASC',
+			'limit'   => 10,
+			'offset'  => 0,
+		];
+
+		do {
+			$rows  = (array) $repository->getForms( $args );
+			$count = count( $rows );
+			if ( $rows ) {
+				$ids = array_column( $rows, 'id' );
+
+				try {
+					yield from $repository->getFormsById( $ids );
+				} catch ( TypeError $exception ) {
+					// Quform 2.21 rejects the whole batch for a malformed config. getConfig() returns null for that form.
+					foreach ( $ids as $id ) {
+						yield $repository->getConfig( $id );
+					}
+				}
+			}
+			$args['offset'] += $args['limit'];
+		} while ( $count === $args['limit'] );
 	}
 
 	/**

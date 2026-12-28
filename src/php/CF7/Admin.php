@@ -161,11 +161,10 @@ class Admin extends Base {
 		$live_container          = sprintf(
 			"\n" .
 			'<div id="postbox-container-live" class="postbox-container">' .
-			'<div id="form-live"><h3>%1$s</h3>%2$s</div>' .
+			'<div id="form-live">%s</div>' .
 			'</div>' .
 			"\n",
-			__( 'Live Form', 'hcaptcha-for-forms-and-more' ),
-			$live_form
+			$this->get_live_preview( $live_form )
 		);
 		$post_body_end_with_live = str_replace( '<br class="clear" />', $live_container . '<br class="clear" />', $post_body_end );
 
@@ -384,7 +383,8 @@ class Admin extends Base {
 
 		$cf7_tag   = 'contact-form-7';
 		$shortcode = Request::filter_input( INPUT_POST, 'shortcode' );
-		$form      = isset( $_POST['form'] ) ? wp_kses_post( wp_unslash( $_POST['form'] ) ) : '';
+		$allowed   = function_exists( 'wpcf7_kses_allowed_html' ) ? wpcf7_kses_allowed_html( 'form' ) : 'post';
+		$form      = isset( $_POST['form'] ) && is_string( $_POST['form'] ) ? wp_kses( wp_unslash( $_POST['form'] ), $allowed ) : '';
 
 		if ( $shortcode ) {
 			// Saved form.
@@ -415,13 +415,26 @@ class Admin extends Base {
 			$live_form = $this->new_form( $form );
 		}
 
-		$live_form = sprintf(
-			'<h3>%s</h3>%s',
-			__( 'Live Form', 'hcaptcha-for-forms-and-more' ),
-			$live_form
-		);
+		wp_send_json_success( $this->get_live_preview( $live_form ) );
+	}
 
-		wp_send_json_success( $live_form );
+	/**
+	 * Use the same heading and field guidance on initial load and after live edits.
+	 *
+	 * @param string $form Rendered CF7 form.
+	 *
+	 * @return string
+	 */
+	private function get_live_preview( string $form ): string {
+		$heading = '<h3>' . esc_html__( 'Live Form', 'hcaptcha-for-forms-and-more' ) . '</h3>';
+
+		if ( preg_match( '~<div\b[^>]*\sclass=["\'](?:[^"\']*\s)?wpcf7-stripe(?:\s[^"\']*)?["\']~i', $form ) ) {
+			$heading .= '<p class="hcaptcha-cf7-stripe-notice">' .
+				esc_html__( 'The hCaptcha settings for this form are independent of the Stripe payment field.', 'hcaptcha-for-forms-and-more' ) .
+				'</p>';
+		}
+
+		return $heading . $form;
 	}
 
 	/**

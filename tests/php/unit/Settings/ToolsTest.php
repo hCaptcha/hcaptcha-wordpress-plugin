@@ -12,7 +12,9 @@
 
 namespace HCaptcha\Tests\Unit\Settings;
 
+use HCaptcha\Main;
 use HCaptcha\MigrationWizard\MigrationWizard;
+use HCaptcha\Settings\Settings;
 use HCaptcha\Settings\SettingsTransfer;
 use HCaptcha\Settings\Tools;
 use HCaptcha\Tests\Unit\HCaptchaTestCase;
@@ -144,6 +146,32 @@ class ToolsTest extends HCaptchaTestCase {
 		$subject->shouldAllowMockingProtectedMethods();
 
 		$subject->init_hooks();
+	}
+
+	/**
+	 * Register migration actions when no tab matches the AJAX request.
+	 */
+	public function test_ajax_without_referer(): void {
+		if ( ! defined( 'HOUR_IN_SECONDS' ) ) {
+			define( 'HOUR_IN_SECONDS', 3600 );
+		}
+
+		$subject = Mockery::mock( Tools::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+		$subject->shouldReceive( 'form_fields' )->andReturn( [] );
+		$subject->shouldReceive( 'init_settings' )->once();
+		$subject->shouldReceive( 'is_main_menu_page' )->andReturn( false );
+		$subject->shouldReceive( 'is_tab_active' )->andReturn( false );
+		WP_Mock::userFunction( 'is_admin' )->andReturn( true );
+		WP_Mock::userFunction( 'wp_doing_ajax' )->andReturn( true );
+		WP_Mock::expectActionAdded( 'wp_ajax_' . Tools::EXPORT_ACTION, [ $subject, 'ajax_handle_export' ] );
+		WP_Mock::userFunction( 'add_action' )->withAnyArgs();
+
+		$subject->init();
+
+		$property = ( new ReflectionClass( Tools::class ) )->getProperty( 'migration_wizard' );
+		$property->setAccessible( true );
+		self::assertInstanceOf( MigrationWizard::class, $property->getValue( $subject ) );
 	}
 
 	/**
@@ -320,8 +348,13 @@ class ToolsTest extends HCaptchaTestCase {
 
 	/**
 	 * Test ajax_handle_import() success.
+	 *
+	 * @param bool   $has_skipped_hosts Whether the user may not import Enterprise hosts of the file.
+	 * @param string $message           Expected message.
+	 *
+	 * @dataProvider dp_test_ajax_handle_import_success
 	 */
-	public function test_ajax_handle_import_success(): void {
+	public function test_ajax_handle_import_success( bool $has_skipped_hosts, string $message ): void {
 		$subject = Mockery::mock( Tools::class )->makePartial();
 		$subject->shouldAllowMockingProtectedMethods();
 		$subject->shouldReceive( 'run_checks' )->with( Tools::IMPORT_ACTION )->once();
@@ -346,12 +379,32 @@ class ToolsTest extends HCaptchaTestCase {
 			->once()
 			->andReturn( null );
 
+		$transfer->shouldReceive( 'has_skipped_hosts' )
+			->with( $decoded_data, false )
+			->once()
+			->andReturn( $has_skipped_hosts );
+
 		redefine( SettingsTransfer::class . '::apply_import_payload', [ $transfer, 'apply_import_payload' ] );
+		redefine( SettingsTransfer::class . '::has_skipped_hosts', [ $transfer, 'has_skipped_hosts' ] );
 
 		WP_Mock::userFunction( 'is_wp_error' )->andReturn( false );
 
+		$tools = Mockery::mock( Tools::class )->makePartial();
+		$this->set_protected_property( $tools, 'admin_mode', Tools::MODE_TABS );
+		$tools->shouldReceive( 'tab_url' )->with( $tools )->once()->andReturn( 'options-general.php?page=hcaptcha&tab=tools' );
+		$settings = Mockery::mock( Settings::class );
+		$settings->shouldReceive( 'get_tab' )->with( Tools::class )->andReturn( $tools );
+		$main = Mockery::mock( Main::class );
+		$main->shouldReceive( 'settings' )->andReturn( $settings );
+		WP_Mock::userFunction( 'hcaptcha' )->andReturn( $main );
+
 		WP_Mock::userFunction( 'wp_send_json_success' )
-			->with( [ 'message' => 'hCaptcha settings were successfully imported.' ] )
+			->with(
+				[
+					'message'  => $message,
+					'redirect' => 'options-general.php?page=hcaptcha&tab=tools',
+				]
+			)
 			->once();
 
 		$subject->ajax_handle_import();
@@ -360,6 +413,21 @@ class ToolsTest extends HCaptchaTestCase {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
 			unlink( $tmp_name );
 		}
+	}
+
+	/**
+	 * Data provider for test_ajax_handle_import_success().
+	 *
+	 * @return array
+	 */
+	public function dp_test_ajax_handle_import_success(): array {
+		return [
+			'all settings'  => [ false, 'hCaptcha settings were successfully imported.' ],
+			'without hosts' => [
+				true,
+				'hCaptcha settings were successfully imported. Enterprise hosts were not imported, because you are not allowed to change them.',
+			],
+		];
 	}
 
 	/**
@@ -476,6 +544,8 @@ class ToolsTest extends HCaptchaTestCase {
 
 		$wizard = $this->set_migration_wizard( $subject );
 		$wizard->shouldReceive( 'render_section' )->once();
+		$subject->shouldReceive( 'get_enabled_integrations' )->once()->andReturn( [ 'cf7_status' => 'Contact Form 7' ] );
+		WP_Mock::userFunction( 'wp_json_encode' )->andReturnUsing( 'json_encode' );
 
 		WP_Mock::userFunction( 'wp_get_current_user' )->with()->andReturn( $user );
 		WP_Mock::userFunction( 'get_user_meta' )->with( $user->ID, Tools::USER_SETTINGS_META, true )->andReturn( [] );
@@ -508,6 +578,8 @@ class ToolsTest extends HCaptchaTestCase {
 		self::assertStringContainsString( 'Manage migration wizard, export and import of hCaptcha plugin settings.', $output );
 		self::assertStringContainsString( 'Export your hCaptcha settings to a JSON file.', $output );
 		self::assertStringContainsString( 'Import your hCaptcha settings from a JSON file.', $output );
+		self::assertStringContainsString( 'Missing settings keep their current values.', $output );
+		self::assertStringContainsString( 'Contact Form 7', $output );
 	}
 
 	/**
@@ -520,6 +592,8 @@ class ToolsTest extends HCaptchaTestCase {
 
 		$wizard = $this->set_migration_wizard( $subject );
 		$wizard->shouldReceive( 'render_section' )->once();
+		$subject->shouldReceive( 'get_enabled_integrations' )->once()->andReturn( [ 'cf7_status' => 'Contact Form 7' ] );
+		WP_Mock::userFunction( 'wp_json_encode' )->andReturnUsing( 'json_encode' );
 
 		WP_Mock::userFunction( 'wp_get_current_user' )->with()->andReturn( $user );
 		WP_Mock::userFunction( 'get_user_meta' )->with( $user->ID, Tools::USER_SETTINGS_META, true )

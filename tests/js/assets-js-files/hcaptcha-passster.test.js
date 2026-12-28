@@ -7,6 +7,7 @@ global.$ = $;
 
 describe( 'hCaptcha Passster', () => {
 	let helperMock;
+	let requestResponse;
 	let ajaxPrefilterCallback;
 	let originalAjaxPrefilter;
 	let originalFetch;
@@ -25,6 +26,8 @@ describe( 'hCaptcha Passster', () => {
 		jest.doMock( '../../../assets/js/hcaptcha-helper.js', () => ( {
 			helper: helperMock,
 		} ) );
+		requestResponse = jest.fn();
+		jest.doMock( '../../../assets/js/hcaptcha-upload.js', () => ( { requestResponse } ) );
 		window.wp = {
 			hooks: {
 				addFilter: jest.fn(),
@@ -64,6 +67,7 @@ describe( 'hCaptcha Passster', () => {
 		document.removeEventListener( 'click', captureClick, true );
 		$.ajaxPrefilter = originalAjaxPrefilter;
 		jest.dontMock( '../../../assets/js/hcaptcha-helper.js' );
+		jest.dontMock( '../../../assets/js/hcaptcha-upload.js' );
 		delete window.wp;
 		delete global.wp;
 		delete window.hCaptchaReset;
@@ -85,19 +89,19 @@ describe( 'hCaptcha Passster', () => {
 		expect( callback( true, otherButton ) ).toBe( true );
 	} );
 
-	test( 'ignores non-string ajax data and delegates empty query data to helper', () => {
+	test( 'ignores non-string, empty and unrelated AJAX data', () => {
 		const emptyOptions = {};
 
 		ajaxPrefilterCallback( emptyOptions );
+		for ( const area of [ '', 'New York', '1.2' ] ) {
+			const data = 'action=other&area=' + area;
+			const request = { data };
+			ajaxPrefilterCallback( request );
+			expect( request.data ).toBe( data );
+		}
 		ajaxPrefilterCallback( { data: { area: 'secret' } } );
 
-		expect( helperMock.addHCaptchaData ).toHaveBeenCalledTimes( 1 );
-		expect( helperMock.addHCaptchaData ).toHaveBeenCalledWith(
-			emptyOptions,
-			'validate_input',
-			'hcaptcha_passster_nonce',
-			expect.any( Object ),
-		);
+		expect( helperMock.addHCaptchaData ).not.toHaveBeenCalled();
 	} );
 
 	test( 'adds hCaptcha data for the Passster area form', () => {
@@ -133,7 +137,7 @@ describe( 'hCaptcha Passster', () => {
 		let requestPromise;
 
 		button.addEventListener( 'click', () => {
-			requestPromise = window.fetch( 'https://example.test/wp-json/passster/v1/unlock', {
+			requestPromise = window.fetch( '/wp-json/passster/v1/unlock', {
 				method: 'POST',
 				body: JSON.stringify( { password: 'bad-password' } ),
 			} );
@@ -159,6 +163,69 @@ describe( 'hCaptcha Passster', () => {
 		} );
 		expect( window.hCaptchaReset ).toHaveBeenCalledWith( document.getElementById( 'area-form' ) );
 		expect( window.hCaptchaFST.getToken ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'forwards the grant once to the same post on the same origin', async () => {
+		document.querySelector( '.passster-submit' ).click();
+		fetchMock.mockResolvedValueOnce( { headers: { get: () => 'grant' } } );
+		const options = { body: JSON.stringify( { post_id: 12 } ) };
+		await window.fetch( '/wp-json/passster/v1/unlock', options );
+		await window.fetch( 'https://example.test/wp-json/passster/v1/hash', options );
+		await window.fetch( '/wp-json/passster/v1/hash', { body: '{"post_id":13}' } );
+		await window.fetch( '/?rest_route=/passster/v1/hash', options );
+		await window.fetch( '/wp-json/passster/v1/hash', options );
+
+		expect( fetchMock.mock.calls.slice( 1 ).map( ( [ , request ] ) => JSON.parse( request.body ).hcaptcha_grant ) )
+			.toEqual( [ undefined, undefined, 'grant', undefined ] );
+	} );
+
+	test( 'asks for a response before it checks the password of an unlock link', async () => {
+		document.body.insertAdjacentHTML( 'beforeend', '<div class="hcaptcha-passster-link" hidden></div>' );
+		const link = document.querySelector( '.hcaptcha-passster-link' );
+		requestResponse.mockResolvedValue( 'link-response' );
+
+		await window.fetch( '/wp-json/passster/v1/hash', { body: JSON.stringify( { password: 'secret', post_id: 12 } ) } );
+
+		expect( requestResponse ).toHaveBeenCalledTimes( 1 );
+		expect( requestResponse.mock.calls[ 0 ][ 0 ] ).toBe( link );
+		expect( requestResponse.mock.calls[ 0 ][ 1 ].state() ).toBe( 'pending' );
+		expect( helperMock.getHCaptchaData ).toHaveBeenCalledWith( link, 'hcaptcha_passster_nonce' );
+		expect( JSON.parse( fetchMock.mock.calls[ 0 ][ 1 ].body ) ).toEqual( {
+			password: 'secret',
+			post_id: 12,
+			'h-captcha-response': 'link-response',
+			hcap_fst_token: 'fst-token',
+		} );
+	} );
+
+	test.each( [
+		[ 'the visitor closes the challenge', () => Promise.reject( 'challenge-closed' ) ],
+		[ 'hCaptcha does not load', () => Promise.resolve( '' ) ],
+	] )( 'keeps the page with an unlock link when %s', async ( name, result ) => {
+		document.body.insertAdjacentHTML( 'beforeend', '<div class="hcaptcha-passster-link" hidden></div>' );
+		requestResponse.mockImplementation( result );
+		const done = jest.fn();
+
+		window.fetch( '/wp-json/passster/v1/hash', { body: '{"post_id":12}' } ).then( done, done );
+		await new Promise( ( resolve ) => setTimeout( resolve, 20 ) );
+
+		expect( requestResponse ).toHaveBeenCalledTimes( 1 );
+		expect( fetchMock ).not.toHaveBeenCalled();
+		// Passster leaves the page when it gets any answer.
+		expect( done ).not.toHaveBeenCalled();
+	} );
+
+	test( 'does not ask again when an unlock has already given a grant', async () => {
+		document.body.insertAdjacentHTML( 'beforeend', '<div class="hcaptcha-passster-link" hidden></div>' );
+		document.querySelector( '.passster-submit' ).click();
+		fetchMock.mockResolvedValueOnce( { headers: { get: () => 'grant' } } );
+		const options = { body: JSON.stringify( { post_id: 12 } ) };
+
+		await window.fetch( '/wp-json/passster/v1/unlock', options );
+		await window.fetch( '/wp-json/passster/v1/hash', options );
+
+		expect( requestResponse ).not.toHaveBeenCalled();
+		expect( JSON.parse( fetchMock.mock.calls[ 1 ][ 1 ].body ).hcaptcha_grant ).toBe( 'grant' );
 	} );
 
 	test( 'ignores unrelated and incomplete legacy AJAX responses', () => {

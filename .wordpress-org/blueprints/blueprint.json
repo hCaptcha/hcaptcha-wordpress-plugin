@@ -3,6 +3,9 @@
   "plugins": [
     "hcaptcha-for-forms-and-more"
   ],
+  "constants": {
+    "HCAPTCHA_PLAYGROUND_MODE": true
+  },
   "features": {
     "networking": true
   }

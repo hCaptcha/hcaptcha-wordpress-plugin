@@ -160,7 +160,7 @@ abstract class Base {
 	 *
 	 * @return array
 	 */
-	private function get_expected_id(): array {
+	protected function get_expected_id(): array {
 		return [
 			'source'  => HCaptcha::get_class_source( static::class ),
 			'form_id' => 'form',

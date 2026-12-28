@@ -232,7 +232,7 @@ class ReallySimpleCaptchaTest extends HCaptchaPluginWPTestCase {
 		$subject = new ReallySimpleCaptcha();
 
 		self::assertSame( 0, has_action( 'wpcf7_init', [ $subject, 'remove_wpcf7_add_form_tag_captcha_action' ] ) );
-		self::assertSame( 10, has_filter( 'do_shortcode_tag', [ $subject, 'wpcf7_shortcode' ] ) );
+		self::assertFalse( has_filter( 'do_shortcode_tag', [ $subject, 'wpcf7_shortcode' ] ) );
 		self::assertSame( 10, has_filter( 'hcap_cf7_has_field', [ $subject, 'has_field' ] ) );
 	}
 
@@ -253,27 +253,6 @@ class ReallySimpleCaptchaTest extends HCaptchaPluginWPTestCase {
 		self::assertFalse( has_action( 'wpcf7_init', 'wpcf7_add_form_tag_captcha' ) );
 	}
 
-	/**
-	 * Test wpcf7_shortcode().
-	 *
-	 * @return void
-	 */
-	public function test_wpcf7_shortcode(): void {
-		$tag      = 'some tag';
-		$output   = 'some output [captchac some-attrs] [captchar some-attrs] more output';
-		$expected = 'some output [cf7-hcaptcha some-attrs]  more output';
-
-		$subject = new ReallySimpleCaptcha();
-
-		// Wrong tag.
-		self::assertSame( $output, $subject->wpcf7_shortcode( $output, $tag, [], [] ) );
-
-		$tag = 'contact-form-7';
-
-		// CF7 tag.
-		self::assertSame( $expected, $subject->wpcf7_shortcode( $output, $tag, [], [] ) );
-		self::assertSame( $expected, $subject->wpcf7_shortcode( $output, 'contact-form', [], [] ) );
-	}
 
 	/**
 	 * Test has_field().
@@ -286,7 +265,7 @@ class ReallySimpleCaptchaTest extends HCaptchaPluginWPTestCase {
 		$contact_form = Mockery::mock( WPCF7_ContactForm::class );
 		$submission   = Mockery::mock( WPCF7_Submission::class );
 
-		$contact_form->shouldReceive( 'form_html' )->andReturn( $form_html );
+		$contact_form->shouldReceive( 'prop' )->with( 'form' )->andReturn( $form_html );
 		$submission->shouldReceive( 'get_contact_form' )->andReturn( $contact_form );
 
 		$subject = new ReallySimpleCaptcha();

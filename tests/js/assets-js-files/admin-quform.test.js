@@ -48,6 +48,16 @@ describe( 'admin-quform', () => {
 		jest.restoreAllMocks();
 	} );
 
+	test.each( [
+		[ 'forms', '<table></table>' ],
+		[ 'forms', '<select id="qfb_recaptcha_provider"></select>' ],
+		[ 'settings', '<h1>Settings</h1>' ],
+	] )( 'skips %s without a CAPTCHA settings panel', ( page, html ) => {
+		loadQuform( '/wp-admin/admin.php?page=quform.' + page, html );
+		expect( window.MutationObserver ).not.toHaveBeenCalled();
+		expect( document.body.innerHTML ).toBe( html );
+	} );
+
 	test( 'updates hCaptcha settings copy and hides native settings on settings page', () => {
 		loadQuform(
 			'/wp-admin/admin.php?page=quform.settings',
@@ -105,7 +115,7 @@ describe( 'admin-quform', () => {
 		expect( $( '.hcaptcha-notice-description' ) ).toHaveLength( 1 );
 	} );
 
-	test( 'restores Quform captcha settings when another provider is selected', () => {
+	test.each( [ 'v2', 'v3' ] )( 'keeps Quform visibility for reCAPTCHA %s', ( version ) => {
 		loadQuform(
 			'/wp-admin/admin.php?page=quform.forms',
 			`
@@ -124,11 +134,13 @@ describe( 'admin-quform', () => {
 		const provider = $( '#qfb_recaptcha_provider' );
 
 		provider.val( 'hcaptcha' ).trigger( 'change' );
+		// Quform handles size and language before notifying the adapter.
+		$( '#qfb_recaptcha_size' ).closest( '.qfb-setting' ).toggle( version === 'v2' );
 		provider.val( 'recaptcha' ).trigger( 'change' );
 
-		expect( $( '#qfb_recaptcha_size' ).closest( '.qfb-setting' ).css( 'display' ) ).not.toBe( 'none' );
+		expect( $( '#qfb_recaptcha_size' ).closest( '.qfb-setting' ).css( 'display' ) === 'none' ).toBe( version === 'v3' );
 		expect( $( '#qfb_recaptcha_theme' ).closest( '.qfb-setting' ).css( 'display' ) ).not.toBe( 'none' );
-		expect( $( '#qfb_hcaptcha_lang' ).closest( '.qfb-setting' ).css( 'display' ) ).not.toBe( 'none' );
+		expect( $( '#qfb_hcaptcha_lang' ).closest( '.qfb-setting' ).css( 'display' ) ).toBe( 'none' );
 		expect( $( '.hcaptcha-notice-label' ) ).toHaveLength( 0 );
 		expect( $( '.hcaptcha-notice-description' ) ).toHaveLength( 0 );
 	} );

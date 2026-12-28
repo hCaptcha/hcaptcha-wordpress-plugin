@@ -20,6 +20,11 @@ class LostPassword extends Base {
 	protected const UM_ACTION = 'um_reset_password_errors_hook';
 
 	/**
+	 * Validate before the reset counter runs at priority 10.
+	 */
+	protected const VERIFY_PRIORITY = 9;
+
+	/**
 	 * UM mode.
 	 */
 	public const UM_MODE = 'password';
@@ -29,11 +34,11 @@ class LostPassword extends Base {
 	 *
 	 * UM does not establish a trusted numeric form id for password resets.
 	 *
-	 * @param array $args Form arguments.
+	 * @param array|mixed $args Form arguments.
 	 *
 	 * @return void
 	 */
-	public function set_form_id( array $args ): void {
+	public function set_form_id( $args ): void {
 		// Recovery always uses the password mode identity.
 	}
 
@@ -63,17 +68,34 @@ class LostPassword extends Base {
 		parent::init_hooks();
 
 		add_action( 'um_after_password_reset_fields', [ $this, 'um_after_password_reset_fields' ] );
+		add_filter( 'um_get_option_filter__enable_reset_password_limit', [ $this, 'count_reset_attempt' ] );
+	}
+
+	/**
+	 * UM checks and increments the counter together, even for a form it will reject.
+	 *
+	 * @param mixed $enabled Native reset limit setting.
+	 *
+	 * @return mixed
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	public function count_reset_attempt( $enabled ) {
+		if ( doing_action( self::UM_ACTION ) && UM()->form()->has_error( self::KEY ) ) {
+			return false;
+		}
+
+		return $enabled;
 	}
 
 	/**
 	 * Display hCaptcha after password reset fields.
 	 *
-	 * @param array $args Arguments.
+	 * @param array|mixed $args Arguments.
 	 *
 	 * @return void
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function um_after_password_reset_fields( array $args ): void {
+	public function um_after_password_reset_fields( $args ): void {
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 		echo $this->display_captcha( '', self::UM_MODE );
 	}

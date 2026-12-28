@@ -86,6 +86,28 @@ class HCaptchaTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * The widget is inserted as is, even when it has references to the matched pattern.
+	 */
+	public function test_insert_before(): void {
+		$pattern  = '/<(button) type="submit">/';
+		$button   = '<button type="submit">';
+		$hcaptcha = '<input name="_wp_http_referer" value="/$0/$1/">';
+
+		self::assertSame( 'some form', HCaptcha::insert_before( $pattern, $hcaptcha, 'some form' ) );
+		self::assertSame(
+			"$hcaptcha$button $hcaptcha$button",
+			HCaptcha::insert_before( $pattern, $hcaptcha, "$button $button" )
+		);
+		self::assertSame(
+			"$hcaptcha$button $button",
+			HCaptcha::insert_before( $pattern, $hcaptcha, "$button $button", 1 )
+		);
+
+		// The form stays when the pattern cannot be applied, for example, to invalid UTF-8.
+		self::assertSame( "$button\xff", HCaptcha::insert_before( $pattern . 'u', $hcaptcha, "$button\xff" ) );
+	}
+
+	/**
 	 * AJAX submission can use the integration's verifier while keeping the old default.
 	 */
 	public function test_ajax_form_with_explicit_auto_verification_setting(): void {
@@ -847,7 +869,9 @@ JS;
 			[ 'zh_CN', 'zh-CN' ],
 			[ 'zh_SG', 'zh' ],
 			[ 'bal', 'ca' ],
+			[ 'hat', 'ht' ],
 			[ 'hau', 'ha' ],
+			[ 'kir', 'ky' ],
 			[ 'me_ME', 'me' ],
 			[ 'pt_BR', 'pt-BR' ],
 			[ 'some', '' ],

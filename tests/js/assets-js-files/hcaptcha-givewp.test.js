@@ -225,12 +225,14 @@ describe( 'hCaptcha GiveWP', () => {
 
 	test( 'insertCaptcha adds hCaptcha before submit section and before multistep submit button', () => {
 		document.body.innerHTML = `
+			<button type="submit">Other form</button>
 			<div id="root-givewp-donation-form">
 				<section id="submit-section"><button type="submit">Donate</button></section>
 			</div>
 		`;
 
 		window.hCaptchaGiveWP.insertCaptcha();
+		expect( document.querySelectorAll( '#root-givewp-donation-form .h-captcha' ) ).toHaveLength( 1 );
 		observers[ 0 ].callback( [ { type: 'childList' } ] );
 
 		expect( document.querySelector( '#root-givewp-donation-form > section.givewp-layouts' ) ).not.toBeNull();

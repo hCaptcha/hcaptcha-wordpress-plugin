@@ -343,6 +343,8 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	 * @noinspection PhpUndefinedFieldInspection
 	 */
 	public function test_render_field_hcaptcha(): void {
+		$this->open_page_with_references();
+
 		$live_form = $this->create_fluent_form();
 		$form_id   = (int) $live_form->id;
 		$form      = (object) [
@@ -670,47 +672,11 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	 * @noinspection PhpUndefinedFieldInspection
 	 */
 	public function test_verify_multi_step_not_verified(): void {
-		$errors    = [
-			'some_error' => 'Some error description',
-		];
-		$response  = 'some response';
-		$form_id   = 1;
-		$widget_id = $this->get_widget_id( $form_id );
-		$data      = [
-			'h-captcha-response' => $response,
-			'hcaptcha-widget-id' => $widget_id,
-		];
-		$expected  = [
-			'some_error'         => 'Some error description',
-			'h-captcha-response' => [ 'The hCaptcha is invalid.' ],
-		];
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
-		$expected_json    = json_encode(
-			[
-				'success' => false,
-				'data'    => $expected,
-			]
-		);
-		$fields           = [];
-		$die_arr          = [];
-		$expected_die_arr = [
-			'',
-			'',
-			[
-				'response' => null,
-			],
-		];
-		$attributes       = [
-			'id'          => $form_id,
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
-			'form_fields' => json_encode(
-				[
-					'fields'       => [],
-					'submitButton' => [],
-					'stepsWrapper' => [],
-				]
-			),
-		];
+		$errors   = [ 'email' => [ 'Email already used.' ] ];
+		$response = 'some response';
+		$data     = [ 'h-captcha-response' => $response ];
+		$expected = $errors + [ 'h-captcha-response' => [ 'The hCaptcha is invalid.' ] ];
+		$fields   = [];
 
 		$form                       = $this->create_fluent_form( [], true );
 		$form_id                    = (int) $form->id;
@@ -734,20 +700,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 
 		$_POST['data'] = http_build_query( $post_data );
 
-		add_filter( 'wp_doing_ajax', '__return_true' );
-		add_filter(
-			'wp_die_ajax_handler',
-			static function ( $name ) use ( &$die_arr ) {
-				return static function ( $message, $title, $args ) use ( &$die_arr ) {
-					$die_arr = [ $message, $title, $args ];
-				};
-			}
-		);
-
-		ob_start();
 		self::assertSame( $expected, $mock->verify( $errors, $data, $form, $fields ) );
-		self::assertSame( $expected_json, ob_get_clean() );
-		self::assertSame( $expected_die_arr, $die_arr );
 	}
 
 	/**
@@ -990,7 +943,8 @@ HTML;
 		];
 		$hcap_form      = HCaptcha::form( $args );
 		$hcap_form      = str_replace( 'class="h-captcha"', 'class=""', $hcap_form );
-		$hcap_form      = '<div class="h-captcha-hidden" style="display: none;">' . "\n$hcap_form\n</div>";
+		$hcap_form     .= '<input type="hidden" name="hcap_fst_token">';
+		$hcap_form      = '<div class="h-captcha-hidden" data-form-id="' . $form_id . '" style="display: none;">' . "\n$hcap_form\n</div>";
 
 		$this->set_protected_property( $subject, 'form_id', $form_id );
 		$this->set_protected_property( $subject, 'form_shown', true );
@@ -1108,6 +1062,7 @@ HTML;
 	public function test_is_fluent_forms_admin_page(): void {
 		$fluent_forms_admin_pages = [
 			'fluent-forms_page_fluent_forms_settings',
+			'fluent-forms-pro_page_fluent_forms_settings',
 		];
 
 		$subject = Mockery::mock( Form::class )->makePartial();
@@ -1598,5 +1553,28 @@ HTML;
 			'repeat blocked'    => [ 'repeat', true ],
 			'repeat allowed'    => [ 'repeat', false ],
 		];
+	}
+
+	/** Check the form resolved by the uploader before temporary storage. */
+	public function test_upload_proof(): void {
+		$subject = new Form();
+		$form    = $this->create_fluent_form();
+		self::assertSame( 0, has_action( 'fluentform/starting_file_upload', [ $subject, 'verify_upload' ] ) );
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter(
+			'wp_die_ajax_handler',
+			static function () {
+				return static function () {};
+			}
+		);
+		ob_start();
+		$subject->verify_promotion( [ 'image.png' ], 'wp_media', [], $form );
+		$promotion = json_decode( (string) ob_get_clean(), true );
+		self::assertNotEmpty( $promotion['errors']['h-captcha-response'] );
+
+		ob_start();
+		$subject->verify_upload( [], $form );
+		$response = json_decode( (string) ob_get_clean(), true );
+		self::assertNotEmpty( $response['errors']['h-captcha-response'] );
 	}
 }

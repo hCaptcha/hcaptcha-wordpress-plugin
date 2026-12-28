@@ -184,8 +184,19 @@ class NewTopicTest extends HCaptchaPluginWPTestCase {
 
 		apply_filters( 'wpforo_template', [] );
 
-		self::assertTrue( $subject->print_hcaptcha_scripts( false ) );
-		self::assertTrue( $subject->print_hcaptcha_scripts( true ) );
+		$current = WPF()->current_object;
+
+		try {
+			foreach ( [ 'tags', '404', 'topic', 'forum' ] as $template ) {
+				WPF()->current_object['template'] = $template;
+				WPF()->current_object['is_404']   = '404' === $template;
+
+				self::assertSame( in_array( $template, [ 'topic', 'forum' ], true ), $subject->print_hcaptcha_scripts( false ) );
+				self::assertTrue( $subject->print_hcaptcha_scripts( true ) );
+			}
+		} finally {
+			WPF()->current_object = $current;
+		}
 	}
 
 	/**

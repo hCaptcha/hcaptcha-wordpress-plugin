@@ -41,13 +41,15 @@ class Login extends LoginBase {
 	/**
 	 * Form start.
 	 *
-	 * @param string $form Form.
-	 * @param array  $args Arguments.
+	 * @param string|mixed $form Form.
+	 * @param array        $args Arguments.
 	 *
 	 * @return void
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function form_start( string $form, array $args ): void {
+	public function form_start( $form, array $args ): void {
+		$form = is_scalar( $form ) ? (string) $form : '';
+
 		if ( self::FORM_ID !== $form ) {
 			return;
 		}
@@ -58,13 +60,15 @@ class Login extends LoginBase {
 	/**
 	 * Add hCaptcha.
 	 *
-	 * @param string $form Form.
-	 * @param array  $args Arguments.
+	 * @param string|mixed $form Form.
+	 * @param array        $args Arguments.
 	 *
 	 * @return void
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function add_login_signup_popup_hcaptcha( string $form, array $args ): void {
+	public function add_login_signup_popup_hcaptcha( $form, array $args ): void {
+		$form = is_scalar( $form ) ? (string) $form : '';
+
 		if ( self::FORM_ID !== $form ) {
 			return;
 		}

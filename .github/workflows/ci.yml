@@ -8,6 +8,10 @@ on:
       - '.php-scoper/**'
       - 'package.json'
       - 'yarn.lock'
+      - 'assets/js/**'
+      - 'babel.config.json'
+      - 'eslint.config.cjs'
+      - 'webpack.config.js'
       - 'src/**'
       - 'tests/**'
       - '.github/workflows/**'
@@ -23,6 +27,10 @@ on:
       - '.php-scoper/**'
       - 'package.json'
       - 'yarn.lock'
+      - 'assets/js/**'
+      - 'babel.config.json'
+      - 'eslint.config.cjs'
+      - 'webpack.config.js'
       - 'src/**'
       - 'tests/**'
       - '.github/workflows/**'
@@ -294,8 +302,8 @@ jobs:
           path: |
             ~/.wp-cli/cache/plugin
             ~/.wp-cli/cache/theme
-          key: wp-cli-downloads-${{ runner.os }}-${{ steps.wp_cli_cache_date.outputs.date }}
-          restore-keys: wp-cli-downloads-${{ runner.os }}-
+          key: wp-cli-downloads-${{ runner.os }}-shard-${{ matrix.shard }}-${{ steps.wp_cli_cache_date.outputs.date }}
+          restore-keys: wp-cli-downloads-${{ runner.os }}-shard-${{ matrix.shard }}-
 
       - name: Start mysql
         run: |
@@ -322,35 +330,25 @@ jobs:
         env:
           SHARD_DEPENDENCIES: ${{ steps.shard_dependencies.outputs.json }}
           CF7_SUPPORTED: ${{ steps.cf7.outputs.supported }}
+          NEEDS_REALLY_SIMPLE_CAPTCHA: ${{ steps.shard_dependencies.outputs.needs_really_simple_captcha }}
           PHP_VERSION: ${{ matrix.php-version }}
         run: |
+          source "$GITHUB_WORKSPACE/${{ env.wp-plugin-directory }}/.github/scripts/install-wp-packages.sh"
+
           mapfile -t plugins < <(jq -r --arg supported "$CF7_SUPPORTED" --arg php "$PHP_VERSION" '.public_plugins[] | select(. != "contact-form-7" or $supported == "true") | select(. != "easy-digital-downloads" or $php != "7.4")' <<< "$SHARD_DEPENDENCIES")
           mapfile -t themes < <(jq -r '.public_themes[]' <<< "$SHARD_DEPENDENCIES")
 
-          if (( ${#plugins[@]} )); then
-            wp plugin install "${plugins[@]}"
-            for plugin in "${plugins[@]}"; do
-              wp plugin is-installed "$plugin"
-            done
+          if [[ "$CF7_SUPPORTED" == "true" && "$NEEDS_REALLY_SIMPLE_CAPTCHA" == "true" ]]; then
+            plugins+=(really-simple-captcha)
           fi
+
+          install_wp_packages plugin "${plugins[@]}"
+          install_wp_packages theme "${themes[@]}"
 
           # EDD 3.7+ requires PHP 8.0; keep the PHP 7.4 job on its last compatible release.
           if [[ "$PHP_VERSION" == "7.4" ]] && jq -e '.public_plugins | index("easy-digital-downloads") != null' <<< "$SHARD_DEPENDENCIES" > /dev/null; then
-            wp plugin install easy-digital-downloads --version=3.6.9.1
-            wp plugin is-installed easy-digital-downloads
+            install_wp_packages plugin --version=3.6.9.1 easy-digital-downloads
           fi
-
-          for theme in "${themes[@]}"; do
-            wp theme install "$theme"
-            wp theme is-installed "$theme"
-          done
-
-      - name: Install Really Simple CAPTCHA
-        if: steps.cf7.outputs.supported == 'true' && steps.shard_dependencies.outputs.needs_really_simple_captcha == 'true'
-        working-directory: ${{ env.wp-directory }}
-        run: |
-          wp plugin install really-simple-captcha
-          wp plugin is-installed really-simple-captcha
 
       - name: Install private test plugins and themes
         if: steps.test_plugins.outputs.available == 'true' && steps.shard_dependencies.outputs.private_needed == 'true'

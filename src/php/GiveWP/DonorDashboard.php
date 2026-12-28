@@ -47,6 +47,9 @@ class DonorDashboard {
 			return;
 		}
 
+		// The dashboard iframe uses give_embed_head instead of wp_head.
+		hcaptcha()->print_inline_styles();
+
 		$widget = HCaptcha::form(
 			[
 				'action' => self::ACTION,
@@ -83,12 +86,13 @@ class DonorDashboard {
 		}
 
 		$params = $request->get_params();
+		$email  = is_string( $params['email'] ?? null ) ? give_clean( $params['email'] ) : '';
 		$error  = API::verify_post_data(
 			self::NONCE,
 			self::ACTION,
 			$params,
 			$this->get_expected_id(),
-			[ 'data' => EntryData::from_array( $params, [ 'email' => 'email' ] ) ]
+			EntryData::with_emails( [ 'data' => EntryData::from_array( $params, [ 'email' => 'email' ] ) ], [ $email ] )
 		);
 
 		if ( null === $error ) {
@@ -154,9 +158,10 @@ class DonorDashboard {
 		return 'disabled';
 	}
 
-	/** Whether GiveWP is rendering the donor dashboard iframe. */
+	/** Whether the donor dashboard iframe offers the email access form. */
 	private function is_dashboard_embed(): bool {
-		return 'donor-dashboard' === Request::filter_input( INPUT_GET, 'give-embed' );
+		return 'donor-dashboard' === Request::filter_input( INPUT_GET, 'give-embed' )
+			&& give_is_setting_enabled( give_get_option( 'email_access' ) );
 	}
 
 	/**

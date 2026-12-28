@@ -41,7 +41,7 @@ class Advanced extends PluginSettingsBase {
 	 * @return mixed
 	 */
 	public function protect_enterprise_hosts( $value, $old_value ) {
-		if ( ! is_array( $value ) || Request::is_cli() || SettingsStorage::is_internal_write( self::OPTION_NAME, $value ) || $this->can_edit_enterprise_hosts() ) {
+		if ( ! is_array( $value ) || Request::is_cli() || SettingsStorage::is_internal_write( self::OPTION_NAME, $value ) || self::can_edit_enterprise_hosts() ) {
 			return $value;
 		}
 
@@ -61,11 +61,21 @@ class Advanced extends PluginSettingsBase {
 
 	/**
 	 * Use the active license and capabilities, independent of submitted settings.
+	 *
+	 * @param bool $import Whether the settings are imported. A new site gets its license only after the import.
+	 *
+	 * @return bool
 	 */
-	private function can_edit_enterprise_hosts(): bool {
+	public static function can_edit_enterprise_hosts( bool $import = false ): bool {
+		if ( $import && Request::is_cli() ) {
+			return true;
+		}
+
 		$settings = hcaptcha()->settings();
 
-		return $settings && 'enterprise' === $settings->get_license() && current_user_can( 'unfiltered_html' );
+		return $settings && ( $import || 'enterprise' === $settings->get_license() ) &&
+			current_user_can( 'unfiltered_html' ) &&
+			( ! is_multisite() || current_user_can( 'manage_network_options' ) );
 	}
 
 	/**
@@ -124,11 +134,11 @@ class Advanced extends PluginSettingsBase {
 	 * @return void
 	 */
 	public function setup_fields(): void {
-		if ( ! $this->is_options_screen() ) {
+		if ( ! $this->is_options_screen( 'options' ) ) {
 			return;
 		}
 
-		if ( ! $this->can_edit_enterprise_hosts() ) {
+		if ( ! self::can_edit_enterprise_hosts() ) {
 			foreach ( $this->form_fields as $field_name => $field ) {
 				if ( General::SECTION_ENTERPRISE === $field['section'] ) {
 					$this->form_fields[ $field_name ]['disabled'] = true;

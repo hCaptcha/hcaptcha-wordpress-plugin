@@ -66,13 +66,10 @@ class Register {
 			'id'     => $this->get_expected_id(),
 		];
 
-		$hcaptcha = HCaptcha::form( $args );
-
-		$pattern     = '/(<div class="swpm-form-row swpm-submit-section swpm-registration-submit-section">)/';
-		$replacement = $hcaptcha . "\n$1";
+		$pattern = '/<div class="(?:swpm-form-row swpm-submit-section )?swpm-registration-submit-section"/';
 
 		// Insert hCaptcha.
-		return (string) preg_replace( $pattern, $replacement, $output );
+		return HCaptcha::insert_before( $pattern, HCaptcha::form( $args ) . "\n", (string) $output );
 	}
 
 	/**

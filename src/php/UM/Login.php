@@ -17,6 +17,9 @@ class Login extends Base {
 	 */
 	protected const UM_ACTION = 'um_submit_form_errors_hook_login';
 
+	/** Run before Ultimate Member checks the password at priority ten. */
+	protected const VERIFY_PRIORITY = 1;
+
 	/**
 	 * UM mode.
 	 */
@@ -68,16 +71,31 @@ class Login extends Base {
 	/**
 	 * Verify hCaptcha.
 	 *
-	 * @param array $submitted_data Submitted data.
-	 * @param array $form_data      Form data.
+	 * @param array|mixed $submitted_data Submitted data.
+	 * @param array       $form_data      Form data.
 	 *
 	 * @return void
 	 */
-	public function verify( array $submitted_data, array $form_data = [] ): void {
+	public function verify( $submitted_data, array $form_data = [] ): void {
 		if ( ! $this->is_login_limit_exceeded() ) {
 			return;
 		}
 
 		parent::verify( $submitted_data, $form_data );
+
+		if ( ! doing_action( self::UM_ACTION ) || ! UM()->form()->has_error( self::KEY ) ) {
+			return;
+		}
+
+		// An error alone does not stop other callbacks on the same action.
+		if ( remove_action( self::UM_ACTION, self::UM_ACTION ) ) {
+			add_action( self::UM_ACTION, [ $this, 'restore_login_check' ], PHP_INT_MAX );
+		}
+	}
+
+	/** Restore the native password check for subsequent login attempts. */
+	public function restore_login_check(): void {
+		remove_action( self::UM_ACTION, [ $this, 'restore_login_check' ], PHP_INT_MAX );
+		add_action( self::UM_ACTION, self::UM_ACTION );
 	}
 }

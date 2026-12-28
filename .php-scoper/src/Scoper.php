@@ -39,6 +39,11 @@ class Scoper {
 	private const SCOPER_BIN = self::VENDOR . '/humbug/php-scoper/bin/php-scoper';
 
 	/**
+	 * Configuration shipped with the build tool, independent of the checkout directory name.
+	 */
+	public const CONFIG_FILE = __DIR__ . '/../hcaptcha-wordpress-plugin-scoper.php';
+
+	/**
 	 * Create the classmap directory before Composer scans it.
 	 *
 	 * @param Event $event Composer event.
@@ -152,7 +157,7 @@ class Scoper {
 		$cache_key  = PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . ':' . hash_file( 'sha256', self::get_scoper_dir( 'composer.json' ) );
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
-		if ( is_file( self::get_scoper_dir( self::SCOPER_BIN ) ) && is_file( $cache_file ) && file_get_contents( $cache_file ) === $cache_key ) {
+		if ( is_file( $cache_file ) && file_get_contents( $cache_file ) === $cache_key && self::can_run_scoper() ) {
 			return;
 		}
 
@@ -169,8 +174,32 @@ class Scoper {
 			throw new RuntimeException( 'PHP-Scoper dependency installation failed with exit code ' . $exit_code );
 		}
 
+		if ( ! self::can_run_scoper() ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped
+			throw new RuntimeException( 'PHP-Scoper could not start after updating its dependencies.' );
+		}
+
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
 		file_put_contents( $cache_file, $cache_key );
+	}
+
+	/**
+	 * Check that the isolated dependencies can start with the current PHP binary.
+	 *
+	 * @return bool
+	 */
+	private static function can_run_scoper(): bool {
+		$scoper = self::get_scoper_dir( self::SCOPER_BIN );
+
+		if ( ! is_file( $scoper ) ) {
+			return false;
+		}
+
+		$command = escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $scoper ) . ' --version 2>&1';
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec
+		exec( $command, $output, $exit_code );
+
+		return 0 === $exit_code;
 	}
 
 	/**
@@ -182,7 +211,6 @@ class Scoper {
 	 * @throws RuntimeException RuntimeException.
 	 */
 	private static function scope( array $packages ): void {
-		$slug        = basename( getcwd() );
 		$staging_dir = self::get_vendor_dir( '.hcaptcha-scoper-output-' . bin2hex( random_bytes( 8 ) ) );
 		$output_dir  = $staging_dir;
 
@@ -207,7 +235,7 @@ class Scoper {
 
 		$scoper_file = self::get_scoper_dir( self::SCOPER_BIN );
 		$scoper_cmd  = escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $scoper_file ) . ' add-prefix' .
-			' --config=.php-scoper/' . $slug . '-scoper.php' .
+			' --config=' . escapeshellarg( self::CONFIG_FILE ) .
 			' --output-dir="' . $output_dir . '" --force 2>&1';
 		$exit_code   = 0;
 

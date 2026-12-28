@@ -10,12 +10,13 @@
 
 namespace HCaptcha\Migrations;
 
-use ActionScheduler;
 use ActionScheduler_Store;
 use HCaptcha\Admin\Events\Events;
 use HCaptcha\Helpers\HCaptcha;
+use HCaptcha\Settings\General;
 use HCaptcha\Settings\PluginSettingsBase;
 use HCaptcha\Settings\SettingsStorage;
+use RuntimeException;
 
 /**
  * Migrations class.
@@ -73,6 +74,12 @@ class Migrations {
 	 */
 	private const AS_GROUP = 'hcaptcha';
 
+	/** Allow the initial execution and three retries in a rolling day. */
+	private const MAX_DAILY_ATTEMPTS = 4;
+
+	/** Leave time for a transient failure to clear before retrying. */
+	private const RETRY_DELAY = 5 * MINUTE_IN_SECONDS;
+
 	/**
 	 * Review trusted address headers option name.
 	 */
@@ -120,6 +127,7 @@ class Migrations {
 		add_action( 'async_migrate_5_0_0', [ $this, 'async_migrate_5_0_0' ] );
 		add_action( 'async_migrate_5_1_0', [ $this, 'async_migrate_5_1_0' ] );
 		add_action( 'async_migrate_5_4_0', [ $this, 'async_migrate_5_4_0' ] );
+		add_action( 'async_migrate_5_7_0', [ $this, 'async_migrate_5_7_0' ] );
 	}
 
 	/**
@@ -267,7 +275,7 @@ class Migrations {
 	 * Check for any stored 1.x field, including disabled and non-autoloaded options.
 	 */
 	private function has_legacy_options(): bool {
-		$names = array_keys( $this->get_legacy_option_map() );
+		$names = self::get_legacy_option_names();
 
 		// WordPress 6.4+ can load the non-autoloaded options in one query.
 		if ( function_exists( 'wp_prime_option_caches' ) ) {
@@ -421,11 +429,20 @@ class Migrations {
 	}
 
 	/**
+	 * Get the individual 1.x options owned by the plugin.
+	 *
+	 * @return string[]
+	 */
+	public static function get_legacy_option_names(): array {
+		return array_keys( self::get_legacy_option_map() );
+	}
+
+	/**
 	 * Map individual 1.x options to consolidated settings.
 	 *
 	 * @return array
 	 */
-	private function get_legacy_option_map(): array {
+	private static function get_legacy_option_map(): array {
 		return [
 			'hcaptcha_api_key'                     => 'site_key',
 			'hcaptcha_secret_key'                  => 'secret_key',
@@ -477,11 +494,21 @@ class Migrations {
 	 * @noinspection PhpUnused
 	 */
 	protected function migrate_200(): ?bool {
-		$options_map = $this->get_legacy_option_map();
+		if ( get_option( self::LEGACY_IMPORT_COMPLETE, false ) ) {
+			return $this->cleanup_legacy_options();
+		}
+
+		$options_map = self::get_legacy_option_map();
 		$new_options = [];
 
 		foreach ( $options_map as $old_option_name => $new_option_name ) {
 			$old_option = get_option( $old_option_name, '' );
+
+			if ( 'language' === $new_option_name && is_string( $old_option ) && '' !== $old_option ) {
+				$languages  = array_keys( General::get_all_form_fields()['language']['options'] );
+				$normalized = array_combine( array_map( 'strtolower', $languages ), $languages );
+				$old_option = $normalized[ strtolower( $old_option ) ] ?? $old_option;
+			}
 
 			if ( ! is_array( $new_option_name ) ) {
 				$new_options[ $new_option_name ] = $old_option;
@@ -497,12 +524,40 @@ class Migrations {
 			}
 		}
 
-		if ( ! get_option( self::LEGACY_IMPORT_COMPLETE, false ) && ! $this->import_legacy_settings( $new_options ) ) {
+		return $this->import_legacy_settings( $new_options ) && $this->cleanup_legacy_options();
+	}
+
+	/**
+	 * Retry only remaining 1.x rows without reapplying previously imported values.
+	 *
+	 * @return bool Whether all legacy rows were removed.
+	 */
+	private function cleanup_legacy_options(): bool {
+		global $wpdb;
+
+		$names        = self::get_legacy_option_names();
+		$placeholders = implode( ', ', array_fill( 0, count( $names ), '%s' ) );
+
+		// A failed delete_option() can still mark a row missing in the options cache.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$remaining = $wpdb->get_col(
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- One generated %s per legacy option.
+			$wpdb->prepare( "SELECT option_name FROM $wpdb->options WHERE option_name IN ($placeholders)", $names )
+		);
+
+		if ( $wpdb->last_error ) {
 			return false;
 		}
 
-		foreach ( array_keys( $options_map ) as $old_option_name ) {
-			delete_option( $old_option_name );
+		$complete = true;
+		foreach ( array_intersect( $names, $remaining ) as $name ) {
+			if ( ! delete_option( $name ) ) {
+				$complete = false;
+			}
+		}
+
+		if ( ! $complete ) {
+			return false;
 		}
 
 		delete_option( self::LEGACY_IMPORT_FIELDS );
@@ -530,9 +585,21 @@ class Migrations {
 			}
 		}
 
-		$changes = array_intersect_key( $new_options, array_flip( (array) $fields ) );
+		$changes = $this->pending_legacy_settings( $new_options, (array) $fields, $stored );
 
 		if ( $changes && ! $this->save_legacy_settings( $changes ) ) {
+			// A filter can reject individual values. Record only the fields still needing a retry.
+			$stored = SettingsStorage::get( false );
+			$retry  = [];
+			foreach ( $changes as $key => $value ) {
+				if ( ! array_key_exists( $key, $stored ) ) {
+					$retry[] = $key;
+				} elseif ( $stored[ $key ] !== $value ) {
+					$retry[ $key ] = wp_hash( (string) wp_json_encode( $stored[ $key ] ) );
+				}
+			}
+			update_option( self::LEGACY_IMPORT_FIELDS, $retry, false );
+
 			return false;
 		}
 
@@ -540,14 +607,38 @@ class Migrations {
 	}
 
 	/**
+	 * Retry only missing fields or rejected values unchanged since the last attempt.
+	 *
+	 * @param array $options Legacy settings.
+	 * @param array $fields Missing names and fingerprints of rejected values.
+	 * @param array $stored Current settings.
+	 * @return array
+	 */
+	private function pending_legacy_settings( array $options, array $fields, array $stored ): array {
+		$pending = [];
+		foreach ( $fields as $key => $value ) {
+			if ( is_int( $key ) ) {
+				if ( ! array_key_exists( $value, $stored ) ) {
+					$pending[] = $value;
+				}
+			} elseif ( array_key_exists( $key, $stored ) && wp_hash( (string) wp_json_encode( $stored[ $key ] ) ) === $value ) {
+				$pending[] = $key;
+			}
+		}
+
+		return array_intersect_key( $options, array_flip( $pending ) );
+	}
+
+	/**
 	 * Verify every copied value before removing the legacy options.
 	 *
 	 * @param array $changes Settings imported from the legacy options.
+	 * @param bool  $network Whether to update the network settings.
 	 * @return bool
 	 */
-	private function save_legacy_settings( array $changes ): bool {
-		SettingsStorage::update( $changes, [], false );
-		$stored = SettingsStorage::get( false );
+	private function save_legacy_settings( array $changes, bool $network = false ): bool {
+		SettingsStorage::update( $changes, [], $network );
+		$stored = SettingsStorage::get( $network );
 
 		foreach ( $changes as $key => $value ) {
 			if ( ! array_key_exists( $key, $stored ) || $value !== $stored[ $key ] ) {
@@ -565,15 +656,18 @@ class Migrations {
 	 * @noinspection PhpUnused
 	 */
 	protected function migrate_360(): ?bool {
-		$option         = SettingsStorage::get( false );
-		$wpforms_status = $option['wpforms_status'] ?? [];
+		foreach ( SettingsStorage::is_network_wide() ? [ false, true ] : [ false ] as $network ) {
+			$status = (array) ( SettingsStorage::get( $network )['wpforms_status'] ?? [] );
 
-		if ( empty( $wpforms_status ) ) {
-			return true;
+			// A subsite can come here long after the network settings were saved. Convert only the old statuses.
+			if ( ! array_intersect( [ 'lite', 'pro' ], $status ) ) {
+				continue;
+			}
+
+			if ( ! $this->save_legacy_settings( [ 'wpforms_status' => [ 'form' ] ], $network ) ) {
+				return false;
+			}
 		}
-
-		// Convert any WPForms status ('lite' or 'pro') to the status 'form'.
-		SettingsStorage::update( [ 'wpforms_status' => [ 'form' ] ], [], false );
 
 		return true;
 	}
@@ -599,13 +693,16 @@ class Migrations {
 	 * @noinspection PhpUnused
 	 */
 	protected function migrate_4_6_0(): ?bool {
-		$option         = SettingsStorage::get( false );
-		$cf7_status_old = (array) ( $option['cf7_status'] ?? [] );
-		$cf7_status_new = array_unique( array_merge( $cf7_status_old, [ 'live' ] ) );
+		// Every site runs this migration. The main site changes the network settings, so it happens once.
+		$networks = SettingsStorage::is_network_wide() && is_main_site() ? [ false, true ] : [ false ];
 
-		if ( $cf7_status_new !== $cf7_status_old ) {
-			// Turn on CF7 Live Form in admin by default.
-			SettingsStorage::update( [ 'cf7_status' => $cf7_status_new ], [], false );
+		foreach ( $networks as $network ) {
+			$old = (array) ( SettingsStorage::get( $network )['cf7_status'] ?? [] );
+			$new = array_unique( array_merge( $old, [ 'live' ] ) );
+
+			if ( $new !== $old && ! $this->save_legacy_settings( [ 'cf7_status' => $new ], $network ) ) {
+				return false;
+			}
 		}
 
 		return true;
@@ -629,13 +726,12 @@ class Migrations {
 	public function async_migrate_4_11_0(): void {
 		global $wpdb;
 
-		$table_name      = $wpdb->prefix . Events::TABLE_NAME;
-		$source_key_part = $this->source_index_key_part();
+		$table_name = $wpdb->prefix . Events::TABLE_NAME;
 
 		$this->add_index(
 			$table_name,
 			'idx_date_source_form',
-			'date_gmt, ' . $source_key_part . ', form_id'
+			'date_gmt, ' . $this->source_form_index_key_part()
 		);
 
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
@@ -661,10 +757,15 @@ class Migrations {
 	 * Async migration to 5.0.0.
 	 *
 	 * @return void
+	 * @throws RuntimeException When Action Scheduler needs to retry an incomplete schema change.
 	 */
 	public function async_migrate_5_0_0(): void {
 		$this->add_trusted_address_headers();
 		$this->add_events_trash_folder();
+
+		if ( ! $this->has_trash_columns() ) {
+			throw new RuntimeException( esc_html__( 'Could not add the trash columns to the hCaptcha events table.', 'hcaptcha-for-forms-and-more' ) );
+		}
 
 		$this->mark_completed();
 	}
@@ -712,6 +813,30 @@ class Migrations {
 	}
 
 	/**
+	 * Migrate to 5.7.0.
+	 *
+	 * @return bool|null
+	 * @noinspection PhpUnused
+	 */
+	protected function migrate_5_7_0(): ?bool {
+		return $this->run_async( __FUNCTION__ );
+	}
+
+	/**
+	 * Async migration to 5.7.0.
+	 *
+	 * @return void
+	 * @throws RuntimeException When Action Scheduler needs to retry an incomplete schema change.
+	 */
+	public function async_migrate_5_7_0(): void {
+		if ( ! $this->expand_events_form_id() ) {
+			throw new RuntimeException( esc_html__( 'Could not expand the form ID column of the hCaptcha events table.', 'hcaptcha-for-forms-and-more' ) );
+		}
+
+		$this->mark_completed();
+	}
+
+	/**
 	 * Run async action.
 	 *
 	 * @param string $method Method name.
@@ -741,9 +866,14 @@ class Migrations {
 			'init',
 			function () use ( $hook, $args, $group ) {
 				$transient = $group . '_' . $hook;
-				$status    = $this->create_as_action( $hook, $args, $group );
+				$previous  = (int) get_transient( $transient );
 
-				if ( self::FAILED === $status ) {
+				if ( self::COMPLETED === $previous ) {
+					return;
+				}
+
+				$status = $this->create_as_action( $hook, $args, $group );
+				if ( $previous !== $status ) {
 					set_transient( $transient, $status );
 				}
 			},
@@ -817,7 +947,7 @@ class Migrations {
 		$this->add_index(
 			$table_name,
 			'status_source_form',
-			'status, ' . $this->source_index_key_part() . ', form_id'
+			'status, ' . $this->source_form_index_key_part()
 		);
 
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
@@ -841,42 +971,61 @@ class Migrations {
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
 	private function create_as_action( string $hook, array $args, string $group ): int {
-		$actions = as_get_scheduled_actions(
-			[
-				'hook'   => $hook,
-				'args'   => $args,
-				'group'  => $group,
-				'status' => [ // All statuses except completed.
-					ActionScheduler_Store::STATUS_PENDING,
-					ActionScheduler_Store::STATUS_RUNNING,
-					ActionScheduler_Store::STATUS_FAILED,
-					ActionScheduler_Store::STATUS_CANCELED,
-				],
+		if ( as_has_scheduled_action( $hook, $args, $group ) ) {
+			return self::STARTED;
+		}
+
+		$query = compact( 'hook', 'args', 'group' );
+		$store = ActionScheduler_Store::instance();
+		$last  = $store->query_action(
+			$query + [
+				'orderby' => 'action_id',
+				'order'   => 'DESC',
 			]
 		);
 
-		if ( empty( $actions ) ) {
-			// Plan the unique action.
-			$action_id = as_enqueue_async_action( $hook, $args, $group, true );
-
-			return $action_id ? self::STARTED : self::FAILED;
+		try {
+			$status = $last ? $store->get_status( $last ) : null;
+		} catch ( \InvalidArgumentException $e ) {
+			// The queue cleaner removed the row. Recheck on the next request.
+			return self::FAILED;
 		}
 
-		// Get the last action status.
-		$last_action_id = max( array_map( 'intval', array_keys( $actions ) ) );
-		$store          = ActionScheduler::store();
-		$status         = $store ? $store->get_status( $last_action_id ) : ActionScheduler_Store::STATUS_FAILED;
+		if ( ActionScheduler_Store::STATUS_CANCELED === $status ) {
+			return self::FAILED;
+		}
 
-		$started = in_array(
-			$status,
-			[
-				ActionScheduler_Store::STATUS_PENDING,
-				ActionScheduler_Store::STATUS_RUNNING,
+		if ( ActionScheduler_Store::STATUS_FAILED === $status ) {
+			if ( $this->retry_limit_reached( $query ) ) {
+				return self::FAILED;
+			}
+
+			$action_id = as_schedule_single_action( time() + self::RETRY_DELAY, $hook, $args, $group, true );
+		} else {
+			$action_id = as_enqueue_async_action( $hook, $args, $group, true );
+		}
+
+		return $action_id ? self::STARTED : self::FAILED;
+	}
+
+	/**
+	 * Count recent failed executions without letting old failures block recovery.
+	 *
+	 * @param array $query Migration hook, arguments and group.
+	 */
+	private function retry_limit_reached( array $query ): bool {
+		$failures = as_get_scheduled_actions(
+			$query + [
+				'status'           => ActionScheduler_Store::STATUS_FAILED,
+				'modified'         => time() - DAY_IN_SECONDS,
+				'modified_compare' => '>=',
+				'per_page'         => self::MAX_DAILY_ATTEMPTS,
+				'orderby'          => 'none',
 			],
-			true
+			'ids'
 		);
 
-		return $started ? self::STARTED : self::FAILED;
+		return count( $failures ) >= self::MAX_DAILY_ATTEMPTS;
 	}
 
 	/**
@@ -994,10 +1143,9 @@ class Migrations {
 		}
 
 		$table_name        = $wpdb->prefix . Events::TABLE_NAME;
-		$source_key_part   = $this->source_index_key_part();
-		$source_form_index = $source_key_part . ', form_id';
+		$source_form_index = $this->source_form_index_key_part();
 
-		$this->replace_index( $table_name, 'source', $source_key_part );
+		$this->replace_index( $table_name, 'source', $this->source_index_key_part() );
 		$this->replace_index( $table_name, 'hcaptcha_id', $source_form_index, false );
 		$this->replace_index(
 			$table_name,
@@ -1012,6 +1160,19 @@ class Migrations {
 				'status, ' . $source_form_index
 			);
 		}
+	}
+
+	/**
+	 * Check both columns before completing the upgrade or rebuilding its indexes.
+	 *
+	 * @return bool
+	 */
+	private function has_trash_columns(): bool {
+		global $wpdb;
+
+		$table = $wpdb->prefix . Events::TABLE_NAME;
+
+		return Events::table_exists() && $this->column_exists( $table, 'status' ) && $this->column_exists( $table, 'trashed_at_gmt' );
 	}
 
 	/**
@@ -1034,12 +1195,16 @@ class Migrations {
 
 		$table_name = $wpdb->prefix . Events::TABLE_NAME;
 
-		if (
-			Events::is_retention_schema_ready() ||
-			! $this->column_exists( $table_name, 'status' ) ||
-			! $this->column_exists( $table_name, 'trashed_at_gmt' )
-		) {
+		if ( Events::is_retention_schema_ready() ) {
 			return;
+		}
+
+		// Older migrations could report success after an interrupted ALTER TABLE.
+		if ( ! $this->has_trash_columns() ) {
+			$this->add_events_trash_folder();
+			if ( ! $this->has_trash_columns() ) {
+				return;
+			}
 		}
 
 		$this->replace_index(
@@ -1050,12 +1215,83 @@ class Migrations {
 	}
 
 	/**
+	 * Expand the original 20-character form ID column without shrinking customized schemas.
+	 *
+	 * @return bool Whether the table does not need this change anymore.
+	 */
+	private function expand_events_form_id(): bool {
+		global $wpdb;
+
+		Events::create_table( true );
+
+		$table_name = $wpdb->prefix . Events::TABLE_NAME;
+
+		if ( ! Events::table_exists() || $this->is_form_id_expanded( $table_name ) ) {
+			return true;
+		}
+
+		$source_form_index = $this->source_form_index_key_part();
+		$changes           = [ 'MODIFY COLUMN form_id VARCHAR(' . Events::FORM_ID_LENGTH . ') NOT NULL' ];
+		$indexes           = [
+			'hcaptcha_id'          => $source_form_index,
+			'idx_date_source_form' => 'date_gmt, ' . $source_form_index,
+			'status_source_form'   => 'status, ' . $source_form_index,
+		];
+
+		// Indexes of the whole column would grow with it. One statement rebuilds the table only once.
+		foreach ( $indexes as $index_name => $key_part ) {
+			if ( $this->index_exists( $table_name, $index_name ) ) {
+				$changes[] = "DROP INDEX $index_name";
+				$changes[] = "ADD INDEX $index_name ( $key_part )";
+			}
+		}
+
+		$changes = implode( ', ', $changes );
+
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.NoCaching
+		// phpcs:disable PluginCheck.Security.DirectDB.UnescapedDBParameter
+		$wpdb->query( "ALTER TABLE $table_name $changes" );
+		// phpcs:enable PluginCheck.Security.DirectDB.UnescapedDBParameter
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.NoCaching
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange
+
+		return $this->is_form_id_expanded( $table_name );
+	}
+
+	/**
+	 * Whether the form ID column is long enough or has a customized type.
+	 *
+	 * @param string $table_name Table name.
+	 *
+	 * @return bool
+	 */
+	private function is_form_id_expanded( string $table_name ): bool {
+		global $wpdb;
+
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$type = (string) $wpdb->get_var( "SHOW COLUMNS FROM $table_name WHERE Field = 'form_id'", 1 );
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+
+		return ! preg_match( '/^varchar\((\d+)\)$/i', $type, $matches ) || (int) $matches[1] >= Events::FORM_ID_LENGTH;
+	}
+
+	/**
 	 * Get the source index key part.
 	 *
 	 * @return string
 	 */
 	private function source_index_key_part(): string {
 		return 'source(' . Events::SOURCE_INDEX_LENGTH . ')';
+	}
+
+	/**
+	 * Get the key part of the indexes by source and form ID.
+	 *
+	 * @return string
+	 */
+	private function source_form_index_key_part(): string {
+		return $this->source_index_key_part() . ', form_id(' . Events::FORM_ID_INDEX_LENGTH . ')';
 	}
 
 	/**

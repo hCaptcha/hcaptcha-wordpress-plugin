@@ -126,17 +126,22 @@ class PluginDependencyManager {
 	): array {
 		$roots          = $this->normalize_plugins( $roots );
 		$active_plugins = $this->normalize_plugins( $active_plugins );
-		$depths         = $this->get_dependency_depths( $roots );
-		$candidates     = $include_roots ? array_keys( $depths ) : array_diff( array_keys( $depths ), $roots );
-		$candidates     = array_values( array_diff( $candidates, $active_plugins ) );
-		$items          = [];
+
+		// A base edition can be both an alternative root and required by Pro.
+		if ( ! $include_roots ) {
+			$roots = array_merge( [], ...array_map( [ $this, 'get_dependencies' ], $roots ) );
+		}
+
+		$depths     = $this->get_dependency_depths( $roots );
+		$candidates = array_diff( array_keys( $depths ), $active_plugins );
+		$items      = [];
 
 		foreach ( $candidates as $plugin ) {
 			$depth   = $depths[ $plugin ] ?? 0;
 			$items[] = [
 				'plugin' => $plugin,
 				'name'   => $this->get_plugin_name( $plugin ),
-				'depth'  => $include_roots ? $depth : max( 0, $depth - 1 ),
+				'depth'  => $depth,
 			];
 		}
 

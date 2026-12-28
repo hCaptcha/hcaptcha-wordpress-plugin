@@ -65,15 +65,17 @@ abstract class Base {
 	 * 'Before template part' action.
 	 * Start the output buffer before the template part.
 	 *
-	 * @param string $template_name Template name.
-	 * @param string $template_path Template path.
-	 * @param string $located       Located.
-	 * @param array  $template_args Arguments.
+	 * @param string|mixed $template_name Template name.
+	 * @param string       $template_path Template path.
+	 * @param string       $located       Located.
+	 * @param array        $template_args Arguments.
 	 *
 	 * @return void
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function before_template_part( string $template_name, string $template_path, string $located, array $template_args ): void {
+	public function before_template_part( $template_name, string $template_path, string $located, array $template_args ): void {
+		$template_name = is_scalar( $template_name ) ? (string) $template_name : '';
+
 		if ( static::WC_TEMPLATE_NAME !== $template_name ) {
 			return;
 		}

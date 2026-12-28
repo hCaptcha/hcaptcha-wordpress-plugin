@@ -162,7 +162,7 @@ class SubscribeTest extends HCaptchaWPTestCase {
 		$args     = [
 			'id' => [
 				'source'  => [ 'wpdiscuz/class.WpdiscuzCore.php' ],
-				'form_id' => 0,
+				'form_id' => 'subscribe_0',
 			],
 		];
 		$expected = $this->get_hcap_form( $args );
@@ -323,7 +323,7 @@ class SubscribeTest extends HCaptchaWPTestCase {
 		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
 			[
 				'source'  => [ 'wpdiscuz/class.WpdiscuzCore.php' ],
-				'form_id' => 5,
+				'form_id' => 'subscribe_5',
 			]
 		);
 	}
@@ -350,7 +350,7 @@ class SubscribeTest extends HCaptchaWPTestCase {
 		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
 			[
 				'source'  => [ 'wpdiscuz/class.WpdiscuzCore.php' ],
-				'form_id' => $widget_post_id,
+				'form_id' => 'subscribe_' . $widget_post_id,
 			]
 		);
 
@@ -378,7 +378,7 @@ class SubscribeTest extends HCaptchaWPTestCase {
 		add_filter(
 			'hcap_protect_form',
 			static function ( $protect, $source, $form_id ) {
-				return [ 'wpdiscuz/class.WpdiscuzCore.php' ] === $source && 1 === $form_id ? false : $protect;
+				return [ 'wpdiscuz/class.WpdiscuzCore.php' ] === $source && 'subscribe_1' === $form_id ? false : $protect;
 			},
 			PHP_INT_MAX,
 			3
@@ -403,7 +403,7 @@ class SubscribeTest extends HCaptchaWPTestCase {
 		self::assertSame(
 			[
 				'source'  => [ 'wpdiscuz/class.WpdiscuzCore.php' ],
-				'form_id' => $expected_post_id,
+				'form_id' => 'subscribe_' . $expected_post_id,
 			],
 			$expected_id
 		);

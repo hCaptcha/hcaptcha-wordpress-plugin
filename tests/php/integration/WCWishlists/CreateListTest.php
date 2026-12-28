@@ -48,9 +48,10 @@ class CreateListTest extends HCaptchaPluginWPTestCase {
 	 * Test before_wrapper() and after_wrapper().
 	 */
 	public function test_wrapper(): void {
-		$row      = '<p class="form-row">';
+		$start    = '<form><input type="hidden" name="wlaction" value="create-list" />';
+		$row      = '<p class="form-row"><input type="submit" name="update_wishlist"></p></form>';
 		$expected =
-			"\n" .
+			$start . "\n" .
 			$this->get_hcap_form(
 				[
 					'action' => 'hcaptcha_wc_create_wishlists_action',
@@ -70,7 +71,7 @@ class CreateListTest extends HCaptchaPluginWPTestCase {
 
 		$subject->before_wrapper();
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
-		echo $row;
+		echo $start . $row;
 		$subject->after_wrapper();
 
 		$output = (string) ob_get_clean();
@@ -78,6 +79,25 @@ class CreateListTest extends HCaptchaPluginWPTestCase {
 		self::assertSame( $expected, $output );
 		self::assertStringContainsString( 'name="hcap_hp_test"', $output );
 		self::assertStringContainsString( 'name="hcap_hp_sig"', $output );
+	}
+
+	/**
+	 * Edit and search wrappers must not schedule an unused SDK.
+	 */
+	public function test_other_wrappers(): void {
+		$subject = new CreateList();
+		$markup  = '<form><input name="wlaction" value="edit-list"><p class="form-row"><input type="submit"></p></form>' .
+			'<form><input type="search"></form>';
+
+		hcaptcha()->form_shown = false;
+		ob_start();
+		$subject->before_wrapper();
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static test fixture.
+		echo $markup;
+		$subject->after_wrapper();
+
+		self::assertSame( $markup, ob_get_clean() );
+		self::assertFalse( hcaptcha()->form_shown );
 	}
 
 	/**
@@ -161,5 +181,15 @@ class CreateListTest extends HCaptchaPluginWPTestCase {
 
 		self::assertFalse( ( new CreateList() )->verify( true ) );
 		self::assertSame( 'Anti-spam check failed.', wc_get_notices( 'error' )[0]['notice'] );
+	}
+
+	/** Anonymous visitors must use the protected form even with autocreation enabled. */
+	public function test_guest_wishlist_creation(): void {
+		update_option( 'wc_wishlist_autocreate', 'yes' );
+		new CreateList();
+
+		self::assertSame( 'no', get_option( 'wc_wishlist_autocreate', 'yes' ) );
+		wp_set_current_user( self::factory()->user->create() );
+		self::assertSame( 'yes', get_option( 'wc_wishlist_autocreate' ) );
 	}
 }

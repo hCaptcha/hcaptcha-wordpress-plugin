@@ -22,7 +22,10 @@ if ( dashboard && window.wp?.apiFetch ) {
 		wrapper.className = 'hcaptcha-givewp-donor-dashboard';
 		wrapper.innerHTML = HCaptchaGiveWPDonorDashboard.widget;
 		form.querySelector( '.give-donor-dashboard__auth-modal-row' )?.before( wrapper );
-		window.hCaptchaBindEvents?.();
+		const widget = wrapper.querySelector( '.h-captcha:not(h-captcha):not(.hcaptcha-widget-id)' );
+		if ( widget && widget.isConnected ) {
+			window.hCaptchaBindEvents?.( widget );
+		}
 	};
 
 	new MutationObserver( mount ).observe( dashboard, { childList: true, subtree: true } );

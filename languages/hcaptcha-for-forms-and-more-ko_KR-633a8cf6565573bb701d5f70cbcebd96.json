@@ -1,0 +1,21 @@
+{
+    "translation-revision-date": "2026-12-21T20:27:45+02:00",
+    "generator": "WP-CLI\/2.12.0",
+    "source": "assets\/js\/migration-wizard.js",
+    "domain": "messages",
+    "locale_data": {
+        "messages": {
+            "": {
+                "domain": "messages",
+                "lang": "ko_KR",
+                "plural-forms": "nplurals=1; plural=0;"
+            },
+            "We found existing CAPTCHA protection on %d surface.": [
+                "\ud56d\ubaa9 %d\uac1c\uc5d0\uc11c \uae30\uc874 CAPTCHA \ubcf4\ud638 \uae30\ub2a5\uc744 \ucc3e\uc558\uc2b5\ub2c8\ub2e4."
+            ],
+            "%d surface can be migrated to hCaptcha.": [
+                "\ud56d\ubaa9 %d\uac1c\ub97c hCaptcha\ub85c \uc774\uc804\ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4."
+            ]
+        }
+    }
+}

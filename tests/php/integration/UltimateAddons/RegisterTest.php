@@ -74,6 +74,8 @@ class RegisterTest extends HCaptchaPluginWPTestCase {
 	 * @noinspection PhpParamsInspection
 	 */
 	public function test_render(): void {
+		$this->open_page_with_references();
+
 		$form = '<form>some HTML<div class="uael-reg-form-submit something"><button type="submit">Register</button></div></form>';
 
 		$subject = new Register();
@@ -111,9 +113,8 @@ class RegisterTest extends HCaptchaPluginWPTestCase {
 			'</div>' .
 			'</div>';
 
-		$pattern     = '/(<div class="uael-reg-form-submit)/';
-		$replacement = $hcap_wrap . "\n$1";
-		$expected    = preg_replace( $pattern, $replacement, $form );
+		$search   = '<div class="uael-reg-form-submit';
+		$expected = str_replace( $search, $hcap_wrap . "\n" . $search, $form );
 
 		ob_start();
 		$subject->before_render( $element );

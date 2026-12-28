@@ -112,6 +112,8 @@ class LoginTest extends HCaptchaPluginWPTestCase {
 	 * @return void
 	 */
 	public function test_honeypot_for_component( string $component, string $source ): void {
+		$this->open_page_with_references();
+
 		hcaptcha()->settings()->set( $component . '_status', [ 'login' ] );
 		add_filter( 'hcap_login_limit_exceeded', '__return_true' );
 
@@ -131,6 +133,7 @@ class LoginTest extends HCaptchaPluginWPTestCase {
 		self::assertStringContainsString( 'value="' . esc_attr( $id ) . '"', $output );
 		self::assertStringContainsString( 'name="hcap_hp_test"', $output );
 		self::assertStringContainsString( 'name="hcap_hp_sig"', $output );
+		self::assertStringContainsString( wp_referer_field( false ), $output );
 	}
 
 	/**

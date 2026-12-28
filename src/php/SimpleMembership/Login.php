@@ -55,7 +55,7 @@ class Login extends LoginBase {
 		}
 
 		$this->native_failure_counted = true;
-		$this->login_failed( '' );
+		$this->login_failed( $this->member_identity() );
 	}
 
 	/**
@@ -68,7 +68,15 @@ class Login extends LoginBase {
 			return;
 		}
 
-		$this->login_attempts->reset( $this->ip, $this->login_attempts_reset_token );
+		$this->login_attempts->reset_for_login( $this->ip, $this->login_attempts_reset_token, $this->member_identity() );
+	}
+
+	/** Keep native member names separate from WordPress accounts. */
+	private function member_identity(): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Called by the native authentication hooks.
+		$name = is_string( $_POST['swpm_user_name'] ?? null ) ? sanitize_text_field( wp_unslash( $_POST['swpm_user_name'] ) ) : '';
+
+		return '' === $name ? '' : 'swpm:' . $name;
 	}
 
 	/**
@@ -135,11 +143,8 @@ class Login extends LoginBase {
 
 		$signatures = (string) ob_get_clean();
 
-		$pattern     = '/(<div class="swpm-login-submit")/';
-		$replacement = $hcaptcha . $signatures . "\n$1";
-
 		// Insert hCaptcha.
-		return (string) preg_replace( $pattern, $replacement, $output );
+		return HCaptcha::insert_before( '/<div class="swpm-login-submit"/', $hcaptcha . $signatures . "\n", (string) $output );
 	}
 
 	/**

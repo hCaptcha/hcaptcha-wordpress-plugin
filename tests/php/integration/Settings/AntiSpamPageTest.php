@@ -13,6 +13,7 @@
 namespace HCaptcha\Tests\Integration\Settings;
 
 use HCaptcha\Admin\MaxMindDb;
+use HCaptcha\AntiSpam\DisposableEmail;
 use HCaptcha\Settings\AntiSpamPage;
 use HCaptcha\Settings\PluginSettingsBase;
 use HCaptcha\Settings\SettingsTransfer;
@@ -32,6 +33,7 @@ class AntiSpamPageTest extends HCaptchaWPTestCase {
 	 * @return void
 	 */
 	public function test_maxmind_key_is_not_printed_and_blank_keeps_it(): void {
+		wp_set_current_user( $this->factory()->user->create( [ 'role' => 'administrator' ] ) );
 		update_option( PluginSettingsBase::OPTION_NAME, [ 'maxmind_key' => 'saved-maxmind-license' ] );
 		hcaptcha()->init_hooks();
 
@@ -76,11 +78,45 @@ class AntiSpamPageTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Imports outside the Anti-spam tab synchronize blocklist updates once per change.
+	 */
+	public function test_import_syncs_disposable_email(): void {
+		wp_set_current_user( $this->factory()->user->create( [ 'role' => 'administrator' ] ) );
+		update_option( PluginSettingsBase::OPTION_NAME, [ 'disposable_email' => [ 'on' ] ] );
+		hcaptcha()->init_hooks();
+
+		$loaded   = $this->get_protected_property( hcaptcha(), 'loaded_classes' );
+		$original = $loaded;
+		$email    = Mockery::mock( DisposableEmail::class );
+		$email->shouldReceive( 'deactivate' )->once()->ordered();
+		$email->shouldReceive( 'activate' )->once()->ordered();
+
+		$loaded[ DisposableEmail::class ] = $email;
+		$this->set_protected_property( hcaptcha(), 'loaded_classes', $loaded );
+
+		try {
+			$transfer                                = new SettingsTransfer();
+			$payload                                 = $transfer->build_export_payload();
+			$payload['settings']['disposable_email'] = [];
+			self::assertNull( $transfer->apply_import_payload( $payload, false, true ) );
+			self::assertNull( $transfer->apply_import_payload( $payload ) );
+			self::assertEmpty( get_option( PluginSettingsBase::OPTION_NAME )['disposable_email'] );
+
+			$payload['settings']['disposable_email'] = [ 'on' ];
+			self::assertNull( $transfer->apply_import_payload( $payload ) );
+			self::assertSame( [ 'on' ], get_option( PluginSettingsBase::OPTION_NAME )['disposable_email'] );
+		} finally {
+			$this->set_protected_property( hcaptcha(), 'loaded_classes', $original );
+		}
+	}
+
+	/**
 	 * An import that changes the MaxMind key loads or stops the database as the Anti-spam tab does.
 	 *
 	 * @return void
 	 */
 	public function test_import_changing_maxmind_key_syncs_database(): void {
+		wp_set_current_user( $this->factory()->user->create( [ 'role' => 'administrator' ] ) );
 		update_option( PluginSettingsBase::OPTION_NAME, [ 'maxmind_key' => '' ] );
 		hcaptcha()->init_hooks();
 
@@ -102,11 +138,19 @@ class AntiSpamPageTest extends HCaptchaWPTestCase {
 			$payload['keys'] = [ 'maxmind_key' => 'imported-maxmind-license' ];
 
 			self::assertNull( $transfer->apply_import_payload( $payload, true ) );
+			self::assertSame( 'imported-maxmind-license', get_option( PluginSettingsBase::OPTION_NAME )['maxmind_key'] );
 
 			$payload['keys']     = [ 'maxmind_key' => '' ];
 			$payload['settings'] = array_merge( $payload['settings'], [ 'theme' => 'dark' ] );
 
+			// The admin form's removal flag cannot override the import opt-in.
+			$payload['settings']['maxmind_key__remove'] = '1';
+			self::assertNull( $transfer->apply_import_payload( $payload, false ) );
+			self::assertSame( 'imported-maxmind-license', get_option( PluginSettingsBase::OPTION_NAME )['maxmind_key'] );
+			unset( $payload['settings']['maxmind_key__remove'] );
+
 			self::assertNull( $transfer->apply_import_payload( $payload, true ) );
+			self::assertSame( '', get_option( PluginSettingsBase::OPTION_NAME )['maxmind_key'] );
 		} finally {
 			$this->set_protected_property( hcaptcha(), 'loaded_classes', $original );
 		}

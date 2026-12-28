@@ -513,38 +513,27 @@ class LostPasswordTest extends HCaptchaWPTestCase {
 	}
 
 	/**
-	 * Native recovery checks the resolved account email before sending a reset link.
+	 * The email policy does not stop the owner of an account with a disposable address.
 	 *
-	 * @param bool $blocked Whether the account email is disposable.
+	 * @param string $field User field to submit.
 	 *
 	 * @return void
-	 * @dataProvider dp_recipient_email_policy
+	 * @dataProvider dp_test_recovery_without_email_policy
 	 */
-	public function test_native_recovery_checks_resolved_email( bool $blocked ): void {
-		$email   = $blocked ? 'recipient@blocked.test' : 'recipient@allowed.test';
-		$user_id = $this->factory()->user->create( [ 'user_email' => $email ] );
+	public function test_recovery_without_email_policy( string $field ): void {
+		$user_id = $this->factory()->user->create( [ 'user_email' => 'recipient@blocked.test' ] );
 		$user    = get_userdata( $user_id );
 		$mailed  = false;
-		$checked = [];
 
 		wp_set_current_user( 0 );
 		$this->prepare_lost_password_request();
 		$this->prepare_verify_post( 'hcaptcha_wp_lost_password_nonce', 'hcaptcha_wp_lost_password' );
 		$this->prepare_widget_id();
 		hcaptcha()->settings()->set( 'disposable_email', [ 'on' ] );
-		$_POST['user_login'] = $user->user_login;
-		$_POST['email']      = 'forged@allowed.test';
+		$_POST['user_login'] = $user->$field;
+		$_POST['email']      = $user->user_email;
 
-		add_filter(
-			'hcap_is_disposable_email',
-			static function ( $disposable, string $address ) use ( &$checked ): bool {
-				$checked[] = $address;
-
-				return 'recipient@blocked.test' === $address;
-			},
-			10,
-			2
-		);
+		add_filter( 'hcap_is_disposable_email', '__return_true' );
 		add_filter(
 			'pre_wp_mail',
 			static function () use ( &$mailed ): bool {
@@ -560,7 +549,7 @@ class LostPasswordTest extends HCaptchaWPTestCase {
 
 		try {
 			new LostPassword();
-			$result = retrieve_password( $user->user_login );
+			$result = retrieve_password( $user->$field );
 		} finally {
 			if ( $remote_addr_exists ) {
 				$_SERVER['REMOTE_ADDR'] = $remote_addr;
@@ -569,28 +558,20 @@ class LostPasswordTest extends HCaptchaWPTestCase {
 			}
 		}
 
-		if ( $blocked ) {
-			$this->assertWPError( $result );
-			self::assertSame( 'Please use a permanent email address.', $result->get_error_message( 'disposable-email' ) );
-			self::assertFalse( $mailed );
-			self::assertSame( '', get_userdata( $user_id )->user_activation_key );
-		} else {
-			self::assertTrue( $result );
-			self::assertTrue( $mailed );
-		}
-
-		self::assertSame( [ $email ], $checked );
+		self::assertTrue( $result );
+		self::assertTrue( $mailed );
+		self::assertNotSame( '', get_userdata( $user_id )->user_activation_key );
 	}
 
 	/**
-	 * Provide native recipient policy outcomes.
+	 * Data provider for test_recovery_without_email_policy().
 	 *
 	 * @return array
 	 */
-	public function dp_recipient_email_policy(): array {
+	public function dp_test_recovery_without_email_policy(): array {
 		return [
-			'blocked recipient' => [ true ],
-			'allowed recipient' => [ false ],
+			'by username' => [ 'user_login' ],
+			'by email'    => [ 'user_email' ],
 		];
 	}
 

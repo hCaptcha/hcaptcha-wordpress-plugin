@@ -14,6 +14,7 @@ use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Helpers\Utils;
+use HCaptcha\WC\AddPaymentMethod;
 use HCaptcha\WC\Checkout;
 use WC_Order;
 
@@ -41,6 +42,16 @@ class Button {
 	 * Nonce name.
 	 */
 	private const NONCE = 'hcaptcha_woocommerce_paypal_payments_nonce';
+
+	/**
+	 * Gateway of the card fields.
+	 */
+	private const CARD_GATEWAY = 'ppcp-credit-card-gateway';
+
+	/**
+	 * Scripts that save a payment method to the account or to a subscription.
+	 */
+	private const SAVING_HANDLES = [ 'ppcp-add-payment-method', 'wc-ppcp-sdk-v6-add-payment-method' ];
 
 	/**
 	 * The hCaptcha was added.
@@ -71,17 +82,118 @@ class Button {
 	private function init_hooks(): void {
 		add_action( 'ppcp_start_button_wrapper_ppcp_gateway', [ $this, 'add_captcha' ] );
 		add_action( 'woocommerce_paypal_payments_minicart_button_render', [ $this, 'add_captcha' ] );
+		add_filter( 'woocommerce_paypal_payments_single_product_renderer_hook', [ $this, 'watch_button_hook' ], PHP_INT_MAX );
+		add_filter( 'woocommerce_paypal_payments_proceed_to_checkout_button_renderer_hook', [ $this, 'watch_button_hook' ], PHP_INT_MAX );
+		add_filter( 'woocommerce_paypal_payments_mini_cart_button_renderer_hook', [ $this, 'watch_button_hook' ], PHP_INT_MAX );
+		add_filter( 'woocommerce_paypal_payments_checkout_button_renderer_hook', [ $this, 'watch_checkout_hook' ], PHP_INT_MAX );
+		add_filter( 'render_block_woocommerce-paypal-payments/mini-cart-smart-buttons', [ $this, 'sdk_buttons' ] );
 		add_filter( 'render_block_woocommerce/cart-express-payment-block', [ $this, 'add_block_captcha' ] );
 		add_filter( 'render_block_woocommerce/checkout-express-payment-block', [ $this, 'add_checkout_block_captcha' ] );
+		add_filter( 'render_block_woocommerce/cart', [ $this, 'restored_express_block' ] );
+		add_filter( 'render_block_woocommerce/checkout', [ $this, 'restored_express_block' ] );
 		add_filter( 'hcap_form_args', [ $this, 'require_checkout_challenge' ] );
+		add_action( 'woocommerce_add_payment_method_form_bottom', [ $this, 'add_account_captcha' ], 9 );
+		add_action( 'woocommerce_subscriptions_change_payment_before_submit', [ $this, 'add_subscription_captcha' ] );
 
 		add_action( 'wc_ajax_ppc-create-order', [ $this, 'verify' ], 0 );
+		add_action( 'wc_ajax_ppc-create-setup-token', [ $this, 'verify_saving' ], 0 );
 
 		add_action( 'wp_enqueue_scripts', [ $this, 'enqueue_early_scripts' ], 0 );
 		add_action( 'wp_head', [ $this, 'print_inline_styles' ], 20 );
 		add_filter( 'hcap_print_hcaptcha_scripts', [ $this, 'print_hcaptcha_scripts' ], 0 );
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
 		add_filter( 'script_loader_tag', [ $this, 'add_type_module' ], 10, 3 );
+	}
+
+	/**
+	 * SDK v6 prints its containers directly on the merchant's configured hooks.
+	 *
+	 * @param string|mixed $hook WooCommerce action selected by PayPal Payments.
+	 *
+	 * @return string
+	 */
+	public function watch_button_hook( $hook ): string {
+		$hook = (string) $hook;
+
+		if ( '' !== $hook ) {
+			add_action( $hook, [ $this, 'start_buttons' ], 0 );
+			add_action( $hook, [ $this, 'end_buttons' ], PHP_INT_MAX );
+		}
+
+		return $hook;
+	}
+
+	/**
+	 * Watch the button hook of the classic checkout.
+	 *
+	 * @param string|mixed $hook WooCommerce action selected by PayPal Payments.
+	 *
+	 * @return string
+	 */
+	public function watch_checkout_hook( $hook ): string {
+		$hook = $this->watch_button_hook( (string) $hook );
+
+		if ( '' !== $hook ) {
+			add_action( $hook, [ $this, 'add_card_captcha' ], PHP_INT_MAX );
+		}
+
+		return $hook;
+	}
+
+	/**
+	 * SDK v6 prints no button area at the checkout when PayPal accepts only cards there.
+	 *
+	 * @return void
+	 */
+	public function add_card_captcha(): void {
+		if ( ! $this->captcha_added && $this->has_card_gateway() ) {
+			$this->add_captcha();
+		}
+	}
+
+	/**
+	 * Whether the current form offers the card fields of PayPal.
+	 *
+	 * @return bool
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	private function has_card_gateway(): bool {
+		return isset( WC()->payment_gateways()->get_available_payment_gateways()[ self::CARD_GATEWAY ] );
+	}
+
+	/** Capture the configured button area. */
+	public function start_buttons(): void {
+		ob_start();
+	}
+
+	/** Preserve the original output when the cart is empty or the button is ineligible. */
+	public function end_buttons(): void {
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Native template and generated widget.
+		echo $this->sdk_buttons( (string) ob_get_clean() );
+	}
+
+	/**
+	 * Keep the field outside the mount point replaced by the SDK.
+	 *
+	 * @param string|mixed $content Button markup.
+	 *
+	 * @return string
+	 */
+	public function sdk_buttons( $content ): string {
+		$content = (string) $content;
+		$target  = strpos( $content, '<div id="ppc-button-ppcp-gateway-v6">' );
+		if ( false === $target ) {
+			$target = strpos( $content, '<span id="ppc-button-minicart-v6">' );
+		}
+
+		if ( false === $target || false !== strpos( $content, self::NONCE ) ) {
+			return $content;
+		}
+
+		ob_start();
+		$this->add_captcha();
+
+		return substr_replace( $content, (string) ob_get_clean(), $target, 0 );
 	}
 
 	/**
@@ -118,6 +230,38 @@ class Button {
 	}
 
 	/**
+	 * Add captcha to the form that adds a payment method to the account.
+	 *
+	 * @return void
+	 */
+	public function add_account_captcha(): void {
+		// The Add Payment Method integration has its own widget in this form.
+		if ( $this->is_saving_page() && ! hcaptcha()->settings()->is( 'woocommerce_status', 'add_payment_method' ) ) {
+			$this->add_captcha();
+		}
+	}
+
+	/**
+	 * Add captcha to the form that changes the card of a subscription.
+	 *
+	 * @return void
+	 */
+	public function add_subscription_captcha(): void {
+		if ( $this->is_saving_page() && $this->has_card_gateway() ) {
+			$this->add_captcha();
+		}
+	}
+
+	/**
+	 * Whether PayPal saves a payment method on the current page without an order.
+	 *
+	 * @return bool
+	 */
+	private function is_saving_page(): bool {
+		return (bool) array_filter( self::SAVING_HANDLES, 'wp_script_is' );
+	}
+
+	/**
 	 * Suppress the native challenge only inside a verified create-order action.
 	 *
 	 * @param mixed $settings reCAPTCHA settings.
@@ -130,6 +274,31 @@ class Button {
 		}
 
 		return $settings;
+	}
+
+	/**
+	 * Old saved blocks have their empty children restored without render_block filters.
+	 *
+	 * @param mixed $content Cart or checkout HTML.
+	 *
+	 * @return string
+	 */
+	public function restored_express_block( $content ): string {
+		$content = (string) $content;
+		if ( $this->captcha_added ) {
+			return $content;
+		}
+
+		return preg_replace_callback(
+			'~<div\b[^>]*\sdata-block-name="woocommerce/(cart|checkout)-express-payment-block"[^>]*>\s*</div>~',
+			function ( array $matches ): string {
+				return 'checkout' === $matches[1]
+					? $this->add_checkout_block_captcha( $matches[0] )
+					: $this->add_block_captcha( $matches[0] );
+			},
+			$content,
+			1
+		) ?? $content;
 	}
 
 	/**
@@ -187,11 +356,13 @@ class Button {
 	/**
 	 * Keep the shared checkout challenge available to the unbound PayPal handler.
 	 *
-	 * @param array $args Form arguments.
+	 * @param array|mixed $args Form arguments.
 	 *
 	 * @return array
 	 */
-	public function require_checkout_challenge( array $args ): array {
+	public function require_checkout_challenge( $args ): array {
+		$args = (array) $args;
+
 		$id = $args['id'] ?? [];
 
 		if (
@@ -230,6 +401,61 @@ class Button {
 		}
 
 		wp_send_json_error( [ 'message' => $error_message ], 400 );
+	}
+
+	/**
+	 * Verify the request that starts saving of a payment method.
+	 *
+	 * The browser then sends the card directly to PayPal, so this is the last request that can be verified here.
+	 *
+	 * @return void
+	 */
+	public function verify_saving(): void {
+		$data = Utils::json_decode_arr( (string) file_get_contents( 'php://input' ) );
+
+		[ $nonce, $action, $expected_id ] = $this->get_saving_form( $data );
+
+		$error_message = API::verify_post_data( $nonce, $action, $data, $expected_id );
+
+		if ( null === $error_message ) {
+			if ( Checkout::NONCE === $nonce ) {
+				Checkout::keep_proof( $data );
+			}
+
+			return;
+		}
+
+		wp_send_json_error( [ 'message' => $error_message ], 400 );
+	}
+
+	/**
+	 * Select the form whose widget verifies saving of a payment method.
+	 *
+	 * The request does not name its page, so the script sends the nonce field of the form.
+	 *
+	 * @param array $data Native JSON request.
+	 *
+	 * @return array{0: string, 1: string, 2: array} Nonce name, nonce action, and expected widget id.
+	 */
+	private function get_saving_form( array $data ): array {
+		$settings = hcaptcha()->settings();
+
+		if ( isset( $data[ Checkout::NONCE ] ) && $settings->is( 'woocommerce_status', 'checkout' ) ) {
+			return [ Checkout::NONCE, Checkout::ACTION, [] ];
+		}
+
+		if ( isset( $data[ AddPaymentMethod::NONCE ] ) && $settings->is( 'woocommerce_status', 'add_payment_method' ) ) {
+			return [
+				AddPaymentMethod::NONCE,
+				AddPaymentMethod::ACTION,
+				[
+					'source'  => HCaptcha::get_class_source( AddPaymentMethod::class ),
+					'form_id' => 'add_payment_method',
+				],
+			];
+		}
+
+		return [ self::NONCE, self::ACTION, [] ];
 	}
 
 	/**
@@ -382,7 +608,7 @@ class Button {
 	 * @return bool
 	 */
 	public function print_hcaptcha_scripts( $status ): bool {
-		return wp_script_is( 'ppcp-smart-button' ) ? true : $status;
+		return $status || wp_script_is( 'ppcp-smart-button' ) || wp_script_is( 'wc-ppcp-sdk-v6-boot' ) || $this->is_saving_page();
 	}
 
 	/**
@@ -394,7 +620,9 @@ class Button {
 		if (
 			! $this->captcha_added &&
 			! wp_script_is( 'ppcp-smart-button' ) &&
-			! wp_script_is( 'ppcp-checkout-block' )
+			! wp_script_is( 'wc-ppcp-sdk-v6-boot' ) &&
+			! wp_script_is( 'ppcp-checkout-block' ) &&
+			! $this->is_saving_page()
 		) {
 			return;
 		}
@@ -402,7 +630,9 @@ class Button {
 		$min          = hcap_min_suffix();
 		$dependencies = [ 'hcaptcha' ];
 
-		foreach ( [ 'ppcp-smart-button', 'ppcp-checkout-block' ] as $handle ) {
+		$handles = wp_script_is( 'wc-ppcp-sdk-v6-boot' ) ? [ 'wc-ppcp-sdk-v6-boot' ] : [ 'ppcp-smart-button', 'ppcp-checkout-block' ];
+
+		foreach ( $handles as $handle ) {
 			if ( wp_script_is( $handle, 'registered' ) || wp_script_is( $handle ) ) {
 				$dependencies[] = $handle;
 			}

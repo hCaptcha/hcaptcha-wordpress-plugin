@@ -13,6 +13,7 @@ namespace HCaptcha\Forminator;
 use Forminator_CForm_Front;
 use Forminator_Front_Action;
 use Forminator_Render_Form;
+use HCaptcha\AntiSpam\DisposableEmail;
 use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
@@ -78,16 +79,31 @@ class Form {
 		add_filter( 'forminator_render_button_markup', [ $this, 'add_hcaptcha' ] );
 		add_filter( 'forminator_pagination_submit_markup', [ $this, 'add_hcaptcha' ] );
 		add_filter( 'forminator_cform_form_is_submittable', [ $this, 'verify' ], 10, 3 );
+		add_filter( 'forminator_custom_form_submit_errors', [ $this, 'check_email_fields' ], 10, 3 );
+		add_action( 'wp_ajax_nopriv_forminator_multiple_file_upload', [ $this, 'verify_upload' ], 0 );
+		add_action( 'wp_ajax_forminator_multiple_file_upload', [ $this, 'verify_upload' ], 0 );
 
 		add_filter( 'hcap_print_hcaptcha_scripts', [ $this, 'print_hcaptcha_scripts' ], 0 );
 
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
 		add_action( 'admin_enqueue_scripts', [ $this, 'admin_enqueue_scripts' ] );
 
+		add_filter( 'forminator_data', [ $this, 'filter_editor_data' ] );
+		add_filter( 'forminator_cform_render_fields', [ $this, 'filter_captcha_wrappers' ] );
 		add_filter( 'forminator_field_markup', [ $this, 'replace_hcaptcha_field' ], 10, 3 );
 		add_filter( 'forminator_prepared_data', [ $this, 'remove_other_captcha_fields' ], 10, 2 );
 
 		add_action( 'wp_head', [ $this, 'print_inline_styles' ] );
+	}
+
+	/** Require an independent proof for the temporary upload request. */
+	public function verify_upload(): void {
+		$form_id = absint( Request::filter_input( INPUT_POST, 'form_id' ) );
+		$error   = API::verify_upload( self::NONCE, self::ACTION, $this->get_expected_id( $form_id ) );
+
+		if ( null !== $error ) {
+			wp_send_json_error( [ 'message' => $error ] );
+		}
 	}
 
 	/**
@@ -118,6 +134,15 @@ class Form {
 	public function add_hcaptcha( $html ) {
 		if ( ! $this->form_id || $this->has_hcaptcha_field ) {
 			return $html;
+		}
+
+		// Forminator filters the PayPal row separately and may hide the entire normal submit row.
+		if ( false !== strpos( (string) $html, 'forminator-paypal-row' ) ) {
+			return $html;
+		}
+
+		if ( false !== strpos( (string) $html, 'forminator-row-last' ) ) {
+			return $this->get_hcaptcha() . $html;
 		}
 
 		return str_replace( '<button ', $this->get_hcaptcha() . '<button ', (string) $html );
@@ -205,6 +230,23 @@ class Form {
 	}
 
 	/**
+	 * Let the form builder use the hCaptcha settings managed by this integration.
+	 *
+	 * @param array|mixed $data Forminator admin data.
+	 *
+	 * @return array
+	 */
+	public function filter_editor_data( $data ): array {
+		$data = (array) $data;
+
+		if ( $this->is_forminator_admin_page() && 'forminator_page_forminator-settings' !== get_current_screen()->id ) {
+			$data['hasHCaptcha'] = true;
+		}
+
+		return $data;
+	}
+
+	/**
 	 * Enqueue script in admin.
 	 *
 	 * @return void
@@ -241,6 +283,37 @@ class Form {
 			[],
 			constant( 'HCAPTCHA_VERSION' )
 		);
+	}
+
+	/**
+	 * Remove replaced CAPTCHA columns before Forminator builds the grid.
+	 *
+	 * @param array|mixed $wrappers Form rows.
+	 *
+	 * @return array
+	 */
+	public function filter_captcha_wrappers( $wrappers ): array {
+		$wrappers = (array) $wrappers;
+
+		foreach ( $wrappers as $key => $wrapper ) {
+			if ( empty( $wrapper['fields'] ) ) {
+				continue;
+			}
+
+			$fields = array_filter(
+				$wrapper['fields'],
+				fn( $field ) => ! $this->is_other_captcha_field( $field )
+			);
+
+			if ( ! $fields ) {
+				unset( $wrappers[ $key ] );
+			} elseif ( count( $fields ) !== count( $wrapper['fields'] ) ) {
+				// Forminator reads the first remaining field at index zero.
+				$wrappers[ $key ]['fields'] = array_values( $fields );
+			}
+		}
+
+		return $wrappers;
 	}
 
 	/**
@@ -413,6 +486,8 @@ class Form {
 	 * @return string
 	 */
 	private function get_hcaptcha(): string {
+		HCaptcha::enqueue_form_upload();
+
 		$args = [
 			'action' => self::ACTION,
 			'name'   => self::NONCE,
@@ -548,5 +623,40 @@ class Form {
 		EntryData::add_name( $entry['data'], $name );
 
 		return EntryData::with_emails( $entry, $emails );
+	}
+
+	/**
+	 * Check canonical values after Forminator has sanitized and expanded group copies.
+	 *
+	 * @param array|mixed $errors  Native submission errors.
+	 * @param int|mixed   $form_id Selected form.
+	 * @param array|mixed $fields  Prepared fields.
+	 *
+	 * @return array
+	 */
+	public function check_email_fields( $errors, $form_id, $fields ): array {
+		$errors  = (array) $errors;
+		$form_id = (int) $form_id;
+		$fields  = (array) $fields;
+
+		if ( ! hcaptcha()->settings()->is_on( 'disposable_email' ) || ! HCaptcha::is_protection_enabled( $this->get_expected_id( $form_id ) ) ) {
+			return $errors;
+		}
+
+		$emails = [];
+		foreach ( $fields as $field ) {
+			if ( 'email' === ( $field['field_type'] ?? '' ) && is_string( $field['value'] ?? null ) ) {
+				$emails[ $field['name'] ] = $field['value'];
+			}
+		}
+
+		$policy = new DisposableEmail();
+		foreach ( $emails as $name => $email ) {
+			if ( ! $policy->verify( EntryData::with_emails( [], [ $email ] ) ) ) {
+				$errors[] = [ $name => hcap_get_error_messages()['disposable-email'] ];
+			}
+		}
+
+		return $errors;
 	}
 }

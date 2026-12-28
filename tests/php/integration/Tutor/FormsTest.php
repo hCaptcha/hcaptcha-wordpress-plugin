@@ -15,6 +15,7 @@ namespace HCaptcha\Tests\Integration\Tutor;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use HCaptcha\Tutor\Checkout;
+use HCaptcha\Tutor\EntryData;
 use HCaptcha\Tutor\Login;
 use HCaptcha\Tutor\Register;
 use RuntimeException;
@@ -148,6 +149,7 @@ class FormsTest extends HCaptchaPluginWPTestCase {
 		ob_start();
 		do_action( 'tutor_load_template_before', 'ecommerce.checkout', [] );
 		echo '<form id="tutor-checkout-form"><button type="submit">Pay</button></form>';
+		echo '<form id="tutor-login-form"><button type="submit">Log in</button></form>';
 		do_action( 'tutor_load_template_after', 'ecommerce.checkout', [] );
 		$output = (string) ob_get_clean();
 		remove_filter( 'hcap_delay_api_event', '__return_true' );
@@ -155,6 +157,8 @@ class FormsTest extends HCaptchaPluginWPTestCase {
 		self::assertStringContainsString( 'name="hcaptcha_tutor_checkout_nonce"', $output );
 		self::assertStringContainsString( 'class="h-captcha hcaptcha-api-delayed"', $output );
 		self::assertStringContainsString( '<button type="submit">Pay</button>', $output );
+		self::assertSame( 1, substr_count( $output, 'name="hcaptcha_tutor_checkout_nonce"' ) );
+		self::assertStringContainsString( '<form id="tutor-login-form"><button type="submit">Log in</button></form>', $output );
 	}
 
 	/**
@@ -425,5 +429,34 @@ class FormsTest extends HCaptchaPluginWPTestCase {
 			'retained billing'     => [ false ],
 			'supplied replacement' => [ true ],
 		];
+	}
+
+	/** Payment retry uses the order-specific challenge before any native payment handler. */
+	public function test_incomplete_order(): void {
+		hcaptcha()->settings()->set( 'tutor_status', 'checkout' );
+		$subject = new Checkout();
+		$order   = (object) [ 'id' => 28 ];
+		$modal   = '<form><input name="tutor_action" value="tutor_pay_incomplete_order"></form>';
+		self::assertSame( 'Pay', $subject->retry_form( 'Pay', $order ) );
+		self::assertStringContainsString( 'hcaptcha_tutor_checkout_nonce', $subject->retry_form( $modal, $order ) );
+		self::assertSame( 0, has_action( 'tutor_action_tutor_pay_incomplete_order', [ $subject, 'verify_retry' ] ) );
+
+		$_POST['order_id'] = '28';
+		$subject->verify_retry();
+		self::assertFalse( has_action( 'tutor_action_tutor_pay_incomplete_order' ) );
+		self::assertSame( 0, has_action( 'tutor_action_tutor_pay_now', [ $subject, 'verify' ] ) );
+	}
+
+	/** Canonical scalar keys use the last native value. */
+	public function test_native_email_keys(): void {
+		$_REQUEST['email']        = 'first@example.org';
+		$_REQUEST[' email ']      = 'last@example.org';
+		$_POST['billing_email']   = 'first@example.org';
+		$_POST[' billing_email '] = 'last@example.org';
+
+		self::assertSame( 'last@example.org', EntryData::registration()['email'] );
+		self::assertSame( 'last@example.org', EntryData::checkout()['email'] );
+		unset( $_POST['billing_email'] );
+		self::assertSame( 'last@example.org', EntryData::checkout()['email'] );
 	}
 }

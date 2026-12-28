@@ -90,7 +90,7 @@ class ACFEDetector extends AbstractDetector {
 				'recaptcha',
 				$surface_id,
 				DetectionResult::CONFIDENCE_HIGH,
-				'ACF Extended has reCAPTCHA keys configured. ACFE forms may use reCAPTCHA.'
+				__( 'ACF Extended has reCAPTCHA keys configured. ACFE forms may use reCAPTCHA.', 'hcaptcha-for-forms-and-more' )
 			);
 		}
 

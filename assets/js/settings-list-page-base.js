@@ -1,5 +1,76 @@
 /* global HCaptchaListPageBaseObject, flatpickr */
 
+// WordPress uses one screen ID for both reports in tabbed settings.
+if ( window.HCaptchaListPageBaseObject?.columnPage ) {
+	window.jQuery.ajaxPrefilter( ( options, original ) => {
+		if ( original.data?.action !== 'hidden-columns' || original.data.page !== window.pagenow ) {
+			return;
+		}
+
+		const data = new URLSearchParams( options.data );
+		data.set( 'page', HCaptchaListPageBaseObject.columnPage );
+		options.data = data.toString();
+	} );
+}
+
+// A reload keeps the current history entry. Other tabs and reports must not consume its notice.
+window.hCaptchaBulkNotice = {
+	save( action, message ) {
+		try {
+			const notice = { action, message, expires: Date.now() + 60000 };
+			window.history.replaceState( { ...window.history.state, hCaptchaBulkNotice: notice }, '' );
+		} catch {
+			// A browser restriction must not prevent the report from reloading.
+		}
+	},
+
+	take( action ) {
+		const { hCaptchaBulkNotice: notice, ...state } = window.history.state || {};
+		if ( notice?.action !== action ) {
+			return '';
+		}
+
+		try {
+			window.history.replaceState( state, '' );
+		} catch {
+			return '';
+		}
+
+		if ( ! ( notice.expires > Date.now() ) || typeof notice.message !== 'string' ) {
+			return '';
+		}
+
+		// The settings notice renderer accepts HTML, while history contains plain text.
+		const text = document.createElement( 'span' );
+		text.textContent = notice.message;
+		return text.innerHTML;
+	},
+};
+
+// Preserve the site's local time and offset on charts spanning a clock change.
+window.hCaptchaChartLabels = function( data ) {
+	const dates = Object.keys( data );
+	if ( ! dates[ 0 ]?.includes( 'T' ) ) {
+		return {};
+	}
+
+	const labels = new Map( dates.map( ( date ) => [ Date.parse( date ), date.replace( 'T', ' ' ) ] ) );
+
+	return {
+		ticks: {
+			source: 'data',
+			callback: ( value ) => labels.get( value )?.slice( 11 ),
+		},
+		plugins: {
+			tooltip: {
+				callbacks: {
+					title: ( items ) => labels.get( items[ 0 ].parsed.x ),
+				},
+			},
+		},
+	};
+};
+
 const settingsListPagePage = ( function() {
 	/**
 	 * @param flatpickr.l10ns
@@ -31,6 +102,12 @@ const settingsListPagePage = ( function() {
 
 	function bindEvents() {
 		document.addEventListener( 'click', onClickOutside );
+		filterForm.addEventListener( 'keydown', ( event ) => {
+			if ( event.key === 'Escape' && popover.style.display === 'block' ) {
+				event.stopPropagation();
+				onResetDatepicker( event );
+			}
+		} );
 		wrapper.querySelector( '#hcaptcha-datepicker-popover-button' ).addEventListener( 'click', onToggle );
 		wrapper.querySelectorAll( '[type="radio"]' ).forEach( function( input ) {
 			input.addEventListener( 'change', onUpdateDatepicker );
@@ -48,9 +125,7 @@ const settingsListPagePage = ( function() {
 			input.name = '';
 		} );
 
-		// Remove the popover from the view.
-		// When the dropdown is closed, aria-expended="false".
-		hideElement( filterBtn.nextElementSibling );
+		hidePopover();
 
 		const currentUrl = new URL( window.location.href );
 
@@ -59,7 +134,8 @@ const settingsListPagePage = ( function() {
 		 */
 		const searchParams = currentUrl.searchParams;
 
-		// Set date URL arg.
+		// Start at the first page of the new date range.
+		searchParams.delete( 'paged' );
 		searchParams.delete( 'date' );
 
 		if ( datepicker.value ) {
@@ -68,9 +144,9 @@ const settingsListPagePage = ( function() {
 		window.location.href = currentUrl.toString();
 	}
 
-	function hideElement( el ) {
-		el.setAttribute( 'aria-expanded', 'false' );
-		el.style.display = 'none';
+	function hidePopover() {
+		filterBtn.setAttribute( 'aria-expanded', 'false' );
+		popover.style.display = 'none';
 	}
 
 	function onToggle( event ) {
@@ -83,7 +159,7 @@ const settingsListPagePage = ( function() {
 		}
 
 		popover.style.display = 'block';
-		popover.setAttribute( 'aria-expanded', 'true' );
+		filterBtn.setAttribute( 'aria-expanded', 'true' );
 	}
 
 	function onPageNumberEnter( event ) {
@@ -130,10 +206,11 @@ const settingsListPagePage = ( function() {
 	function onResetDatepicker( event ) {
 		event.preventDefault();
 		discardDateChanges();
+		filterBtn.focus();
 	}
 
 	function discardDateChanges() {
-		hideElement( popover );
+		hidePopover();
 		appliedChoice.checked = true;
 		selectDatepickerChoice( appliedChoice.parentElement );
 		flatPickerObj.setDate( datepicker.dataset.appliedDate );
@@ -174,6 +251,32 @@ const settingsListPagePage = ( function() {
 		flatPickerObj.clear(); // Reset the datepicker.
 	}
 
+	// Flatpickr core only includes English. Use the profile language for other calendars.
+	function getCalendarLocale() {
+		if ( flatpickr.l10ns[ locale ] ) {
+			return flatpickr.l10ns[ locale ];
+		}
+
+		// Flatpickr indexes weekdays from Sunday. January 1, 2023 was a Sunday.
+		const names = ( unit, width ) => {
+			const format = new Intl.DateTimeFormat( locale, { [ unit ]: width, calendar: 'gregory' } );
+			const weekdays = unit === 'weekday';
+
+			return Array.from( { length: weekdays ? 7 : 12 }, ( _, index ) =>
+				format.format( weekdays ? new Date( 2023, 0, index + 1 ) : new Date( 2023, index, 1 ) ),
+			);
+		};
+
+		try {
+			return {
+				weekdays: { shorthand: names( 'weekday', 'short' ), longhand: names( 'weekday', 'long' ) },
+				months: { shorthand: names( 'month', 'short' ), longhand: names( 'month', 'long' ) },
+			};
+		} catch {
+			return {};
+		}
+	}
+
 	function initFlatPicker() {
 		/**
 		 * @type {HTMLInputElement} target
@@ -190,8 +293,7 @@ const settingsListPagePage = ( function() {
 			altFormat: 'M j, Y',
 			dateFormat: 'Y-m-d',
 			locale: {
-				// Localized per-instance, if applicable.
-				...flatpickr.l10ns[ locale ] || {},
+				...getCalendarLocale(),
 				rangeSeparator: delimiter,
 			},
 			onChange( selectedDates, dateStr, instance ) {

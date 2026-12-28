@@ -92,7 +92,7 @@ class KadenceDetector extends AbstractDetector {
 				'recaptcha',
 				$surface_id,
 				DetectionResult::CONFIDENCE_HIGH,
-				'Kadence Blocks has reCAPTCHA keys configured. Kadence forms may use reCAPTCHA.'
+				__( 'Kadence Blocks has reCAPTCHA keys configured. Kadence forms may use reCAPTCHA.', 'hcaptcha-for-forms-and-more' )
 			);
 		}
 	}
@@ -117,7 +117,7 @@ class KadenceDetector extends AbstractDetector {
 				'turnstile',
 				$surface_id,
 				DetectionResult::CONFIDENCE_HIGH,
-				'Kadence Blocks has Turnstile keys configured. Kadence forms may use Turnstile.'
+				__( 'Kadence Blocks has Turnstile keys configured. Kadence forms may use Turnstile.', 'hcaptcha-for-forms-and-more' )
 			);
 		}
 	}

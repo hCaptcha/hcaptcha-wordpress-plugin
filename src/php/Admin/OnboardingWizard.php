@@ -231,6 +231,10 @@ class OnboardingWizard {
 			return;
 		}
 
+		if ( $this->general_tab->is_options_screen() && $this->general_tab->get_active_tab() !== $this->tab ) {
+			return;
+		}
+
 		$wizard = $this->get_wizard_state();
 
 		// Show the wizard only after the user explicitly starts it.
@@ -342,6 +346,11 @@ class OnboardingWizard {
 				'ratingUrl'       => 'https://wordpress.org/support/plugin/hcaptcha-for-forms-and-more/reviews/#new-post',
 				'i18n'            => [
 					'done'            => __( 'Done', 'hcaptcha-for-forms-and-more' ),
+					'unsavedChanges'  => __( 'You have unsaved changes.', 'hcaptcha-for-forms-and-more' ),
+					'goToSave'        => __( 'Go to Save settings', 'hcaptcha-for-forms-and-more' ),
+					'discardChanges'  => __( 'Leave without saving', 'hcaptcha-for-forms-and-more' ),
+					'cancel'          => __( 'Cancel', 'hcaptcha-for-forms-and-more' ),
+					'finishError'     => __( 'Could not finish setup. Please try again.', 'hcaptcha-for-forms-and-more' ),
 					'choiceTitle'     => __( 'How would you like to continue?', 'hcaptcha-for-forms-and-more' ),
 					'choiceBody'      => __( 'Your keys are configured and verified. We can now apply the recommended setup automatically, or you can continue step by step.', 'hcaptcha-for-forms-and-more' ),
 					'choiceAutoBody'  => __( 'Automatic setup will enable Force, Honeypot, and minimum submit time, apply available reCAPTCHA migrations, and save your settings.', 'hcaptcha-for-forms-and-more' ),
@@ -385,6 +394,12 @@ class OnboardingWizard {
 		}
 
 		$this->set_wizard_state( $value );
+
+		$stored = $this->tab->get_raw_settings()[ self::OPTION_NAME ] ?? '';
+
+		if ( $stored !== $value ) {
+			wp_send_json_error( esc_html__( 'Could not save the setup step.', 'hcaptcha-for-forms-and-more' ) );
+		}
 
 		wp_send_json_success();
 	}

@@ -24,6 +24,13 @@ describe( 'hCaptcha Otter', () => {
 		require( '../../../assets/js/hcaptcha-otter.js' );
 	} );
 
+	test( 'registers the legacy div container alongside native forms', () => {
+		const [ , , selector ] = wp.hooks.addFilter.mock.calls.find( ( [ hook ] ) => hook === 'hcaptcha.formSelector' );
+		const legacy = document.createElement( 'div' );
+		legacy.className = 'otter-form__container';
+		expect( legacy.matches( selector( 'form' ) ) ).toBe( true );
+	} );
+
 	afterEach( () => {
 		window.removeEventListener( 'hCaptchaFetch:before', window.hCaptchaOtter.fetchBefore );
 		window.removeEventListener( 'hCaptchaFetch:complete', window.hCaptchaOtter.fetchComplete );

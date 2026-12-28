@@ -63,7 +63,7 @@ class WooCommercePayPalPaymentsDetector extends AbstractDetector {
 				'recaptcha',
 				'paypal_payments_button',
 				DetectionResult::CONFIDENCE_HIGH,
-				'PayPal Payments reCAPTCHA is enabled. Test every payment flow after migration.'
+				__( 'PayPal Payments reCAPTCHA is enabled. Test every payment flow after migration.', 'hcaptcha-for-forms-and-more' )
 			),
 		];
 	}

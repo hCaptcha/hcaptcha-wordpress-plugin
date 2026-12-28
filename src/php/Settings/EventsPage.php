@@ -96,7 +96,7 @@ class EventsPage extends ListPageBase {
 			return;
 		}
 
-		$this->list_table = new EventsTable( (string) get_plugin_page_hook( $this->option_page(), $this->parent_slug ) );
+		$this->list_table = new EventsTable( $this->get_table_page_hook() );
 
 		$this->prepare_chart_data();
 	}
@@ -123,7 +123,7 @@ class EventsPage extends ListPageBase {
 		wp_enqueue_script(
 			self::HANDLE,
 			constant( 'HCAPTCHA_URL' ) . "/assets/js/events$this->min_suffix.js",
-			[ 'chart', 'chart-adapter-date-fns' ],
+			[ 'chart', 'chart-adapter-date-fns', ListPageBase::HANDLE ],
 			constant( 'HCAPTCHA_VERSION' ),
 			true
 		);
@@ -135,7 +135,6 @@ class EventsPage extends ListPageBase {
 				'ajaxUrl'      => admin_url( 'admin-ajax.php' ),
 				'bulkAction'   => self::BULK_ACTION,
 				'bulkNonce'    => wp_create_nonce( self::BULK_ACTION ),
-				'bulkMessage'  => $this->get_clean_transient(),
 				'succeed'      => $this->succeed,
 				'failed'       => $this->failed,
 				'succeedLabel' => __( 'Succeed', 'hcaptcha-for-forms-and-more' ),
@@ -161,22 +160,31 @@ class EventsPage extends ListPageBase {
 			$statistics_url = $settings->tab_url( Advanced::class ) . '#statistics_1';
 			$pro_url        = 'https://www.hcaptcha.com/pro?r=wp&utm_source=wordpress&utm_medium=wpplugin&utm_campaign=not';
 
-			$message = sprintf(
-			/* translators: 1: Statistics link, 2: Pro account link. */
-				__( 'Want to see events statistics? Please turn on the %1$s on the Advanced settings page and upgrade to %2$s.', 'hcaptcha-for-forms-and-more' ),
-				sprintf(
-				/* translators: 1: Statistics switch link, 2: Statistics switch text. */
-					'<a href="%1$s" target="_blank">%2$s</a>',
-					$statistics_url,
-					__( 'Statistics switch', 'hcaptcha-for-forms-and-more' )
-				),
-				sprintf(
-				/* translators: 1: Pro account link, 2: Pro account text. */
-					'<a href="%1$s" target="_blank">%2$s</a>',
-					$pro_url,
-					__( 'Pro account', 'hcaptcha-for-forms-and-more' )
-				)
+			$statistics_link = sprintf(
+				'<a href="%1$s" target="_blank">%2$s</a>',
+				$statistics_url,
+				__( 'Statistics switch', 'hcaptcha-for-forms-and-more' )
 			);
+			$pro_link        = sprintf(
+				'<a href="%1$s" target="_blank">%2$s</a>',
+				$pro_url,
+				__( 'Pro account', 'hcaptcha-for-forms-and-more' )
+			);
+
+			if ( $settings->is_pro() ) {
+				/* translators: %s: Statistics switch link. */
+				$message = sprintf( __( 'To view form events, turn on the %s on the Advanced settings page.', 'hcaptcha-for-forms-and-more' ), $statistics_link );
+			} elseif ( $settings->is_on( 'statistics' ) ) {
+				/* translators: %s: Pro account link. */
+				$message = sprintf( __( 'To view form events, upgrade to a %s.', 'hcaptcha-for-forms-and-more' ), $pro_link );
+			} else {
+				$message = sprintf(
+					/* translators: 1: Statistics link, 2: Pro account link. */
+					__( 'Want to see events statistics? Please turn on the %1$s on the Advanced settings page and upgrade to %2$s.', 'hcaptcha-for-forms-and-more' ),
+					$statistics_link,
+					$pro_link
+				);
+			}
 
 			?>
 			<div class="hcaptcha-events-sample-bg"></div>
@@ -225,7 +233,7 @@ class EventsPage extends ListPageBase {
 		$date_format = $this->get_date_format( $this->list_table->items );
 
 		foreach ( $this->list_table->items as $item ) {
-			$time_gmt = strtotime( $item->date_gmt );
+			$time_gmt = strtotime( $item->date_gmt . ' UTC' );
 			$date     = wp_date( $date_format, $time_gmt );
 
 			$this->succeed[ $date ] = $this->succeed[ $date ] ?? 0;

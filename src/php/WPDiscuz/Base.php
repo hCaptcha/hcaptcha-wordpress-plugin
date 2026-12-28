@@ -7,6 +7,8 @@
 
 namespace HCaptcha\WPDiscuz;
 
+use HCaptcha\Helpers\Request;
+
 /**
  * Class Base.
  */
@@ -49,6 +51,10 @@ abstract class Base {
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
 	public function block_recaptcha(): void {
+		if ( Request::is_xml_rpc() ) {
+			return;
+		}
+
 		$wpd_options = wpDiscuz()->options ?? null;
 
 		if ( ! $wpd_options ) {

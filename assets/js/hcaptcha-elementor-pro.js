@@ -11,9 +11,23 @@ jQuery( document ).on( 'ajaxSuccess', function( event, xhr, settings ) {
 } );
 
 const atomicFormOriginalMessages = new WeakMap();
+const atomicInstances = new WeakMap();
+let nextInstance = 0;
+
+// Elementor builds its own FormData. Repeated templates can share both signed and form IDs.
+document.addEventListener( 'elementor/atomic-form/before-submit', ( { target, detail } ) => {
+	if ( ! target.querySelector?.( '[data-hcaptcha-atomic-widget]' ) || typeof detail?.addFields !== 'function' ) {
+		return;
+	}
+
+	if ( ! atomicInstances.has( target ) ) {
+		atomicInstances.set( target, String( ++nextInstance ) );
+	}
+	detail.addFields( { hcap_atomic_instance: atomicInstances.get( target ) } );
+} );
 
 const setAtomicFormMessage = ( form, message ) => {
-	const paragraph = form.querySelector( '[data-e-type="e-form-error-message"] p' );
+	const paragraph = form.querySelector( '[data-e-type="e-form-error-message"] > :is(p, span)' );
 
 	if ( ! paragraph ) {
 		return;
@@ -63,8 +77,13 @@ const hcaptchaElementorPro = function() {
 						item.querySelector( '[data-hcaptcha-atomic-widget]' ),
 					);
 				const submittedWidgetId = payload.get( 'hcaptcha-widget-id' );
-				if ( submittedWidgetId ) {
-					form = candidates.find( ( item ) => item.querySelector( '[name="hcaptcha-widget-id"]' )?.value === submittedWidgetId );
+				const instance = payload.get( 'hcap_atomic_instance' );
+				if ( instance ) {
+					payload.delete( 'hcap_atomic_instance' );
+					form = candidates.find( ( item ) => atomicInstances.get( item ) === instance );
+				} else if ( submittedWidgetId ) {
+					const matches = candidates.filter( ( item ) => item.querySelector( '[name="hcaptcha-widget-id"]' )?.value === submittedWidgetId );
+					form = matches.length === 1 ? matches[ 0 ] : null;
 				} else if ( candidates.length === 1 ) {
 					form = candidates[ 0 ];
 				}
@@ -105,14 +124,15 @@ const hcaptchaElementorPro = function() {
 				response.then( ( result ) => {
 					reset();
 
-					if ( 'function' !== typeof result?.clone ) {
+					if ( ! result?.ok || 'function' !== typeof result.clone ) {
 						setAtomicFormMessage( form, '' );
 						return;
 					}
 
 					result.clone().json().then( ( data ) => {
-						if ( false === data?.success ) {
-							setAtomicFormMessage( form, 'string' === typeof data?.data?.message ? data.data.message : '' );
+						if ( true !== data?.success ) {
+							const isCaptchaError = false === data?.success && result.headers?.get( 'X-HCaptcha-Error' ) === '1';
+							setAtomicFormMessage( form, isCaptchaError && 'string' === typeof data.data?.message ? data.data.message : '' );
 						}
 					} ).catch( () => setAtomicFormMessage( form, '' ) );
 				}, () => {
@@ -130,9 +150,17 @@ const hcaptchaElementorPro = function() {
 	wp.hooks.addFilter(
 		'hcaptcha.params',
 		'hcaptcha',
-		() => {
-			// noinspection JSUnresolvedReference
-			return window?.parent?.HCaptchaMainObject?.params ?? '';
+		( params ) => {
+			if ( ! elementorFrontend.isEditMode?.() ) {
+				return params;
+			}
+
+			try {
+				return window.parent.HCaptchaMainObject?.params || params;
+			} catch {
+				// A cross-origin editor cannot share its settings.
+				return params;
+			}
 		},
 	);
 

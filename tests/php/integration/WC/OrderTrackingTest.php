@@ -85,6 +85,18 @@ class OrderTrackingTest extends WooCommerceTestCase {
 	}
 
 	/**
+	 * The tracking result does not contain a form or need the SDK.
+	 */
+	public function test_result_does_not_schedule_widget(): void {
+		$subject               = new OrderTracking();
+		$result                = '<p class="order-info">Processing</p>';
+		hcaptcha()->form_shown = false;
+
+		self::assertSame( $result, $subject->do_shortcode_tag( $result, 'woocommerce_order_tracking', [], [] ) );
+		self::assertFalse( hcaptcha()->form_shown );
+	}
+
+	/**
 	 * Direct native rendering includes the widget without a shortcode output filter.
 	 *
 	 * @return void

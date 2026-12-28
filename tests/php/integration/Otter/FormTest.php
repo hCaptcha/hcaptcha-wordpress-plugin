@@ -71,9 +71,10 @@ class FormTest extends HCaptchaPluginWPTestCase {
 			? '<!-- wp:themeisle-blocks/form-captcha {"provider":"' . $provider . '"} /-->'
 			: '';
 		$button_type = 'legacy' === $provider ? '' : ' type="submit"';
+		$tag         = 'legacy' === $provider ? 'div' : 'form';
 		$content     = <<<HTML
 <!-- wp:themeisle-blocks/form {"id":"wp-block-themeisle-blocks-form-$form_id","optionName":"$form_option"} -->
-<div id="wp-block-themeisle-blocks-form-$form_id" class="wp-block-themeisle-blocks-form$legacy" data-option-name="$form_option"><form class="otter-form__container"><div class="wp-block-themeisle-blocks-form-input"><input type="text" class="otter-form-input" /></div>$child<div class="wp-block-button right"><button class="wp-block-button__link"$button_type>Submit</button></div></form></div>
+<div id="wp-block-themeisle-blocks-form-$form_id" class="wp-block-themeisle-blocks-form$legacy" data-option-name="$form_option"><$tag class="otter-form__container"><div class="wp-block-themeisle-blocks-form-input"><input type="text" class="otter-form-input" /></div>$child<div class="wp-block-button right"><button class="wp-block-button__link"$button_type>Submit</button></div></$tag></div>
 <!-- /wp:themeisle-blocks/form -->
 HTML;
 
@@ -570,6 +571,17 @@ HTML;
 
 		self::assertSame( 'nameless@sec060-disposable.test', $entry['data']['email'] );
 		self::assertSame( [ 'nameless@sec060-disposable.test' ], $entry['email_addresses'] );
+
+		$post_data['payload']['formInputsData'] = [
+			[
+				'type'  => 'text',
+				'value' => 'visitor@blocked.test',
+			],
+			[ 'value' => 'copy@example.org' ],
+			[ 'value' => 'Write to info@example.org' ],
+		];
+		$entry                                  = $method->invoke( $subject, $post_data );
+		self::assertSame( [ 'visitor@blocked.test', 'copy@example.org' ], $entry['email_addresses'] );
 	}
 
 	/**

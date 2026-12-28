@@ -38,6 +38,11 @@ class Playground {
 	public const LOAD_PRIORITY = Migrations::LOAD_PRIORITY + 5;
 
 	/**
+	 * Persistent marker for the one-time Playground configuration.
+	 */
+	public const SETUP_OPTION = 'hcaptcha_playground_setup';
+
+	/**
 	 * Transient key for storing Playground data.
 	 */
 	private const PLAYGROUND_DATA = 'hcaptcha_playground_data';
@@ -186,16 +191,74 @@ class Playground {
 	 * @return void
 	 */
 	public function setup_playground(): void {
+		if ( get_option( self::SETUP_OPTION ) ) {
+			return;
+		}
+
 		if ( $this->data['setup'] ?? false ) {
+			// Preserve the configuration of sites initialized before the persistent marker.
+			update_option( self::SETUP_OPTION, true, false );
+
 			return;
 		}
 
 		$this->setup_permalinks();
 		$this->setup_settings();
+		update_option( self::SETUP_OPTION, true, false );
 
 		$this->data['setup'] = true;
 
 		set_transient( self::PLAYGROUND_DATA, $this->data );
+
+		// Wait for active plugins to register their post types.
+		add_action( 'init', [ $this, 'setup_active_samples' ], 100 );
+	}
+
+	/**
+	 * Create missing examples for components activated before hCaptcha.
+	 */
+	public function setup_active_samples(): void {
+		$renew       = $this->renew;
+		$this->renew = false;
+
+		try {
+			foreach ( array_keys( $this->get_plugin_setups() ) as $plugin ) {
+				if ( hcaptcha()->is_plugin_active( $plugin ) ) {
+					$this->setup_plugin( $plugin, false );
+				}
+			}
+
+			$theme = wp_get_theme();
+			$theme = $theme->parent() ?: $theme;
+			$this->setup_theme( (string) $theme->get( 'Name' ), $theme, $theme );
+		} finally {
+			$this->renew = $renew;
+		}
+	}
+
+	/**
+	 * Map supported plugin files to the methods that create their examples.
+	 *
+	 * @return string[]
+	 */
+	private function get_plugin_setups(): array {
+		// phpcs:disable WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned
+		// phpcs:disable WordPress.Arrays.MultipleStatementAlignment.LongIndexSpaceBeforeDoubleArrow
+		return [
+			'contact-form-7/wp-contact-form-7.php'                              => 'setup_contact_form_7',
+			'elementor-pro/elementor-pro.php'                                   => 'setup_elementor_pro',
+			'essential-addons-elementor/essential_adons_elementor.php'          => 'setup_essential_addons',
+			'essential-addons-for-elementor-lite/essential_adons_elementor.php' => 'setup_essential_addons',
+			'jetpack/jetpack.php'                                               => 'setup_jetpack',
+			'mailchimp-for-wp/mailchimp-for-wp.php'                             => 'setup_mailchimp',
+			'ultimate-addons-for-gutenberg/ultimate-addons-for-gutenberg.php'   => 'setup_spectra',
+			'ultimate-elementor/ultimate-elementor.php'                         => 'setup_ultimate_addons',
+			'woocommerce/woocommerce.php'                                       => 'setup_woocommerce',
+			'wpforms/wpforms.php'                                               => 'setup_wpforms',
+			'wpforms-lite/wpforms.php'                                          => 'setup_wpforms',
+		];
+		// phpcs:enable WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned
+		// phpcs:enable WordPress.Arrays.MultipleStatementAlignment.LongIndexSpaceBeforeDoubleArrow
 	}
 
 	/**
@@ -212,28 +275,11 @@ class Playground {
 			return;
 		}
 
-		// phpcs:disable WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned
-		// phpcs:disable WordPress.Arrays.MultipleStatementAlignment.LongIndexSpaceBeforeDoubleArrow
-		$map = [
-			'contact-form-7/wp-contact-form-7.php'                              => [ $this, 'setup_contact_form_7' ],
-			'elementor-pro/elementor-pro.php'                                   => [ $this, 'setup_elementor_pro' ],
-			'essential-addons-elementor/essential_adons_elementor.php'          => [ $this, 'setup_essential_addons' ],
-			'essential-addons-for-elementor-lite/essential_adons_elementor.php' => [ $this, 'setup_essential_addons' ],
-			'jetpack/jetpack.php'                                               => [ $this, 'setup_jetpack' ],
-			'mailchimp-for-wp/mailchimp-for-wp.php'                             => [ $this, 'setup_mailchimp' ],
-			'ultimate-addons-for-gutenberg/ultimate-addons-for-gutenberg.php'   => [ $this, 'setup_spectra' ],
-			'ultimate-elementor/ultimate-elementor.php'                         => [ $this, 'setup_ultimate_addons' ],
-			'woocommerce/woocommerce.php'                                       => [ $this, 'setup_woocommerce' ],
-			'wpforms/wpforms.php'                                               => [ $this, 'setup_wpforms' ],
-			'wpforms-lite/wpforms.php'                                          => [ $this, 'setup_wpforms' ],
-		];
-		// phpcs:enable WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned
-		// phpcs:enable WordPress.Arrays.MultipleStatementAlignment.LongIndexSpaceBeforeDoubleArrow
+		$method = $this->get_plugin_setups()[ $plugin ] ?? null;
 
-		foreach ( $map as $key => $method ) {
-			if ( $plugin === $key ) {
-				$method();
-			}
+		if ( $method && false === $this->$method() ) {
+			// A required source form is missing. Allow a later activation to retry.
+			return;
 		}
 
 		$this->data['plugins'][ $plugin ] = true;
@@ -244,9 +290,9 @@ class Playground {
 	/**
 	 * Setup Contact Form 7.
 	 *
-	 * @return void
+	 * @return bool Whether a usable example is available.
 	 */
-	private function setup_contact_form_7(): void {
+	private function setup_contact_form_7(): bool {
 		// Find the preinstalled Contact Form 7 form.
 		$forms = get_posts(
 			[
@@ -260,16 +306,21 @@ class Playground {
 
 		$form = reset( $forms );
 
+		if ( ! $form ) {
+			return false;
+		}
+
 		// Create a new page with the Contact Form 7 shortcode.
-		$this->insert_post(
+		$page_id = $this->insert_post(
 			[
 				'title'   => 'Contact Form 7 Test Page',
 				'name'    => 'contact-form-7-test',
 				'content' => '[contact-form-7 id="' . (int) $form->ID . '"]',
 			]
 		);
-	}
 
+		return is_int( $page_id ) && $page_id > 0;
+	}
 
 	/**
 	 * Setup Elementor Pro.
@@ -489,13 +540,29 @@ class Playground {
 	 */
 	private function setup_woocommerce(): void {
 		// Create a new page with the WooCommerce Order Tracking shortcode.
-		$this->insert_post(
+		$page_id = $this->insert_post(
 			[
 				'title'   => 'WooCommerce Order Tracking Test Page',
 				'name'    => 'wc-order-tracking-test',
 				'content' => '[woocommerce_order_tracking]',
 			]
 		);
+
+		if ( is_int( $page_id ) && $page_id > 0 ) {
+			$this->data['order_tracking_id'] = $page_id;
+		}
+	}
+
+	/**
+	 * Resolve the saved page, including sites initialized before we stored the ID.
+	 *
+	 * @return string
+	 */
+	private function get_order_tracking_url(): string {
+		$page_id = $this->data['order_tracking_id'] ?? 0;
+		$page    = $page_id ? get_post( $page_id ) : get_page_by_path( 'wc-order-tracking-test' );
+
+		return $page ? (string) get_permalink( $page ) : home_url( 'wc-order-tracking-test' );
 	}
 
 	/**
@@ -504,7 +571,8 @@ class Playground {
 	 * @return void
 	 */
 	private function setup_wpforms(): void {
-		// Create a new WPForms form.
+		// Preserve changes to an existing form when filling in missing examples.
+		$existing        = $this->renew ? null : get_page_by_path( 'wpforms-test-form', OBJECT, 'wpforms' );
 		$wpforms_form_id = $this->insert_post(
 			[
 				'title'     => 'WPForms Test Form',
@@ -513,13 +581,15 @@ class Playground {
 			]
 		);
 
-		// We need to insert form ID into the content.
-		wp_update_post(
-			[
-				'ID'           => $wpforms_form_id,
-				'post_content' => '{"fields": {"1": {"id": "1", "type": "name", "label": "Name", "format": "first-last", "description": "", "required": "1", "size": "medium", "simple_placeholder": "", "simple_default": "", "first_placeholder": "", "first_default": "", "middle_placeholder": "", "middle_default": "", "last_placeholder": "", "last_default": "", "css": ""}, "2": {"id": "2", "type": "email", "label": "Email", "description": "", "required": "1", "size": "medium", "placeholder": "", "confirmation_placeholder": "", "default_value": false, "filter_type": "", "allowlist": "", "denylist": "", "css": ""}, "3": {"id": "3", "type": "textarea", "label": "Comment or Message", "description": "", "size": "medium", "placeholder": "", "limit_count": "1", "limit_mode": "characters", "default_value": "", "css": ""}}, "id": ' . $wpforms_form_id . ', "field_id": 4, "settings": {"form_title": "Simple Contact Form", "form_desc": "", "submit_text": "Submit", "submit_text_processing": "Sending...", "form_class": "", "submit_class": "", "ajax_submit": "1", "notification_enable": "1", "notifications": {"1": {"enable": "1", "notification_name": "Default Notification", "email": "{admin_email}", "subject": "New Entry: Simple Contact Form (ID #5717)", "sender_name": "test", "sender_address": "{admin_email}", "replyto": "", "message": "{all_fields}"}}, "confirmations": {"1": {"name": "Default Confirmation", "type": "message", "message": "<p>Thanks for contacting us! We will be in touch with you shortly.<\\/p>", "message_scroll": "1", "page": "4992", "redirect": "", "message_entry_preview_style": "basic"}}, "antispam_v3": "1", "store_spam_entries": "1", "anti_spam": {"time_limit": {"enable": "1", "duration": "2"}, "filtering_store_spam": "1", "country_filter": {"action": "allow", "country_codes": [], "message": "Sorry, this form does not accept submissions from your country."}, "keyword_filter": {"message": "Sorry, your message cannot be submitted because it contains prohibited words."}}, "form_tags": []}, "search_terms": "", "providers": {"constant-contact-v3": []}}',
-			]
-		);
+		if ( ! $existing && is_int( $wpforms_form_id ) && $wpforms_form_id > 0 ) {
+			// We need to insert form ID into the content.
+			wp_update_post(
+				[
+					'ID'           => $wpforms_form_id,
+					'post_content' => '{"fields": {"1": {"id": "1", "type": "name", "label": "Name", "format": "first-last", "description": "", "required": "1", "size": "medium", "simple_placeholder": "", "simple_default": "", "first_placeholder": "", "first_default": "", "middle_placeholder": "", "middle_default": "", "last_placeholder": "", "last_default": "", "css": ""}, "2": {"id": "2", "type": "email", "label": "Email", "description": "", "required": "1", "size": "medium", "placeholder": "", "confirmation_placeholder": "", "default_value": false, "filter_type": "", "allowlist": "", "denylist": "", "css": ""}, "3": {"id": "3", "type": "textarea", "label": "Comment or Message", "description": "", "size": "medium", "placeholder": "", "limit_count": "1", "limit_mode": "characters", "default_value": "", "css": ""}}, "id": ' . $wpforms_form_id . ', "field_id": 4, "settings": {"form_title": "Simple Contact Form", "form_desc": "", "submit_text": "Submit", "submit_text_processing": "Sending...", "form_class": "", "submit_class": "", "ajax_submit": "1", "notification_enable": "1", "notifications": {"1": {"enable": "1", "notification_name": "Default Notification", "email": "{admin_email}", "subject": "New Entry: Simple Contact Form (ID #5717)", "sender_name": "test", "sender_address": "{admin_email}", "replyto": "", "message": "{all_fields}"}}, "confirmations": {"1": {"name": "Default Confirmation", "type": "message", "message": "<p>Thanks for contacting us! We will be in touch with you shortly.<\\/p>", "message_scroll": "1", "page": "4992", "redirect": "", "message_entry_preview_style": "basic"}}, "antispam_v3": "1", "store_spam_entries": "1", "anti_spam": {"time_limit": {"enable": "1", "duration": "2"}, "filtering_store_spam": "1", "country_filter": {"action": "allow", "country_codes": [], "message": "Sorry, this form does not accept submissions from your country."}, "keyword_filter": {"message": "Sorry, your message cannot be submitted because it contains prohibited words."}}, "form_tags": []}, "search_terms": "", "providers": {"constant-contact-v3": []}}',
+				]
+			);
+		}
 
 		// Create a new page with the WPForms form.
 		$this->insert_post(
@@ -529,6 +599,19 @@ class Playground {
 				'content' => '[wpforms id="' . $wpforms_form_id . '"]',
 			]
 		);
+	}
+
+	/**
+	 * Whether the theme needs the block-based Divi 5 example.
+	 *
+	 * @param WP_Theme $theme Divi theme.
+	 *
+	 * @return bool
+	 */
+	private function is_divi_five( WP_Theme $theme ): bool {
+		$version = preg_replace( '/[^0-9.].*$/', '', (string) $theme->get( 'Version' ) );
+
+		return $version && version_compare( $version, '5.0', '>=' );
 	}
 
 	/**
@@ -543,7 +626,10 @@ class Playground {
 	 */
 	public function setup_theme( string $new_name, WP_Theme $new_theme, WP_Theme $old_theme ): void {
 		if ( ! $this->renew && ( $this->data['themes'][ $new_name ] ?? false ) ) {
-			return;
+			// A Divi upgrade can change the sample format without changing the theme name.
+			if ( 'Divi' !== $new_name || get_page_by_path( $this->is_divi_five( $new_theme ) ? 'divi5-test' : 'divi-test' ) ) {
+				return;
+			}
 		}
 
 		switch ( $new_name ) {
@@ -569,13 +655,7 @@ class Playground {
 
 				break;
 			case 'Divi':
-				// Detect a Divi theme version and create a suitable test page.
-				$divi_version_raw = (string) $new_theme->get( 'Version' );
-
-				// Extract numeric part to avoid suffixes like `-beta`.
-				$divi_version = preg_replace( '/[^0-9.].*$/', '', $divi_version_raw );
-
-				if ( $divi_version && version_compare( $divi_version, '5.0', '>=' ) ) {
+				if ( $this->is_divi_five( $new_theme ) ) {
 					// Divi 5: create a block-based page with Divi 5 contact form blocks.
 					$divi5_content = '
 <!-- wp:divi/placeholder -->
@@ -769,21 +849,29 @@ class Playground {
 				'suggest_activate' => $status,
 				'nonce'            => wp_create_nonce( Integrations::ACTIVATE_ACTION ),
 			],
-			'/wp-admin/admin.php?page=hcaptcha-integrations'
+			$this->get_integrations_url()
 		);
 	}
 
 	/**
-	 * Detect if the current site is a WP Playground site.
+	 * Resolve the integrations URL even on the front end where admin menus are not registered.
+	 *
+	 * @return string
+	 */
+	private function get_integrations_url(): string {
+		$settings = hcaptcha()->settings();
+		$query    = $settings && $settings->is_on( 'menu_position' ) ? 'page=hcaptcha&tab=integrations' : 'page=hcaptcha-integrations';
+
+		return admin_url( 'admin.php?' . $query );
+	}
+
+	/**
+	 * Check whether trusted configuration explicitly enables Playground setup.
 	 *
 	 * @return bool
 	 */
 	private function is_wp_playground(): bool {
-		if ( defined( 'HCAPTCHA_PLAYGROUND_MODE' ) && constant( 'HCAPTCHA_PLAYGROUND_MODE' ) ) {
-			return true;
-		}
-
-		return $this->is_playground_host();
+		return defined( 'HCAPTCHA_PLAYGROUND_MODE' ) && (bool) constant( 'HCAPTCHA_PLAYGROUND_MODE' );
 	}
 
 	/**
@@ -812,26 +900,14 @@ class Playground {
 		$active_theme = wp_get_theme();
 
 		if ( $active_theme && strtolower( (string) $active_theme->get( 'Name' ) ) === 'divi' ) {
-			$divi_version_raw = (string) $active_theme->get( 'Version' );
-			$divi_version     = preg_replace( '/[^0-9.].*$/', '', $divi_version_raw );
-
-			if ( $divi_version && version_compare( $divi_version, '5.0', '>=' ) ) {
-				return 'divi5-test';
-			}
-
-			return 'divi-test';
+			return $this->is_divi_five( $active_theme ) ? 'divi5-test' : 'divi-test';
 		}
 
 		// If Divi is installed (but not active), try to get its version from installed themes.
 		$themes = wp_get_themes();
 
-		if ( isset( $themes['Divi'] ) ) {
-			$divi_version_raw = (string) $themes['Divi']->get( 'Version' );
-			$divi_version     = preg_replace( '/[^0-9.].*$/', '', $divi_version_raw );
-
-			if ( $divi_version && version_compare( $divi_version, '5.0', '>=' ) ) {
-				return 'divi5-test';
-			}
+		if ( isset( $themes['Divi'] ) && $this->is_divi_five( $themes['Divi'] ) ) {
+			return 'divi5-test';
 		}
 
 		// Fallback by existing page presence (helps when the theme was switched earlier in the session).
@@ -1040,7 +1116,7 @@ class Playground {
 				'id'     => 'hcaptcha-menu-hcaptcha-integrations',
 				'parent' => self::HCAPTCHA_MENU_HCAPTCHA_SETTINGS,
 				'title'  => __( 'Integrations', 'hcaptcha-for-forms-and-more' ),
-				'href'   => home_url( '/wp-admin/admin.php?page=hcaptcha-integrations' ),
+				'href'   => $this->get_integrations_url(),
 			],
 
 			// WordPress group.
@@ -1182,7 +1258,7 @@ class Playground {
 				'id'     => 'hcaptcha-menu-wc-order-tracking',
 				'parent' => self::HCAPTCHA_MENU_WOOCOMMERCE_ID,
 				'title'  => __( 'Order Tracking', 'hcaptcha-for-forms-and-more' ),
-				'href'   => $this->get_href( 'woocommerce_status', home_url( 'wc-order-tracking' ) ),
+				'href'   => $this->get_href( 'woocommerce_status', $this->get_order_tracking_url() ),
 			],
 
 			// WPForms test page.

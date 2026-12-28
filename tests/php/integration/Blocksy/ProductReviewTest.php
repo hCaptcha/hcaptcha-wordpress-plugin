@@ -13,8 +13,11 @@
 namespace HCaptcha\Tests\Integration\Blocksy;
 
 use HCaptcha\Blocksy\ProductReview;
+use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\WC\WooCommerceTestCase;
+use HCaptcha\WP\Comment;
 use ReflectionClass;
+use WP_REST_Request;
 
 /**
  * Test ProductReview class.
@@ -77,6 +80,36 @@ class ProductReviewTest extends WooCommerceTestCase {
 	}
 
 	/**
+	 * Only product comments require the product-bound challenge.
+	 */
+	public function test_rest_product_review(): void {
+		$subject = new ProductReview();
+		$product = $this->factory()->post->create( [ 'post_type' => 'product' ] );
+		$request = new WP_REST_Request( 'POST', '/wp/v2/comments' );
+		$review  = [ 'comment_post_ID' => $product ];
+		$comment = [ 'comment_post_ID' => $this->factory()->post->create() ];
+		wp_set_current_user( $this->factory()->user->create( [ 'role' => 'subscriber' ] ) );
+
+		self::assertSame( $comment, $subject->verify_rest_comment( $comment, $request ) );
+		$error = $subject->verify_rest_comment( $review, $request );
+		self::assertWPError( $error );
+		self::assertSame( 'invalid_hcaptcha', $error->get_error_code() );
+		self::assertSame( $error, $subject->verify_rest_comment( $error, $request ) );
+
+		$this->prepare_verify_post( 'hcaptcha_blocksy_product_review_nonce', 'hcaptcha_blocksy_product_review' );
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+			[
+				'source'  => HCaptcha::get_class_source( ProductReview::class ),
+				'form_id' => $product,
+			]
+		);
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Copy the signed test fixture into the REST request.
+		$request->set_body_params( $_POST );
+
+		self::assertSame( $review, $subject->verify_rest_comment( $review, $request ) );
+	}
+
+	/**
 	 * Test add_hcaptcha() when not a product page.
 	 *
 	 * @return void
@@ -134,6 +167,37 @@ class ProductReviewTest extends WooCommerceTestCase {
 		self::assertTrue( blocksy_manager()->screen->is_product() );
 		self::assertStringContainsString( 'h-captcha', $result );
 		self::assertStringContainsString( '<button type="submit">Submit</button>', $result );
+	}
+
+	/**
+	 * A product shortcode does not own the comments on the enclosing post.
+	 */
+	public function test_shortcode_and_post_comments(): void {
+		$product = self::factory()->post->create( [ 'post_type' => 'product' ] );
+		$post    = self::factory()->post->create( [ 'post_content' => '[product_page id="' . $product . '"]' ] );
+
+		$this->go_to( get_permalink( $post ) );
+
+		$review        = new ProductReview();
+		$submit        = '<button>Submit</button>';
+		$post_field    = $submit . get_comment_id_fields( $post );
+		$product_field = $submit . get_comment_id_fields( $product );
+
+		self::assertStringNotContainsString( '<h-captcha', $review->add_hcaptcha( $post_field, [] ) );
+
+		hcaptcha()->settings()->set( 'wp_status', [ 'comment' ] );
+
+		$comment = new Comment();
+		$this->set_protected_property( hcaptcha(), 'loaded_classes', [ Comment::class => $comment ] );
+
+		$html = apply_filters( 'comment_form_submit_field', $product_field, [] );
+		self::assertSame( 1, substr_count( $html, '<h-captcha' ) );
+		self::assertStringContainsString( 'name="hcaptcha_blocksy_product_review_nonce"', $html );
+
+		$html = apply_filters( 'comment_form_submit_field', $post_field, [] );
+		self::assertSame( 1, substr_count( $html, '<h-captcha' ) );
+		self::assertStringContainsString( 'name="hcaptcha_comment_nonce"', $html );
+		self::assertStringNotContainsString( 'name="hcaptcha_blocksy_product_review_nonce"', $html );
 	}
 
 	/**

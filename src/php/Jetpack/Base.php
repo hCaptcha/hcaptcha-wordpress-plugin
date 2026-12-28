@@ -274,6 +274,8 @@ abstract class Base {
 			true
 		);
 
+		// The delayed loader builds script tags without running script_loader_tag.
+		wp_script_add_data( self::HANDLE, 'type', 'module' );
 		DelayedScript::enqueue( self::HANDLE );
 	}
 
@@ -353,27 +355,44 @@ abstract class Base {
 	 * @return string
 	 */
 	public function the_content_filter( $content ): string {
-		$contact_form_shortcode = $this->get_shortcode( $content, 'contact-form' );
+		$content = (string) $content;
 
-		if ( ! $contact_form_shortcode ) {
-			return $content;
-		}
+		return preg_replace_callback(
+			'/' . get_shortcode_regex( [ 'contact-form' ] ) . '/',
+			function ( array $form ): string {
+				if ( '' === $form[5] || ( '[' === $form[1] && ']' === $form[6] ) ) {
+					return $form[0];
+				}
 
-		$hcaptcha_shortcode = $this->get_shortcode( $contact_form_shortcode, 'hcaptcha' );
+				$body = preg_replace_callback(
+					'/' . get_shortcode_regex( [ 'hcaptcha' ] ) . '/',
+					function ( array $widget ): string {
+						if ( '[' === $widget[1] && ']' === $widget[6] ) {
+							return $widget[0];
+						}
 
-		if ( ! $hcaptcha_shortcode ) {
-			return $content;
-		}
+						return $widget[1] . $this->form_shortcode( $widget[3] ) . $widget[6];
+					},
+					$form[5]
+				);
 
-		$hcaptcha_sc = preg_replace(
-			'/\s*\[|]\s*/',
-			'',
-			$hcaptcha_shortcode
-		);
+				// Replace only the body, even if an attribute contains the same shortcode.
+				$offset = strlen( $form[1] . '[' . $form[2] . $form[3] . ']' );
 
-		$atts = shortcode_parse_atts( $hcaptcha_sc );
+				return substr_replace( $form[0], $body ?? $form[5], $offset, strlen( $form[5] ) );
+			},
+			$content
+		) ?? $content;
+	}
 
-		unset( $atts[0] );
+	/**
+	 * Bind a manual hCaptcha shortcode to its Jetpack form.
+	 *
+	 * @param string $attributes Shortcode attributes.
+	 * @return string
+	 */
+	private function form_shortcode( string $attributes ): string {
+		$atts = (array) shortcode_parse_atts( $attributes );
 
 		$settings       = hcaptcha()->settings();
 		$hcaptcha_force = $settings->is_on( 'force' );
@@ -383,6 +402,7 @@ abstract class Base {
 			[
 				'force'   => $hcaptcha_force,
 				'size'    => $hcaptcha_size,
+				'theme'   => $settings->get_theme() ?: 'light',
 				'id'      =>
 					[
 						'source'  => HCaptcha::get_class_source( static::class ),
@@ -408,23 +428,7 @@ abstract class Base {
 
 		$updated_hcaptcha_sc = 'hcaptcha ' . implode( ' ', $atts );
 
-		return str_replace( $hcaptcha_shortcode, "[$updated_hcaptcha_sc]", $content );
-	}
-
-	/**
-	 * Get shortcode in content.
-	 *
-	 * @param string $content   Content.
-	 * @param string $shortcode Shortcode.
-	 *
-	 * @return string
-	 */
-	private function get_shortcode( string $content, string $shortcode ): string {
-		$regex = get_shortcode_regex( [ $shortcode ] );
-
-		return preg_match( "/$regex/", $content, $matches )
-			? $matches[0]
-			: '';
+		return "[$updated_hcaptcha_sc]";
 	}
 
 	/**

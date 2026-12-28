@@ -1,14 +1,13 @@
 // noinspection JSUnresolvedFunction,JSUnresolvedVariable
 
+import '../../../assets/js/hcaptcha-html-forms';
+
 describe( 'hCaptcha HTML Forms', () => {
 	beforeEach( () => {
-		jest.resetModules();
 		window.hCaptchaReset = jest.fn();
 		window.hCaptchaFST = {
 			getToken: jest.fn(),
 		};
-
-		require( '../../../assets/js/hcaptcha-html-forms.js' );
 	} );
 
 	afterEach( () => {

@@ -145,12 +145,13 @@ document.addEventListener( 'DOMContentLoaded', function() {
 		const hcapForm = form( args );
 		const hCaptchaButton = parent.document.querySelector( 'button[value="hcaptcha"]' );
 
+		// The nonce field has the page address. Use functions, as a replacement string could refer to the match with `$&`.
 		if ( parsedAtts ) {
-			fields.innerHTML = fields.innerHTML.replace( search, hcapForm );
+			fields.innerHTML = fields.innerHTML.replace( search, () => hcapForm );
 			hCaptchaButton.classList.add( 'in-form' );
 			hCaptchaButton.classList.remove( 'not-in-form' );
 		} else {
-			fields.innerHTML = fields.innerHTML.replace( search, `<p>${ hcapForm }${ search }</p>` );
+			fields.innerHTML = fields.innerHTML.replace( search, () => `<p>${ hcapForm }${ search }</p>` );
 			hCaptchaButton.classList.remove( 'in-form' );
 			hCaptchaButton.classList.add( 'not-in-form' );
 		}

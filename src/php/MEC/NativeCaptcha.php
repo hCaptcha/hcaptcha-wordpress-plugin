@@ -36,8 +36,11 @@ class NativeCaptcha {
 		}
 
 		$settings = hcaptcha()->settings();
-		$booking  = $settings->is( 'mec_status', 'booking' );
-		$fes      = $settings->is( 'mec_status', 'fes' );
+
+		// With direct WooCommerce checkout, MEC skips the second booking step.
+		$direct  = ! empty( $options['settings']['wc_status'] ) && empty( $options['settings']['wc_booking_form'] );
+		$booking = ! $direct && $settings->is( 'mec_status', 'booking' );
+		$fes     = $settings->is( 'mec_status', 'fes' );
 
 		foreach ( [ 'google_recaptcha_', 'google_recaptcha_v3_', 'mtcaptcha_' ] as $prefix ) {
 			if ( $booking ) {

@@ -12,7 +12,6 @@
 
 namespace HCaptcha\MigrationWizard\Detectors;
 
-use ET\Builder\FrontEnd\Assets\DetectFeature;
 use HCaptcha\MigrationWizard\DetectionResult;
 
 /**
@@ -128,11 +127,7 @@ class DiviDetector extends AbstractDetector {
 				continue;
 			}
 
-			$module = $match[0] . '[/' . $match[1] . ']';
-
-			if ( $this->has_divi_recaptcha( $module ) ) {
-				$found[ 'et_pb_signup' === $match[1] ? 'email_optin' : 'contact' ] = true;
-			}
+			$found[ 'et_pb_signup' === $match[1] ? 'email_optin' : 'contact' ] = true;
 		}
 	}
 
@@ -145,14 +140,11 @@ class DiviDetector extends AbstractDetector {
 	 * @return void
 	 */
 	private function scan_blocks( array $blocks, array &$found ): void {
-		if ( ! $this->has_divi_api() ) {
-			return;
-		}
-
 		foreach ( $blocks as $block ) {
-			$name = $block['blockName'] ?? '';
+			$name    = $block['blockName'] ?? '';
+			$enabled = $block['attrs']['module']['advanced']['spamProtection']['desktop']['value']['enabled'] ?? 'off';
 
-			if ( 'divi/contact-form' === $name && $this->has_divi_recaptcha( serialize_block( $block ) ) ) {
+			if ( 'divi/contact-form' === $name && 'on' === $enabled ) {
 				$found['contact'] = true;
 			}
 
@@ -160,25 +152,5 @@ class DiviDetector extends AbstractDetector {
 				$this->scan_blocks( $block['innerBlocks'], $found );
 			}
 		}
-	}
-
-	/**
-	 * Ask Divi to validate native reCAPTCHA when its detection API is available.
-	 *
-	 * @param string $content A single Divi module.
-	 *
-	 * @return bool
-	 */
-	protected function has_divi_recaptcha( string $content ): bool {
-		return ! $this->has_divi_api() || DetectFeature::has_recaptcha_enabled( $content );
-	}
-
-	/**
-	 * Check whether Divi's content detection API is available.
-	 *
-	 * @return bool
-	 */
-	protected function has_divi_api(): bool {
-		return class_exists( DetectFeature::class );
 	}
 }

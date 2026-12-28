@@ -10,6 +10,7 @@
 
 namespace HCaptcha\Tests\Integration\NF;
 
+use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\NF\Base;
 use HCaptcha\NF\Field;
 use HCaptcha\NF\NF;
@@ -19,6 +20,7 @@ use NF_Fields_Hcaptcha;
 use Ninja_Forms;
 use ReflectionException;
 use tad\FunctionMocker\FunctionMocker;
+use WPDieException;
 
 /**
  * Test the ninja-forms-hcaptcha.php file.
@@ -50,9 +52,11 @@ class NFTest extends HCaptchaPluginWPTestCase {
 	 * @return void
 	 */
 	public function tearDown(): void {
-		unset( $_GET['form_id'] );
+		unset( $_GET['form_id'], $_SERVER['HTTP_CONTENT_RANGE'], $_SERVER['HTTP_CONTENT_DISPOSITION'] );
+		$_FILES = [];
 
 		wp_dequeue_script( 'hcaptcha-nf' );
+		wp_dequeue_script( 'hcaptcha-form-upload' );
 		wp_dequeue_script( 'nf-hcaptcha' );
 
 		parent::tearDown();
@@ -400,7 +404,46 @@ JSON;
 	}
 
 	/**
-	 * Test native and bridge fields keep both frontend scripts.
+	 * A part of a multipart form can have a file field without the hCaptcha field.
+	 */
+	public function test_upload_templates(): void {
+		$subject = new NF();
+
+		foreach ( [ 6, 6, 7 ] as $form_id ) {
+			$subject->set_form_id( $form_id );
+			$subject->localize_field( [ 'id' => 1 ] );
+		}
+
+		ob_start();
+		$subject->nf_captcha_script();
+
+		self::assertSame( '', ob_get_clean() );
+
+		// The File Uploads add-on is active.
+		add_action( 'wp_ajax_nopriv_nf_fu_get_new_nonce', '__return_false' );
+
+		$expected = '';
+
+		foreach ( [ 6, 7 ] as $form_id ) {
+			$args      = [
+				'id' => [
+					'source'  => [ 'ninja-forms/ninja-forms.php' ],
+					'form_id' => $form_id,
+				],
+			];
+			$template  = $this->get_hcap_form( $args ) . '<input type="hidden" name="hcap_fst_token">';
+			$expected .= '<div id="hcaptcha-nf-upload-' . $form_id . '" style="display: none;">' . "\n$template\n</div>\n";
+		}
+
+		ob_start();
+		$subject->nf_captcha_script();
+
+		self::assertSame( $expected, ob_get_clean() );
+		self::assertTrue( wp_script_is( 'hcaptcha-form-upload' ) );
+	}
+
+	/**
+	 * Native fields keep their loader until the plugin actually prints the shared SDK.
 	 */
 	public function test_nf_captcha_script_with_native_field(): void {
 		$subject = new NF();
@@ -416,6 +459,17 @@ JSON;
 
 		self::assertTrue( wp_script_is( 'hcaptcha-nf' ) );
 		self::assertTrue( wp_script_is( 'nf-hcaptcha' ) );
+
+		wp_enqueue_script( 'nf-front-end', '/nf-front-end.js', [], '1.0', true );
+		hcaptcha()->form_shown = true;
+		ob_start();
+		hcaptcha()->print_footer_scripts();
+		$footer = ob_get_clean();
+
+		self::assertStringContainsString( 'hCaptchaOnLoad', $footer );
+		self::assertFalse( wp_script_is( 'nf-hcaptcha' ) );
+		self::assertTrue( wp_script_is( 'nf-front-end' ) );
+		self::assertTrue( wp_script_is( 'hcaptcha-nf' ) );
 	}
 
 	/**
@@ -445,6 +499,36 @@ JSON;
 
 		self::assertSame( [ $fields[0] ], $subject->remove_other_captcha_fields( $fields ) );
 		self::assertSame( [ $fields[1], $fields[2], $fields[3] ], $subject->remove_other_captcha_fields( array_slice( $fields, 1 ) ) );
+	}
+
+	/**
+	 * The draft, including unsaved field changes, determines which challenges are displayed.
+	 */
+	public function test_draft_challenges(): void {
+		$user_id   = self::factory()->user->create( [ 'role' => 'administrator' ] );
+		$turnstile = [ 'settings' => [ 'type' => 'turnstile' ] ];
+		$hcaptcha  = [ 'settings' => [ 'type' => Base::NAME ] ];
+		$subject   = new NF();
+
+		wp_set_current_user( $user_id );
+		update_user_option( $user_id, 'nf_form_preview_23', [ 'fields' => [ $turnstile, $hcaptcha ] ] );
+		update_user_option( $user_id, 'nf_form_preview_24', [ 'fields' => [ $turnstile ] ] );
+
+		self::assertSame( 'before', apply_filters( 'ninja_forms_display_before_fields', 'before', 23, true ) );
+
+		foreach ( [ 'turnstile', 'recaptcha', 'recaptcha_v3' ] as $type ) {
+			self::assertFalse( apply_filters( 'ninja_forms_preview_display_type_' . $type, true ) );
+		}
+
+		self::assertTrue( apply_filters( 'ninja_forms_preview_display_type_' . Base::NAME, true ) );
+		self::assertFalse( $this->get_protected_property( $subject, 'native_turnstile_needed' ) );
+
+		apply_filters( 'ninja_forms_display_before_fields', '', 24, true );
+
+		self::assertTrue( apply_filters( 'ninja_forms_preview_display_type_turnstile', true ) );
+		self::assertFalse( apply_filters( 'ninja_forms_preview_display_type_turnstile', false ) );
+		self::assertFalse( apply_filters( 'ninja_forms_preview_display_type_turnstile', null ) );
+		self::assertTrue( $this->get_protected_property( $subject, 'native_turnstile_needed' ) );
 	}
 
 	/**
@@ -524,5 +608,242 @@ JSON;
 			constant( 'HCAPTCHA_URL' ) . "/assets/css/admin-nf$min.css",
 			$wp_styles->registered['admin-nf']->src
 		);
+	}
+
+	/**
+	 * Verify that unverified uploads stop before native handlers.
+	 *
+	 * @param bool $logged_in Whether to dispatch the authenticated AJAX action.
+	 * @dataProvider upload_users
+	 */
+	public function test_ninja_upload_protection( bool $logged_in ): void {
+		wp_set_current_user( $logged_in ? self::factory()->user->create( [ 'role' => 'subscriber' ] ) : 0 );
+		$action  = $logged_in ? 'wp_ajax_nf_fu_upload' : 'wp_ajax_nopriv_nf_fu_upload';
+		$subject = new NF();
+		$this->prepare_upload();
+		unset( $_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] );
+
+		self::assertSame( 0, has_action( $action, [ $subject, 'verify_upload' ] ) );
+		add_action(
+			$action,
+			static function () {
+				self::fail( 'The native upload handler must not run without a challenge.' );
+			}
+		);
+
+		ob_start();
+		try {
+			do_action( $action );
+			self::fail( 'Expected the AJAX request to terminate.' );
+		} catch ( WPDieException $exception ) {
+			// The uploader of Ninja Forms understands only the native format.
+			$response = [
+				'data'   => [],
+				'errors' => [ hcap_get_error_messages()['bad-signature'] ],
+				'debug'  => [],
+			];
+
+			self::assertSame( $response, json_decode( (string) ob_get_contents(), true ) );
+			self::assertNotSame( 400, http_response_code() );
+		} finally {
+			ob_end_clean();
+		}
+	}
+
+	/**
+	 * One hCaptcha response is enough for all chunks of a file, but only for them.
+	 */
+	public function test_upload_in_chunks(): void {
+		new NF();
+
+		$this->prepare_upload();
+		$this->accept_response_once();
+
+		// Files do not spend the token of the submit time.
+		add_filter( 'hcap_verify_fst_token', '__return_true', 11 );
+
+		self::assertFalse( $this->send_chunk( 0, [ 'h-captcha-response' => '' ] ) );
+		self::assertFalse( $this->send_chunk( 100, [ 'h-captcha-response' => '' ] ) );
+		self::assertTrue( $this->send_chunk( 0, [ 'h-captcha-response' => 'some response' ] ) );
+
+		// The visitor has passed the challenge for the first chunk of this file.
+		self::assertFalse( $this->send_chunk( 0 ) );
+		self::assertFalse( $this->send_chunk( 100, [ 'my_big_zip' => 'nftmp-other-big.zip' ] ) );
+		self::assertFalse( $this->send_chunk( 100, [ 'my_big_zip' => '' ] ) );
+		self::assertFalse( $this->send_chunk( 100, [ 'my_big_zip' => [ 'nftmp-abcde-big.zip' ] ] ) );
+		self::assertFalse( $this->send_chunk( 100, [], 251 ) );
+		self::assertFalse( $this->send_chunk( 99 ) );
+		self::assertFalse( $this->send_chunk( 200 ) );
+		self::assertFalse( $this->send_chunk( 100, [], 250, [ 'My big.zip', 'other.zip' ] ) );
+		self::assertFalse( $this->send_chunk( 100, [], 250, 'other.zip' ) );
+		self::assertFalse( $this->send_chunk( 100, [], 250, '0' ) );
+
+		self::assertTrue( $this->send_chunk( 100 ) );
+		self::assertFalse( $this->send_chunk( 100 ) );
+		self::assertTrue( $this->send_chunk( 200, [], 250, [ 'My big.zip' ] ) );
+		self::assertFalse( $this->send_chunk( 200 ) );
+		self::assertFalse( $this->send_chunk( 250 ) );
+
+		self::assertSame( 1, $this->siteverify );
+	}
+
+	/**
+	 * Ninja Forms can refuse a chunk after the hCaptcha check.
+	 */
+	public function test_refused_chunk(): void {
+		new NF();
+
+		$this->prepare_upload();
+		add_filter( 'hcap_test_nf_files', '__return_empty_array' );
+
+		self::assertTrue( $this->send_chunk( 0, [ 'h-captcha-response' => 'some response' ] ) );
+		self::assertFalse( $this->send_chunk( 100 ) );
+	}
+
+	/**
+	 * Only a file field receives files, even when the form has no hCaptcha.
+	 *
+	 * @param string $type     Field type.
+	 * @param array  $children Types of the fields in the repeatable fieldset.
+	 * @param bool   $expected Whether Ninja Forms receives the file.
+	 *
+	 * @dataProvider dp_test_upload_field
+	 */
+	public function test_upload_field( string $type, array $children, bool $expected ): void {
+		new NF();
+
+		$this->prepare_upload( [ $type ], $children );
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput
+		$_POST['field_id'] .= $children ? '.1_0' : '';
+
+		self::assertSame( $expected, $this->send_chunk( 0 ) );
+	}
+
+	/**
+	 * Data provider for test_upload_field().
+	 *
+	 * @return array
+	 */
+	public static function dp_test_upload_field(): array {
+		return [
+			'file'                        => [ 'file_upload', [], true ],
+			'text'                        => [ 'textbox', [], false ],
+			'fieldset with a file field'  => [ 'repeater', [ 'textbox', 'file_upload' ], true ],
+			'fieldset without file field' => [ 'repeater', [ 'textbox' ], false ],
+		];
+	}
+
+	/**
+	 * Create a form with a file field, and prepare a request of the File Uploads add-on.
+	 *
+	 * @param array $types    Types of the fields. The last field receives the file.
+	 * @param array $children Types of the fields in the repeatable fieldset.
+	 *
+	 * @return void
+	 */
+	private function prepare_upload( array $types = [ Base::NAME, 'file_upload' ], array $children = [] ): void {
+		$this->prepare_verify_request( 'some response' );
+
+		$form = Ninja_Forms()->form()->get();
+		$form->update_setting( 'title', 'Upload test' );
+		$form->save();
+		$_POST['form_id'] = (string) $form->get_id();
+
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+			[
+				'source'  => [ self::$plugin ],
+				'form_id' => (int) $form->get_id(),
+			]
+		);
+
+		foreach ( $types as $type ) {
+			$field = Ninja_Forms()->form( $form->get_id() )->field()->get();
+			$field->update_setting( 'type', $type );
+			$field->update_setting( 'label', $type );
+			$field->update_setting( 'key', $type );
+			$field->update_setting( 'fields', array_map( static fn( $child ) => [ 'type' => $child ], $children ) );
+			$field->save();
+			$_POST['field_id'] = (string) $field->get_id();
+		}
+
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter(
+			'wp_die_ajax_handler',
+			static function () {
+				return static function () {
+					throw new WPDieException();
+				};
+			}
+		);
+	}
+
+	/**
+	 * Send 100 bytes of the file 'My big.zip' as the File Uploads add-on does.
+	 *
+	 * @param int          $offset Offset of the chunk.
+	 * @param array        $post   Posted fields.
+	 * @param int          $total  File size.
+	 * @param string|array $name   File name in the header, or names of several files.
+	 *
+	 * @return bool Whether Ninja Forms has received the chunk.
+	 */
+	private function send_chunk( int $offset, array $post = [], int $total = 250, $name = 'My big.zip' ): bool {
+		$action   = 'wp_ajax_nopriv_nf_fu_upload';
+		$received = false;
+		$request  = $_POST; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$size     = min( 100, $total - $offset );
+		$native   = static function () use ( &$received, $size ) {
+			$received = true;
+
+			// phpcs:disable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput
+			$file = [
+				'name'        => 'My big.zip',
+				'tmp_name'    => $_POST['my_big_zip'] ?? 'nftmp-abcde-big.zip',
+				'size'        => $size,
+				'new_tmp_key' => 'my_big_zip',
+			];
+			// phpcs:enable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput
+
+			do_action( 'ninja_forms_before_response', [ 'files' => apply_filters( 'hcap_test_nf_files', [ $file ] ) ] );
+		};
+
+		// Every chunk is a new request.
+		hcaptcha()->has_result = false;
+		remove_all_actions( 'ninja_forms_before_response' );
+		add_action( $action, $native );
+
+		$_POST  = array_merge( $request, [ 'h-captcha-response' => '' ], $offset ? [ 'my_big_zip' => 'nftmp-abcde-big.zip' ] : [], $post );
+		$_FILES = [
+			'files-2' => [
+				'name' => $name,
+				'size' => $size,
+			],
+		];
+
+		$_SERVER['HTTP_CONTENT_RANGE']       = "bytes $offset-" . ( $offset + $size - 1 ) . "/$total";
+		$_SERVER['HTTP_CONTENT_DISPOSITION'] = wp_slash( 'attachment; filename="' . rawurlencode( current( (array) $name ) ) . '"' );
+
+		ob_start();
+
+		try {
+			do_action( $action );
+		} catch ( WPDieException $exception ) {
+			self::assertCount( 1, json_decode( (string) ob_get_contents(), true )['errors'] );
+		} finally {
+			ob_end_clean();
+			remove_action( $action, $native );
+			$_POST = $request;
+		}
+
+		return $received;
+	}
+
+	/** Guest and authenticated upload requests. */
+	public static function upload_users(): array {
+		return [
+			'guest'      => [ false ],
+			'subscriber' => [ true ],
+		];
 	}
 }

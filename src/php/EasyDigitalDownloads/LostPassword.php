@@ -65,9 +65,9 @@ class LostPassword {
 			'id'     => $this->get_expected_id(),
 		];
 
-		return preg_replace(
-			'#(<div class="edd-blocks-form__group edd-blocks-form__group-submit">[\s\S]*?<input id="edd_lost_password_submit")#',
-			'<div class="edd-blocks-form__group">' . HCaptcha::form( $args ) . '</div>$1',
+		return HCaptcha::insert_before(
+			'#<div class="edd-blocks-form__group edd-blocks-form__group-submit">[\s\S]*?<input id="edd_lost_password_submit"#',
+			'<div class="edd-blocks-form__group">' . HCaptcha::form( $args ) . '</div>',
 			(string) $block_content
 		);
 	}

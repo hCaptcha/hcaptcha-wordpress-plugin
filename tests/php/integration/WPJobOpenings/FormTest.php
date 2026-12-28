@@ -68,6 +68,8 @@ class FormTest extends HCaptchaWPTestCase {
 	 * @return void
 	 */
 	public function test_add_captcha(): void {
+		$this->open_page_with_references();
+
 		$form_id    = 5;
 		$form_attrs = [
 			'job_id' => '0005',

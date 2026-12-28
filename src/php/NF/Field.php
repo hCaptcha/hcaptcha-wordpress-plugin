@@ -16,8 +16,6 @@ namespace HCaptcha\NF;
 use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
-use HCaptcha\Helpers\Request;
-use HCaptcha\Helpers\Utils;
 use NF_Abstracts_Field;
 
 /**
@@ -96,9 +94,12 @@ class Field extends NF_Abstracts_Field implements Base {
 		$response = $field['value'] ?? '';
 		$fields   = $data['fields'];
 
+		// Ninja Forms takes the form from this ID. It has a suffix when the page contains the form several times.
+		$form_id = absint( $data['id'] ?? 0 );
+
 		unset( $fields[ $field['id'] ] );
 
-		return API::verify( $this->get_entry( $response, $fields ) );
+		return API::verify( $this->get_entry( $response, $form_id, $fields ) );
 	}
 
 	/**
@@ -124,18 +125,16 @@ class Field extends NF_Abstracts_Field implements Base {
 	 * Get entry.
 	 *
 	 * @param string $response The hCaptcha response.
+	 * @param int    $form_id  Form ID.
 	 * @param array  $fields   Form data.
 	 *
 	 * @return array
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
-	private function get_entry( string $response, array $fields ): array {
+	private function get_entry( string $response, int $form_id, array $fields ): array {
 		global $wpdb;
 
-		$form_data = Request::filter_input( INPUT_POST, 'formData' );
-		$data      = Utils::json_decode_arr( $form_data );
-		$form_id   = (int) ( $data['id'] ?? 0 );
-		$form      = Ninja_Forms()->form( $form_id );
+		$form = Ninja_Forms()->form( $form_id );
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$updated_at = $wpdb->get_var(
@@ -176,6 +175,10 @@ class Field extends NF_Abstracts_Field implements Base {
 			$label = $settings['label'];
 			$value = $fields[ $id ]['value'];
 
+			if ( 'repeater' === $type ) {
+				$emails = array_merge( $emails, $this->repeater_emails( $settings, (array) $value ) );
+			}
+
 			if ( 'email' === $type ) {
 				$emails[] = $value;
 			}
@@ -208,5 +211,26 @@ class Field extends NF_Abstracts_Field implements Base {
 			'source'  => HCaptcha::get_class_source( NF::class ),
 			'form_id' => $form_id,
 		];
+	}
+
+	/**
+	 * Resolve the saved child ID before the final native row suffix.
+	 *
+	 * @param array $settings Saved repeater settings.
+	 * @param array $rows     Submitted repeater values.
+	 */
+	private function repeater_emails( array $settings, array $rows ): array {
+		$types  = array_column( (array) ( $settings['fields'] ?? [] ), 'type', 'id' );
+		$emails = [];
+
+		foreach ( $rows as $key => $row ) {
+			$end = strrpos( (string) $key, '_' );
+			$id  = false === $end ? $key : substr( (string) $key, 0, $end );
+			if ( 'email' === ( $types[ $id ] ?? '' ) && is_string( $row['value'] ?? null ) ) {
+				$emails[] = $row['value'];
+			}
+		}
+
+		return $emails;
 	}
 }

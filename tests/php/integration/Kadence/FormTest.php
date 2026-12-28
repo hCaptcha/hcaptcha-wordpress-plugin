@@ -651,4 +651,20 @@ class FormTest extends HCaptchaPluginWPTestCase {
 			'unknown widget allowed' => [ 'unknown-widget', false ],
 		];
 	}
+
+	/** Distinguish omitted fields from an explicit empty schema. */
+	public function test_native_field_defaults(): void {
+		$subject              = new Form();
+		$method               = $this->set_method_accessibility( $subject, 'get_fields' );
+		$_POST['_kb_form_id'] = 'target';
+		$block                = [
+			'blockName' => 'kadence/form',
+			'attrs'     => [ 'uniqueID' => 'target' ],
+		];
+
+		self::assertSame( 'email', $method->invoke( $subject, [ $block ] )[1]['type'] );
+		$block['attrs']['fields'] = [];
+		self::assertSame( [], $method->invoke( $subject, [ $block ] ) );
+		self::assertSame( [], $method->invoke( $subject, [] ) );
+	}
 }

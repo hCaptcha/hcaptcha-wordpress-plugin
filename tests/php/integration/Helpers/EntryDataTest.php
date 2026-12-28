@@ -270,4 +270,19 @@ class EntryDataTest extends HCaptchaWPTestCase {
 
 		unset( $_POST['first_name'], $_POST['Ваше мнение'], $_POST['preferences'], $_POST['password'], $_POST['pass1'], $_POST['pass2'], $_POST['payment_method'] );
 	}
+
+	/** A mailbox is not a URL-encoded generic text field. */
+	public function test_literal_percent_mailbox(): void {
+		$email = '%61@example.org';
+		$data  = EntryData::from_array( [ 'email' => $email ], [] );
+		self::assertSame( $email, $data['email'] );
+	}
+
+	/** The local part survives IDNA normalization of the domain. */
+	public function test_ascii_mailbox(): void {
+		self::assertSame( 'user@example.org', EntryData::ascii_mailbox( 'user@example.org' ) );
+		if ( function_exists( 'idn_to_ascii' ) ) {
+			self::assertSame( 'tést@example.org', EntryData::ascii_mailbox( 'tést@ｅxample.org' ) );
+		}
+	}
 }

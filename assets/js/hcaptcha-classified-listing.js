@@ -4,6 +4,34 @@
 
 /* global jQuery */
 
+const builderSelector = '#rtcl-form-builder .rtcl-form-submit-btn button.rtcl-fb-btn';
+const extraForm = document.getElementById( 'rtcl-fb-extra-form' );
+
+if ( extraForm ) {
+	// This form only supplies extra fields. Its own submit button navigates away.
+	extraForm.querySelector( 'button.rtcl-submit-btn' )?.remove();
+	extraForm.addEventListener( 'submit', ( event ) => {
+		event.preventDefault();
+		const save = document.querySelector( builderSelector );
+		if ( event.submitter !== save ) {
+			save?.click();
+		}
+	} );
+
+	const builder = document.getElementById( 'rtcl-form-builder' );
+	if ( builder ) {
+		const syncButton = () => {
+			const save = builder.querySelector( '.rtcl-form-submit-btn button.rtcl-fb-btn' );
+			if ( save && save.form !== extraForm ) {
+				save.setAttribute( 'form', extraForm.id );
+				window.hCaptcha?.bindSubmitButton?.( extraForm, save, extraForm.querySelector( '.h-captcha' ) );
+			}
+		};
+		syncButton();
+		new MutationObserver( syncButton ).observe( builder, { childList: true, subtree: true } );
+	}
+}
+
 wp.hooks.addFilter(
 	'hcaptcha.formSelector',
 	'hcaptcha-classified-listing',
@@ -32,7 +60,7 @@ wp.hooks.addFilter(
 			return submitButton;
 		}
 
-		const builderButton = document.querySelector( '#rtcl-form-builder button.rtcl-fb-btn' );
+		const builderButton = document.querySelector( builderSelector );
 		builderButton?.setAttribute( 'form', form.id );
 
 		return builderButton ?? submitButton;
@@ -48,8 +76,10 @@ wp.hooks.addFilter(
 		rtcl_post_new_listing: 'form#rtcl-post-form',
 		rtcl_update_listing: 'form#rtcl-fb-extra-form',
 	};
+	const sources = new WeakMap();
 
-	$( document ).on( 'ajaxComplete', function( event, xhr, settings ) {
+	// Match before the native success handler clears the submitted form.
+	$( document ).on( 'ajaxSend.hcaptchaClassifiedListing', function( event, xhr, settings ) {
 		if ( ! ( settings.data instanceof FormData ) ) {
 			return;
 		}
@@ -61,19 +91,28 @@ wp.hooks.addFilter(
 		}
 
 		const forms = document.querySelectorAll( selector );
+		const response = settings.data.get( 'h-captcha-response' );
+		const matches = forms.length > 1 ? Array.from( forms ).filter( ( form ) =>
+			response && form.querySelector( '[name="h-captcha-response"]' )?.value === response,
+		) : forms;
 
-		if ( ! forms.length ) {
+		if ( matches.length === 1 ) {
+			sources.set( xhr, matches[ 0 ] );
+		}
+	} );
+
+	$( document ).on( 'ajaxComplete.hcaptchaClassifiedListing', function( event, xhr ) {
+		const form = sources.get( xhr );
+
+		if ( ! form?.isConnected ) {
 			return;
 		}
 
-		forms.forEach( ( form ) => {
-			if ( typeof window.hCaptchaReset === 'function' ) {
-				window.hCaptchaReset( form );
-			}
+		sources.delete( xhr );
+		window.hCaptchaReset?.( form );
 
-			form.querySelectorAll( '[name="h-captcha-response"], [name="g-recaptcha-response"]' ).forEach( ( response ) => {
-				response.value = '';
-			} );
+		form.querySelectorAll( '[name="h-captcha-response"], [name="g-recaptcha-response"]' ).forEach( ( response ) => {
+			response.value = '';
 		} );
 
 		if ( window.hCaptchaFST ) {

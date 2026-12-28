@@ -31,6 +31,7 @@ class PlaygroundTest extends HCaptchaWPTestCase {
 	public function tearDown(): void {
 		unset( $_POST, $_REQUEST );
 		delete_transient( 'hcaptcha_playground_data' );
+		delete_option( Playground::SETUP_OPTION );
 		remove_all_filters( 'wp_die_ajax_handler' );
 		remove_all_filters( 'wp_doing_ajax' );
 		remove_all_filters( 'home_url' );
@@ -56,18 +57,7 @@ class PlaygroundTest extends HCaptchaWPTestCase {
 	 * @throws ReflectionException ReflectionException.
 	 */
 	public function test_constructor_playground_mode(): void {
-		FunctionMocker::replace(
-			'defined',
-			static function ( $constant_name ) {
-				return 'HCAPTCHA_PLAYGROUND_MODE' === $constant_name;
-			}
-		);
-		FunctionMocker::replace(
-			'constant',
-			static function ( $constant_name ) {
-				return 'HCAPTCHA_PLAYGROUND_MODE' === $constant_name;
-			}
-		);
+		$this->mock_playground_mode( true );
 
 		$subject = new Playground();
 
@@ -131,7 +121,7 @@ class PlaygroundTest extends HCaptchaWPTestCase {
 	}
 
 	/**
-	 * Test constructor on a Playground host.
+	 * Explicit Playground mode retains hosted demo setup.
 	 *
 	 * @param string $url Playground home URL.
 	 *
@@ -140,6 +130,8 @@ class PlaygroundTest extends HCaptchaWPTestCase {
 	 * @throws ReflectionException ReflectionException.
 	 */
 	public function test_constructor_playground_host( string $url ): void {
+		$this->mock_playground_mode( true );
+
 		$filter = static function () use ( $url ) {
 			return $url;
 		};
@@ -171,6 +163,87 @@ class PlaygroundTest extends HCaptchaWPTestCase {
 			'Playground'   => [ 'https://playground.wordpress.net/' ],
 			'Live Preview' => [ 'http://wpsandbox.wordpress.net/scope:preview/' ],
 		];
+	}
+
+	/**
+	 * A request-dependent home URL must not authorize persistent demo setup.
+	 *
+	 * @param string    $host            Request hostname.
+	 * @param bool|null $mode            Explicit mode, or null when undefined.
+	 * @param bool      $keys_configured Whether real-mode keys were configured.
+	 *
+	 * @dataProvider dp_test_playground_host_without_opt_in
+	 * @return void
+	 */
+	public function test_playground_host_without_opt_in_preserves_site_settings( string $host, ?bool $mode, bool $keys_configured ): void {
+		$this->mock_playground_mode( $mode );
+		$settings = [
+			'mode'            => 'live',
+			'site_key'        => $keys_configured ? 'configured-site-key' : '',
+			'secret_key'      => $keys_configured ? 'configured-secret-key' : '',
+			'protect_content' => [ 'on' ],
+			'delay'           => '17',
+			'whitelisted_ips' => '198.51.100.1',
+			'blacklisted_ips' => '203.0.113.1',
+		];
+		update_option( 'hcaptcha_settings', $settings );
+		update_option( 'permalink_structure', '/%year%/%postname%/' );
+		delete_transient( 'hcaptcha_playground_data' );
+		delete_option( Playground::SETUP_OPTION );
+
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Preserve the original request hostname.
+		$original_host        = $_SERVER['HTTP_HOST'] ?? null;
+		$_SERVER['HTTP_HOST'] = $host;
+		$filter               = static function (): string {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Mirror a request-dependent WordPress URL configuration.
+			return 'http://' . ( $_SERVER['HTTP_HOST'] ?? '' ) . '/';
+		};
+		add_filter( 'home_url', $filter );
+
+		try {
+			$subject = new Playground();
+			$setup   = has_action( 'plugins_loaded', [ $subject, 'setup_playground' ] );
+
+			if ( false !== $setup ) {
+				$subject->setup_playground();
+			}
+
+			self::assertFalse( $setup );
+			self::assertSame( $settings, get_option( 'hcaptcha_settings' ) );
+			self::assertSame( '/%year%/%postname%/', get_option( 'permalink_structure' ) );
+			self::assertFalse( get_option( Playground::SETUP_OPTION ) );
+			self::assertFalse( get_transient( 'hcaptcha_playground_data' ) );
+		} finally {
+			remove_filter( 'home_url', $filter );
+
+			if ( null === $original_host ) {
+				unset( $_SERVER['HTTP_HOST'] );
+			} else {
+				$_SERVER['HTTP_HOST'] = $original_host;
+			}
+		}
+	}
+
+	/**
+	 * Both supported hostnames need an explicit opt-in, even before keys exist.
+	 *
+	 * @return array
+	 */
+	public function dp_test_playground_host_without_opt_in(): array {
+		$cases = [];
+		$modes = [
+			'undefined' => null,
+			'disabled'  => false,
+		];
+
+		foreach ( [ 'playground.wordpress.net', 'wpsandbox.wordpress.net' ] as $host ) {
+			foreach ( $modes as $label => $mode ) {
+				$cases[ $host . '-' . $label . '-with-keys' ]    = [ $host, $mode, true ];
+				$cases[ $host . '-' . $label . '-without-keys' ] = [ $host, $mode, false ];
+			}
+		}
+
+		return $cases;
 	}
 
 	/**
@@ -231,6 +304,112 @@ class PlaygroundTest extends HCaptchaWPTestCase {
 		$subject->setup_playground();
 
 		self::assertTrue( get_transient( 'hcaptcha_playground_data' )['setup'] );
+	}
+
+	/**
+	 * Setup includes plugins that were active before hCaptcha.
+	 */
+	public function test_previously_active_samples(): void {
+		$subject = $this->make_subject( false );
+		$filter  = static function (): array {
+			return [ 'jetpack/jetpack.php', 'woocommerce/woocommerce.php' ];
+		};
+
+		add_filter( 'option_active_plugins', $filter );
+
+		try {
+			$subject->setup_playground();
+			self::assertSame( 100, has_action( 'init', [ $subject, 'setup_active_samples' ] ) );
+			$subject->setup_active_samples();
+			self::assertNotNull( get_page_by_path( 'jetpack-test' ) );
+			self::assertNotNull( get_page_by_path( 'wc-order-tracking-test' ) );
+			self::assertNull( get_page_by_path( 'wpforms-test' ) );
+		} finally {
+			remove_filter( 'option_active_plugins', $filter );
+			remove_action( 'init', [ $subject, 'setup_active_samples' ], 100 );
+		}
+	}
+
+	/**
+	 * Changing Divi versions needs a second sample even without a theme name change.
+	 */
+	public function test_switch_divi_version(): void {
+		$subject = $this->make_subject( false );
+		$theme4  = $this->make_theme( '4.27.6' );
+		$theme5  = $this->make_theme( '5.1.1' );
+
+		$subject->setup_theme( 'Divi', $theme4, $theme4 );
+		$first = get_page_by_path( 'divi-test' );
+		self::assertNotNull( $first );
+
+		$subject->setup_theme( 'Divi', $theme5, $theme4 );
+		self::assertNotNull( get_page_by_path( 'divi5-test' ) );
+		$subject->setup_theme( 'Divi', $theme4, $theme5 );
+		self::assertSame( $first->ID, get_page_by_path( 'divi-test' )->ID );
+	}
+
+	/**
+	 * A failed attempt without a published form must not mark the CF7 example as ready.
+	 */
+	public function test_retry_contact_form_sample(): void {
+		$subject = $this->make_subject( false );
+		$plugin  = 'contact-form-7/wp-contact-form-7.php';
+		$subject->setup_plugin( $plugin, false );
+		self::assertNull( get_page_by_path( 'contact-form-7-test' ) );
+
+		$form_id = wp_insert_post(
+			[
+				'post_type'   => 'wpcf7_contact_form',
+				'post_status' => 'publish',
+				'post_title'  => 'Test contact form',
+			]
+		);
+		$subject->setup_plugin( $plugin, false );
+		$page = get_page_by_path( 'contact-form-7-test' );
+		self::assertNotNull( $page );
+		self::assertSame( '[contact-form-7 id="' . $form_id . '"]', $page->post_content );
+	}
+
+	/**
+	 * Clearing the transient must not restore defaults on an existing playground.
+	 */
+	public function test_playground_after_cache_loss(): void {
+		$this->make_subject()->setup_playground();
+		$settings          = get_option( 'hcaptcha_settings' );
+		$settings['delay'] = '25';
+		update_option( 'hcaptcha_settings', $settings );
+		update_option( 'permalink_structure', '/%year%/%postname%/' );
+		delete_transient( 'hcaptcha_playground_data' );
+
+		$this->make_subject()->setup_playground();
+
+		self::assertSame( '25', get_option( 'hcaptcha_settings' )['delay'] );
+		self::assertSame( '/%year%/%postname%/', get_option( 'permalink_structure' ) );
+	}
+
+	/**
+	 * Remember a pre-existing setup even after the transient expires.
+	 */
+	public function test_playground_setup_migration(): void {
+		$this->make_subject( false, [ 'setup' => true ] )->setup_playground();
+		self::assertTrue( (bool) get_option( Playground::SETUP_OPTION ) );
+	}
+
+	/**
+	 * Direct and suggested activation links must use the current admin mode.
+	 */
+	public function test_integrations_links(): void {
+		$subject  = $this->make_subject( false );
+		$method   = $this->set_method_accessibility( $subject, 'get_integrations_url' );
+		$get_href = $this->set_method_accessibility( $subject, 'get_href' );
+		$settings = hcaptcha()->settings();
+
+		$settings->set( 'menu_position', [ 'on' ] );
+		self::assertSame( admin_url( 'admin.php?page=hcaptcha&tab=integrations' ), $method->invoke( $subject ) );
+		self::assertStringContainsString( 'page=hcaptcha&tab=integrations&suggest_activate=missing_status', $get_href->invoke( $subject, 'missing_status', '' ) );
+
+		$settings->set( 'menu_position', [] );
+		self::assertSame( admin_url( 'admin.php?page=hcaptcha-integrations' ), $method->invoke( $subject ) );
 	}
 
 	/**
@@ -336,6 +515,26 @@ class PlaygroundTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * The tracking link follows the created page even after a slug change.
+	 */
+	public function test_order_tracking_url(): void {
+		$subject = $this->make_subject( false );
+		$this->set_method_accessibility( $subject, 'setup_woocommerce' )->invoke( $subject );
+		$page = get_page_by_path( 'wc-order-tracking-test' );
+		self::assertNotNull( $page );
+		$method = $this->set_method_accessibility( $subject, 'get_order_tracking_url' );
+		self::assertSame( get_permalink( $page ), $method->invoke( $this->make_subject( false ) ) );
+
+		wp_update_post(
+			[
+				'ID'        => $page->ID,
+				'post_name' => 'changed-tracking',
+			]
+		);
+		self::assertSame( get_permalink( $page->ID ), $method->invoke( $subject ) );
+	}
+
+	/**
 	 * Test admin_bar_menu().
 	 *
 	 * @return void
@@ -435,7 +634,7 @@ class PlaygroundTest extends HCaptchaWPTestCase {
 
 		try {
 			self::assertTrue( $is_playground_host->invoke( $subject ) );
-			self::assertTrue( $is_wp_playground->invoke( $subject ) );
+			self::assertFalse( $is_wp_playground->invoke( $subject ) );
 		} finally {
 			remove_filter( 'home_url', $filter );
 		}
@@ -540,6 +739,35 @@ class PlaygroundTest extends HCaptchaWPTestCase {
 
 		self::fail( "No closure found for $hook_name." );
 	}
+	/**
+	 * Set the explicit mode without changing other WordPress constants.
+	 *
+	 * @param bool|null $mode Explicit mode, or null when undefined.
+	 *
+	 * @return void
+	 */
+	private function mock_playground_mode( ?bool $mode ): void {
+		$constants = get_defined_constants();
+		unset( $constants['HCAPTCHA_PLAYGROUND_MODE'] );
+
+		if ( null !== $mode ) {
+			$constants['HCAPTCHA_PLAYGROUND_MODE'] = $mode;
+		}
+
+		FunctionMocker::replace(
+			'defined',
+			static function ( $constant_name ) use ( $constants ) {
+				return array_key_exists( $constant_name, $constants );
+			}
+		);
+		FunctionMocker::replace(
+			'constant',
+			static function ( $constant_name ) use ( $constants ) {
+				return $constants[ $constant_name ] ?? null;
+			}
+		);
+	}
+
 	/**
 	 * Make a Playground subject.
 	 *

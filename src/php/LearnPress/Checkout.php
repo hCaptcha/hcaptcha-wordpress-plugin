@@ -21,6 +21,10 @@ use LP_Request;
  * Class Checkout
  */
 class Checkout {
+	use RestVerification;
+
+	/** REST calls that initiate checkout or create a PayPal order. */
+	private const REST_ROUTE = '@^/learnpress/v1/checkout(?:/paypal/create-order)?/?$@i';
 	/**
 	 * Script handle.
 	 */
@@ -56,6 +60,7 @@ class Checkout {
 	 * @return void
 	 */
 	private function init_hooks(): void {
+		add_filter( 'rest_request_before_callbacks', [ $this, 'verify_rest' ], 10, 3 );
 		add_action( 'learn-press/payment-form', [ $this, 'add_hcaptcha' ] );
 		add_action( 'learn-press/before-checkout', [ $this, 'verify' ], 0 );
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
@@ -126,12 +131,15 @@ class Checkout {
 	 * @noinspection ThrowRawExceptionInspection
 	 */
 	public function verify(): void {
-		$error_message = API::verify_post(
-			self::NONCE,
-			self::ACTION,
-			$this->get_expected_id(),
-			EntryData::with_emails( [], [ $this->get_native_email() ] )
-		);
+		$emails = [ $this->get_native_email() ];
+
+		// The native checkout logs in to an existing account by its name.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Only selects the source of the address.
+		$entry = isset( $_POST['username'] ) && ! isset( $_POST['reg_email'] )
+			? EntryData::with_account_emails( [], $emails )
+			: EntryData::with_emails( [], $emails );
+
+		$error_message = API::verify_post( self::NONCE, self::ACTION, $this->get_expected_id(), $entry );
 
 		if ( null !== $error_message ) {
 			throw new Exception( esc_html( $error_message ) );

@@ -8,7 +8,6 @@
 namespace HCaptcha\WP;
 
 use HCaptcha\Abstracts\LostPasswordBase;
-use WP_User;
 
 /**
  * Class LostPassword
@@ -44,17 +43,16 @@ class LostPassword extends LostPasswordBase {
 	/**
 	 * Verify a lost password form.
 	 *
-	 * @param mixed              $errors Error.
-	 * @param WP_User|false|null $user   Native resolved recovery recipient.
+	 * @param mixed $errors Error.
 	 *
 	 * @return void
 	 */
-	public function verify( $errors, $user = null ): void {
+	public function verify( $errors ): void {
 		if ( ! $this->is_native_recovery_request() || ! $this->is_lost_password_action() ) {
 			return;
 		}
 
-		parent::verify( $errors, $user );
+		parent::verify( $errors );
 	}
 
 	/**

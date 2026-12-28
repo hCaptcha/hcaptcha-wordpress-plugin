@@ -26,7 +26,7 @@ class Form extends Base {
 	/**
 	 * Add captcha hook.
 	 */
-	protected const ADD_CAPTCHA_HOOK = 'give_donation_form_user_info';
+	protected const ADD_CAPTCHA_HOOK = 'give_donation_form_before_submit';
 
 	/**
 	 * Verify hook.

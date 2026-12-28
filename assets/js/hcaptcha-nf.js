@@ -11,7 +11,12 @@ const hCaptchaNF = window.hCaptchaNF || ( function( window, $ ) {
 			);
 
 			document.addEventListener( 'hCaptchaLoaded', app.onDomReady );
-			document.addEventListener( 'DOMContentLoaded', app.onDomReady );
+			if ( document.readyState === 'loading' ) {
+				document.addEventListener( 'DOMContentLoaded', app.onDomReady );
+			} else {
+				app.onDomReady();
+			}
+
 			$.ajaxPrefilter( this.ajaxPrefilter() );
 			$( document ).on( 'ajaxSuccess', app.ajaxSuccessHandler );
 		},
@@ -48,25 +53,18 @@ const hCaptchaNF = window.hCaptchaNF || ( function( window, $ ) {
 						return;
 					}
 
-					// Check if the Model has a value.
+					const fieldId = model.get( 'id' );
+					const response = document.querySelector(
+						`div[data-field-id="${ fieldId }"] textarea[name="h-captcha-response"]`,
+					);
+
+					// A validation failure can rerender the widget without clearing the model.
+					if ( response && model.get( 'value' ) !== response.value ) {
+						model.set( 'value', response.value );
+					}
+
 					if ( model.get( 'value' ) ) {
-						// Remove Error from Model.
-						nfRadio.channel( 'fields' ).request(
-							'remove:error',
-							model.get( 'id' ),
-							'required-error',
-						);
-					} else {
-						const fieldId = model.get( 'id' );
-
-						/**
-						 * @type {HTMLTextAreaElement}
-						 */
-						const hcapResponse = document.querySelector(
-							`div[data-field-id="${ fieldId }"] textarea[name="h-captcha-response"]`,
-						);
-
-						model.set( 'value', hcapResponse?.value );
+						nfRadio.channel( 'fields' ).request( 'remove:error', fieldId, 'required-error' );
 					}
 				},
 			} );

@@ -1,10 +1,12 @@
 // noinspection JSUnresolvedFunction,JSUnresolvedVariable
 
-// Mock ReadyGate so that runWhenReady executes the callback immediately
+let mockPendingBindings;
+
+// Run immediately unless the test simulates a pending DOM or API.
 jest.mock( '../../../src/js/hcaptcha/ready-gate', () => {
 	// noinspection JSUnusedGlobalSymbols
 	return jest.fn().mockImplementation( () => ( {
-		runWhenReady: ( cb ) => cb(),
+		runWhenReady: ( cb ) => mockPendingBindings ? mockPendingBindings.push( cb ) : cb(),
 	} ) );
 } );
 
@@ -72,6 +74,25 @@ describe( 'app.js', () => {
 		expect( beforeCalled ).toBe( true );
 		expect( hCaptcha.bindEvents ).toHaveBeenCalled();
 		expect( afterCalled ).toBe( true );
+	} );
+
+	test( 'coalesces pending connections of the same MEC widget and allows later rebinds', () => {
+		mockPendingBindings = [];
+		try {
+			document.body.innerHTML = '<form id="mec_fes_form"></form><h-captcha></h-captcha><form><h-captcha></h-captcha></form>';
+			const [ widget, newsletter ] = document.querySelectorAll( 'h-captcha' );
+			document.querySelector( '#mec_fes_form' ).append( widget );
+
+			mockPendingBindings.forEach( ( callback ) => callback() );
+			expect( hCaptcha.bindEvents.mock.calls ).toEqual( [ [ widget ], [ newsletter ] ] );
+			mockPendingBindings = undefined;
+
+			window.hCaptchaBindEvents( widget );
+			expect( hCaptcha.bindEvents ).toHaveBeenCalledTimes( 3 );
+		} finally {
+			mockPendingBindings = undefined;
+			document.body.innerHTML = '';
+		}
 	} );
 
 	test( 'renders CF7 Apps with its own parameters and resets only the submitted form', () => {

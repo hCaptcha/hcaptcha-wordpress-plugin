@@ -12,6 +12,7 @@ describe( 'SupportCandy portal', () => {
 		jest.useRealTimers();
 		jest.restoreAllMocks();
 		delete window.hcaptcha;
+		delete window.hCaptchaFST;
 		delete window.hCaptchaGetWidgetId;
 	} );
 
@@ -27,6 +28,7 @@ describe( 'SupportCandy portal', () => {
 		window.hCaptchaBindEvents = jest.fn();
 		window.hCaptchaReset = jest.fn();
 		window.wpsc_file_upload = nativeUpload;
+		window.wpsc_uploads_pending = jest.fn( () => false );
 		window.HCaptchaSupportCandyPortal = {
 			widgets: {
 				login: '<div class="h-captcha">Login</div>',
@@ -56,6 +58,7 @@ describe( 'SupportCandy portal', () => {
 
 		expect( document.querySelectorAll( 'form.wpsc-default-login .h-captcha' ) ).toHaveLength( 1 );
 		expect( document.querySelectorAll( 'form.wpsc-authenticate-registration .h-captcha' ) ).toHaveLength( 1 );
+		expect( document.querySelector( '.hcaptcha-support-candy-register + button' ).textContent ).toBe( 'Sign Up' );
 		expect( document.querySelectorAll( 'form.wpsc-my-profile .h-captcha' ) ).toHaveLength( 1 );
 		expect( document.querySelectorAll( '.hcaptcha-support-candy-upload .h-captcha' ) ).toHaveLength( 1 );
 		const formFilter = window.wp.hooks.addFilter.mock.calls[ 0 ][ 2 ];
@@ -72,6 +75,14 @@ describe( 'SupportCandy portal', () => {
 			( [ hook ] ) => hook === 'hcaptcha.submitButtonSelector',
 		);
 		const registrationForm = document.querySelector( '.wpsc-authenticate-registration' );
+		const cancel = registrationForm.querySelector( 'button:last-of-type' );
+		const reset = jest.fn();
+		registrationForm.addEventListener( 'reset', reset );
+		cancel.onclick = jest.fn();
+		cancel.click();
+		expect( cancel.type ).toBe( 'button' );
+		expect( cancel.onclick ).toHaveBeenCalledTimes( 1 );
+		expect( reset ).toHaveBeenCalledTimes( 1 );
 		expect( registrationForm.querySelector( submitSelector( '[type="submit"]' ) )?.textContent ).toBe( 'Sign Up' );
 		expect( window.wpsc_file_upload.hCaptchaPatched ).toBe( true );
 		const timingToken = document.createElement( 'input' );
@@ -90,7 +101,10 @@ describe( 'SupportCandy portal', () => {
 		expect( data.has( 'hcap_hp_demo' ) ).toBe( true );
 		expect( data.get( 'hcap_fst_token' ) ).toBe( 'timing-token' );
 		expect( jqXHR.always ).toHaveBeenCalledTimes( 1 );
-		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
+		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 4 );
+		for ( const [ widget ] of window.hCaptchaBindEvents.mock.calls ) {
+			expect( widget.matches( 'div.h-captcha' ) ).toBe( true );
+		}
 
 		const response = document.createElement( 'textarea' );
 		response.name = 'h-captcha-response';
@@ -99,6 +113,13 @@ describe( 'SupportCandy portal', () => {
 			response.value = '';
 		} );
 		window.hcaptcha = { execute: jest.fn().mockResolvedValue( {} ) };
+		window.hCaptchaFST = {
+			getToken: jest.fn(),
+			runWhenReady: jest.fn( async ( form, callback ) => {
+				callback();
+				return true;
+			} ),
+		};
 		window.hCaptchaGetWidgetId = jest.fn().mockReturnValue( '' );
 		const requests = [];
 		nativeUpload.mockImplementation( () => {
@@ -109,6 +130,7 @@ describe( 'SupportCandy portal', () => {
 		jest.useFakeTimers();
 		window.wpsc_file_upload( 'file', 'id', 'attachment' );
 		window.wpsc_file_upload( 'second', 'id', 'attachment' );
+		expect( window.wpsc_uploads_pending() ).toBe( true );
 		await jest.advanceTimersByTimeAsync( 500 );
 		expect( nativeUpload ).not.toHaveBeenCalled();
 		expect( window.hcaptcha.execute ).not.toHaveBeenCalled();
@@ -119,7 +141,10 @@ describe( 'SupportCandy portal', () => {
 		expect( nativeUpload ).toHaveBeenCalledWith( 'file', 'id', 'attachment' );
 		expect( data.get( response.name ) ).toBe( 'solved-token' );
 		requests[ 0 ].resolve();
+		await jest.advanceTimersByTimeAsync( 1 );
+		expect( window.wpsc_uploads_pending() ).toBe( true );
 		expect( window.hCaptchaReset ).toHaveBeenCalled();
+		expect( window.hCaptchaFST.getToken ).not.toHaveBeenCalled();
 
 		upload.querySelector( '.h-captcha' ).dataset.size = 'invisible';
 		await jest.advanceTimersByTimeAsync( 250 );
@@ -144,11 +169,36 @@ describe( 'SupportCandy portal', () => {
 		expect( nativeUpload ).toHaveBeenNthCalledWith( 3, 'second', 'id', 'attachment' );
 		requests[ 2 ].resolve();
 
+		await jest.advanceTimersByTimeAsync( 1 );
+		window.hCaptchaReset.mockClear();
+		nativeUpload.mockImplementationOnce( () => {} );
+		response.value = 'unused-response';
+		window.wpsc_file_upload( 'rejected-locally', 'id', 'attachment' );
+		await jest.advanceTimersByTimeAsync( 2500 );
+		expect( window.wpsc_uploads_pending() ).toBe( false );
+		expect( response.value ).toBe( 'unused-response' );
+		expect( window.hCaptchaReset ).not.toHaveBeenCalled();
+
 		upload.querySelector( '.h-captcha' ).remove();
 		window.wpsc_file_upload( 'exempt-file', 'id', 'attachment' );
 		await jest.advanceTimersByTimeAsync( 250 );
-		expect( nativeUpload ).toHaveBeenCalledTimes( 4 );
+		expect( nativeUpload ).toHaveBeenCalledTimes( 5 );
 		expect( nativeUpload ).toHaveBeenCalledWith( 'exempt-file', 'id', 'attachment' );
+		window.wpsc_file_upload( 'stale-file', 'id', 'attachment' );
+		upload.replaceWith( upload.cloneNode( true ) );
 		requests[ 3 ].resolve();
+		await jest.advanceTimersByTimeAsync( 500 );
+		expect( nativeUpload ).toHaveBeenCalledTimes( 5 );
+		expect( window.wpsc_uploads_pending() ).toBe( false );
+		document.body.insertAdjacentHTML( 'beforeend', '<div class="wpsc-modal-body"><input type="file" class="customer12"></div>' );
+		await jest.advanceTimersByTimeAsync( 1 );
+		const modal = document.querySelector( '.wpsc-modal-body .h-captcha' );
+		modal.innerHTML = '<textarea name="h-captcha-response">customer-token</textarea>';
+		window.wpsc_file_upload( 'customer-file', 'customer12', 'attachment', true );
+		await jest.advanceTimersByTimeAsync( 500 );
+		expect( nativeUpload ).toHaveBeenNthCalledWith( 6, 'customer-file', 'customer12', 'attachment', true );
+		expect( data.get( response.name ) ).toBe( 'customer-token' );
+		requests[ 4 ].resolve();
+		delete window.wpsc_uploads_pending;
 	} );
 } );

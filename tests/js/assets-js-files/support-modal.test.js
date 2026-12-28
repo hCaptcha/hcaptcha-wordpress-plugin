@@ -7,8 +7,11 @@ const defaultSupportModalObject = {
 	strings: {
 		copySuccess: 'Report copied to clipboard.',
 		copyError: 'Cannot copy the report automatically. Please copy it from the report field.',
+		pasteReport: 'Press Ctrl+V (Cmd+V on Mac) to paste the full report here.',
+		openGithub: 'Open GitHub',
+		openWordPress: 'Open WordPress.org',
 		summaryRequired: 'Please enter a summary before continuing.',
-		openFailed: 'Your browser blocked the new tab. Please allow popups and try again.',
+		openFailed: 'Report copied. Your browser blocked the new tab.',
 		emptyValue: 'Not provided',
 		report: {
 			summary: 'Summary',
@@ -69,18 +72,15 @@ function getDom() {
 		</div>
 	</div>
 	<div class="hcaptcha-support-action" data-hcaptcha-support-action="wordpress">
-		<button type="button" data-hcaptcha-support-continue="wordpress" disabled>Continue on WordPress.org</button>
+		<button type="button" data-hcaptcha-support-continue="wordpress">Continue on WordPress.org</button>
 		<span class="hcaptcha-support-recommended" hidden>Recommended</span>
 		<button type="button" class="hcaptcha-support-action-help" aria-describedby="hcaptcha-support-wordpress-description hcaptcha-support-wordpress-copy-description" aria-expanded="false">?</button>
 		<div class="hcaptcha-support-action-description" role="tooltip">
 			<p id="hcaptcha-support-wordpress-description" class="description">Best for setup questions.</p>
-			<p id="hcaptcha-support-wordpress-copy-description" class="description">First copy the report.</p>
+			<p id="hcaptcha-support-wordpress-copy-description" class="description">Enter a topic title and paste the report into the description.</p>
 		</div>
 	</div>
-	<div class="hcaptcha-support-action" data-hcaptcha-support-action="copy">
-		<button type="button" data-hcaptcha-support-copy>Copy report</button>
-		<div id="hcaptcha-support-status"></div>
-	</div>
+	<div id="hcaptcha-support-status"></div>
 </div>
 	`.trim();
 }
@@ -136,6 +136,17 @@ describe( 'support-modal.js', () => {
 		} ).not.toThrow();
 	} );
 
+	test.each( [ 'bug', 'feature', 'support' ] )( 'uses the translated area label in a %s report', ( type ) => {
+		bootSupportModal();
+		const area = document.getElementById( 'hcaptcha-support-area' );
+		area.options[ 0 ].textContent = 'Anmeldung';
+		document.querySelector( 'input[value="' + type + '"]' ).click();
+		area.dispatchEvent( new Event( 'change', { bubbles: true } ) );
+
+		expect( area.value ).toBe( 'Login' );
+		expect( document.getElementById( 'hcaptcha-support-report' ).value ).toContain( 'Anmeldung' );
+	} );
+
 	test( 'opens modal, focuses summary, and builds a bug report', () => {
 		bootSupportModal();
 
@@ -153,7 +164,7 @@ describe( 'support-modal.js', () => {
 		expect( report ).toContain( 'Version: 5.0.0' );
 		expect( document.querySelector( '[data-hcaptcha-support-action="github"] .hcaptcha-support-recommended' ).hidden ).toBe( false );
 		expect( document.querySelector( '[data-hcaptcha-support-action="wordpress"] .hcaptcha-support-recommended' ).hidden ).toBe( true );
-		expect( document.querySelector( '[data-hcaptcha-support-continue="wordpress"]' ).disabled ).toBe( true );
+		expect( document.querySelector( '[data-hcaptcha-support-continue="wordpress"]' ).disabled ).toBe( false );
 	} );
 
 	test( 'updates visible fields and report for feature requests', () => {
@@ -238,100 +249,213 @@ describe( 'support-modal.js', () => {
 		expect( wordpressAction.classList.contains( 'is-description-open' ) ).toBe( true );
 		expect( wordpressHelp.getAttribute( 'aria-expanded' ) ).toBe( 'true' );
 
-		document.querySelector( '[data-hcaptcha-support-copy]' ).click();
+		document.getElementById( 'hcaptcha-support-summary' ).click();
 
 		expect( wordpressAction.classList.contains( 'is-description-open' ) ).toBe( false );
 		expect( wordpressHelp.getAttribute( 'aria-expanded' ) ).toBe( 'false' );
 	} );
 
-	test( 'copy button writes report to clipboard and shows success status', async () => {
+	test.each( [ 'edit', 'reopen', 'close' ] )( 'ignore a late clipboard result after %s', async ( action ) => {
+		let finish;
+		clipboardSpy.mockReturnValueOnce( new Promise( ( resolve ) => {
+			finish = resolve;
+		} ) );
+		bootSupportModal();
+		const help = document.querySelector( '.hcaptcha-help-button' );
+		const summary = document.getElementById( 'hcaptcha-support-summary' );
+		help.click();
+		summary.value = 'First';
+		document.querySelector( '[data-hcaptcha-support-continue="github"]' ).click();
+
+		if ( action === 'edit' ) {
+			summary.value = 'Second';
+			summary.dispatchEvent( new Event( 'input', { bubbles: true } ) );
+		} else {
+			document.querySelector( '[data-hcaptcha-support-close]' ).click();
+
+			if ( action === 'reopen' ) {
+				help.click();
+			}
+		}
+
+		finish();
+		await flushPromises();
+
+		expect( document.getElementById( 'hcaptcha-support-status' ).textContent ).toBe( '' );
+		expect( openSpy ).not.toHaveBeenCalled();
+	} );
+
+	test( 'editing the report clears the copy confirmation', async () => {
 		bootSupportModal();
 
 		document.getElementById( 'hcaptcha-support-summary' ).value = 'Broken login captcha';
-		document.querySelector( '[data-hcaptcha-support-copy]' ).click();
+		document.querySelector( '[data-hcaptcha-support-continue="github"]' ).click();
 		await flushPromises();
 
-		const wordpressButton = document.querySelector( '[data-hcaptcha-support-continue="wordpress"]' );
-
-		expect( clipboardSpy ).toHaveBeenCalledWith( expect.stringContaining( 'Broken login captcha' ) );
 		expect( document.getElementById( 'hcaptcha-support-status' ).textContent ).toBe( 'Report copied to clipboard.' );
 		expect( document.getElementById( 'hcaptcha-support-status' ).className ).toBe( 'hcaptcha-support-status is-success' );
-		expect( wordpressButton.disabled ).toBe( false );
 
 		document.getElementById( 'hcaptcha-support-details' ).value = 'New detail';
 		document.getElementById( 'hcaptcha-support-modal' ).dispatchEvent( new Event( 'input', { bubbles: true } ) );
 
-		expect( wordpressButton.disabled ).toBe( true );
 		expect( document.getElementById( 'hcaptcha-support-status' ).textContent ).toBe( '' );
 		expect( document.getElementById( 'hcaptcha-support-status' ).className ).toBe( 'hcaptcha-support-status' );
 	} );
 
-	test( 'GitHub action requires summary before opening', () => {
+	test.each( [ 'github', 'wordpress' ] )( '%s requires a summary before copying or opening', ( target ) => {
 		bootSupportModal();
 
-		document.querySelector( '[data-hcaptcha-support-continue="github"]' ).click();
+		document.querySelector( `[data-hcaptcha-support-continue="${ target }"]` ).click();
 
 		expect( openSpy ).not.toHaveBeenCalled();
+		expect( clipboardSpy ).not.toHaveBeenCalled();
 		expect( document.getElementById( 'hcaptcha-support-summary' ).getAttribute( 'aria-invalid' ) ).toBe( 'true' );
 		expect( document.getElementById( 'hcaptcha-support-status' ).textContent ).toBe( 'Please enter a summary before continuing.' );
 		expect( document.getElementById( 'hcaptcha-support-status' ).className ).toBe( 'hcaptcha-support-status is-error' );
+
+		const summary = document.getElementById( 'hcaptcha-support-summary' );
+		summary.value = '  ';
+		summary.dispatchEvent( new Event( 'input', { bubbles: true } ) );
+		expect( summary.getAttribute( 'aria-invalid' ) ).toBe( 'true' );
+		summary.value = 'Corrected';
+		summary.dispatchEvent( new Event( 'input', { bubbles: true } ) );
+		expect( summary.hasAttribute( 'aria-invalid' ) ).toBe( false );
 	} );
 
-	test( 'GitHub action opens issue URL with title and body', () => {
-		bootSupportModal();
+	test.each( [ 'bug', 'feature', 'support' ] )( 'GitHub copies the full %s report and sends only the title and paste hint', async ( type ) => {
+		const systemInfo = 'Installed plugin: example\n'.repeat( 700 );
+		bootSupportModal( { systemInfo } );
 
-		document.getElementById( 'hcaptcha-support-summary' ).value = 'Broken login captcha';
-		document.getElementById( 'hcaptcha-support-actual' ).value = 'Challenge never renders';
+		document.querySelector( `input[value="${ type }"]` ).checked = true;
+		document.getElementById( 'hcaptcha-support-summary' ).value = 'Checkout & login';
+		document.getElementById( 'hcaptcha-support-details' ).value = 'Details with # and +';
 		document.querySelector( '[data-hcaptcha-support-continue="github"]' ).click();
 
-		const openedUrl = new URL( openSpy.mock.calls[ 0 ][ 0 ] );
-
-		expect( openedUrl.origin + openedUrl.pathname ).toBe( defaultSupportModalObject.githubIssueUrl );
-		expect( openedUrl.searchParams.get( 'title' ) ).toBe( 'Broken login captcha' );
-		expect( openedUrl.searchParams.get( 'body' ) ).toContain( 'Challenge never renders' );
-	} );
-
-	test( 'WordPress.org action opens support forum after report copy step', async () => {
-		bootSupportModal();
-
-		document.getElementById( 'hcaptcha-support-summary' ).value = 'Need setup help';
-
-		const copyButton = document.querySelector( '[data-hcaptcha-support-copy]' );
-		const wordpressButton = document.querySelector( '[data-hcaptcha-support-continue="wordpress"]' );
-
-		expect( wordpressButton.disabled ).toBe( true );
-
-		copyButton.click();
-		await flushPromises();
-
-		expect( wordpressButton.disabled ).toBe( false );
-
-		wordpressButton.click();
-		await flushPromises();
+		const report = document.getElementById( 'hcaptcha-support-report' ).value;
 
 		expect( clipboardSpy ).toHaveBeenCalledTimes( 1 );
-		expect( openSpy ).toHaveBeenCalledWith( defaultSupportModalObject.wordpressSupportUrl, '_blank' );
-	} );
-
-	test( 'WordPress.org action can continue after automatic copy fails', async () => {
-		clipboardSpy.mockRejectedValueOnce( new Error( 'denied' ) );
-		bootSupportModal();
-
-		document.getElementById( 'hcaptcha-support-summary' ).value = 'Need setup help';
-
-		const copyButton = document.querySelector( '[data-hcaptcha-support-copy]' );
-		const wordpressButton = document.querySelector( '[data-hcaptcha-support-continue="wordpress"]' );
-
-		copyButton.click();
+		expect( clipboardSpy ).toHaveBeenCalledWith( report );
+		expect( report ).toContain( 'Details with # and +' );
+		expect( report ).toContain( systemInfo.trim() );
+		expect( openSpy ).not.toHaveBeenCalled();
 		await flushPromises();
 
-		expect( wordpressButton.disabled ).toBe( false );
-		expect( document.getElementById( 'hcaptcha-support-status' ).textContent ).toBe( 'Cannot copy the report automatically. Please copy it from the report field.' );
-		expect( document.activeElement ).toBe( document.getElementById( 'hcaptcha-support-report' ) );
+		const url = new URL( openSpy.mock.calls[ 0 ][ 0 ] );
 
-		wordpressButton.click();
+		expect( url.origin + url.pathname ).toBe( defaultSupportModalObject.githubIssueUrl );
+		expect( Object.fromEntries( url.searchParams ) ).toEqual( {
+			title: 'Checkout & login',
+			body: `<!-- ${ defaultSupportModalObject.strings.pasteReport } -->\n\n`,
+		} );
+		expect( url.href.length ).toBeLessThanOrEqual( 2000 );
+	} );
 
+	test( 'GitHub respects the system information checkbox even for short reports', async () => {
+		bootSupportModal();
+		document.getElementById( 'hcaptcha-support-summary' ).value = 'Login';
+		document.getElementById( 'hcaptcha-support-actual' ).value = 'Challenge never renders';
+		document.getElementById( 'hcaptcha-support-include-system-info' ).checked = false;
+		document.querySelector( '[data-hcaptcha-support-continue="github"]' ).click();
+		await flushPromises();
+
+		const report = clipboardSpy.mock.calls[ 0 ][ 0 ];
+		const body = new URL( openSpy.mock.calls[ 0 ][ 0 ] ).searchParams.get( 'body' );
+
+		expect( report ).toContain( 'Challenge never renders' );
+		expect( report ).not.toContain( 'Diagnostic information' );
+		expect( report ).not.toContain( '### Begin System Info ###' );
+		expect( body ).not.toContain( 'Challenge never renders' );
+		expect( body ).toContain( 'Ctrl+V' );
+		expect( body ).toContain( 'Cmd+V' );
+	} );
+
+	test( 'GitHub limits an oversized title without changing the copied report', async () => {
+		bootSupportModal();
+		const title = '🔍'.repeat( 500 );
+		document.getElementById( 'hcaptcha-support-summary' ).value = title;
+		document.querySelector( '[data-hcaptcha-support-continue="github"]' ).click();
+		await flushPromises();
+
+		const url = new URL( openSpy.mock.calls[ 0 ][ 0 ] );
+
+		expect( url.href.length ).toBeLessThanOrEqual( 2000 );
+		expect( url.searchParams.get( 'title' ) ).toMatch( /^🔍+…$/u );
+		expect( clipboardSpy ).toHaveBeenCalledWith( expect.stringContaining( title ) );
+	} );
+
+	test.each( [ 'github', 'wordpress' ] )( '%s waits for manual copying if clipboard access is denied', async ( target ) => {
+		clipboardSpy.mockRejectedValueOnce( new Error( 'denied' ) );
+		bootSupportModal();
+		document.getElementById( 'hcaptcha-support-summary' ).value = 'Login';
+		document.querySelector( `[data-hcaptcha-support-continue="${ target }"]` ).click();
+		await flushPromises();
+
+		const report = document.getElementById( 'hcaptcha-support-report' );
+		const status = document.getElementById( 'hcaptcha-support-status' );
+		const link = status.querySelector( 'a' );
+
+		expect( openSpy ).not.toHaveBeenCalled();
+		expect( document.activeElement ).toBe( report );
+		expect( report.selectionStart ).toBe( 0 );
+		expect( report.selectionEnd ).toBe( report.value.length );
+		expect( status.textContent ).toContain( defaultSupportModalObject.strings.copyError );
+		expect( link.rel ).toContain( 'noopener' );
+
+		if ( target === 'wordpress' ) {
+			expect( link.href ).toBe( defaultSupportModalObject.wordpressSupportUrl );
+			expect( link.textContent ).toBe( 'Open WordPress.org' );
+		} else {
+			expect( new URL( link.href ).searchParams.get( 'title' ) ).toBe( 'Login' );
+			expect( new URL( link.href ).searchParams.get( 'body' ) ).toContain( defaultSupportModalObject.strings.pasteReport );
+			expect( link.textContent ).toBe( 'Open GitHub' );
+		}
+
+		document.getElementById( 'hcaptcha-support-summary' ).dispatchEvent( new Event( 'input', { bubbles: true } ) );
+		expect( status.querySelector( 'a' ) ).toBeNull();
+	} );
+
+	test.each( [ 'github', 'wordpress' ] )( '%s offers a direct link if the popup is blocked after copying', async ( target ) => {
+		bootSupportModal();
+		openSpy.mockReturnValueOnce( null );
+		document.getElementById( 'hcaptcha-support-summary' ).value = 'Login';
+		document.querySelector( `[data-hcaptcha-support-continue="${ target }"]` ).click();
+		await flushPromises();
+
+		const status = document.getElementById( 'hcaptcha-support-status' );
+
+		expect( clipboardSpy ).toHaveBeenCalledTimes( 1 );
+		expect( status.textContent ).toContain( defaultSupportModalObject.strings.openFailed );
+		expect( status.querySelector( 'a' ).href ).toBe( openSpy.mock.calls[ 0 ][ 0 ] );
+	} );
+
+	test( 'WordPress.org copies the latest report and opens the forum in one click', async () => {
+		bootSupportModal();
+		document.querySelector( 'input[value="support"]' ).click();
+		document.getElementById( 'hcaptcha-support-summary' ).value = 'Need setup help';
+		document.getElementById( 'hcaptcha-support-configure' ).value = 'Checkout';
+
+		const button = document.querySelector( '[data-hcaptcha-support-continue="wordpress"]' );
+		const report = document.getElementById( 'hcaptcha-support-report' );
+
+		button.click();
+		expect( clipboardSpy ).toHaveBeenCalledTimes( 1 );
+		expect( clipboardSpy ).toHaveBeenCalledWith( report.value );
+		expect( report.value ).toContain( 'Checkout' );
+		expect( report.value ).toContain( '### Begin System Info ###' );
+		expect( openSpy ).not.toHaveBeenCalled();
+		await flushPromises();
+		expect( openSpy ).toHaveBeenCalledTimes( 1 );
 		expect( openSpy ).toHaveBeenCalledWith( defaultSupportModalObject.wordpressSupportUrl, '_blank' );
+
+		document.getElementById( 'hcaptcha-support-details' ).value = 'Updated details';
+		document.getElementById( 'hcaptcha-support-include-system-info' ).click();
+		button.click();
+		await flushPromises();
+
+		expect( clipboardSpy ).toHaveBeenLastCalledWith( report.value );
+		expect( report.value ).toContain( 'Updated details' );
+		expect( report.value ).not.toContain( '### Begin System Info ###' );
+		expect( openSpy ).toHaveBeenCalledTimes( 2 );
 	} );
 
 	test( 'Escape closes modal and returns focus to opener', () => {
@@ -348,7 +472,7 @@ describe( 'support-modal.js', () => {
 	test( 'handles missing optional modal elements and missing configured strings', () => {
 		jest.resetModules();
 		document.body.innerHTML = getDom()
-			.replace( '<button type="button" data-hcaptcha-support-continue="wordpress" disabled>Continue on WordPress.org</button>', '' )
+			.replace( '<button type="button" data-hcaptcha-support-continue="wordpress">Continue on WordPress.org</button>', '' )
 			.replace( '<textarea id="hcaptcha-support-report" readonly></textarea>', '' )
 			.replace( '<div id="hcaptcha-support-status"></div>', '' )
 			.replace( '<textarea id="hcaptcha-support-tried"></textarea>', '' );
@@ -369,7 +493,7 @@ describe( 'support-modal.js', () => {
 		bootSupportModal();
 		const modal = document.getElementById( 'hcaptcha-support-modal' );
 		const closeButton = modal.querySelector( '[data-hcaptcha-support-close]' );
-		const copyButton = modal.querySelector( '[data-hcaptcha-support-copy]' );
+		const wordpressHelp = modal.querySelector( '[data-hcaptcha-support-action="wordpress"] .hcaptcha-support-action-help' );
 
 		document.querySelector( '.hcaptcha-help-button' ).click();
 		closeButton.focus();
@@ -378,9 +502,9 @@ describe( 'support-modal.js', () => {
 		document.dispatchEvent( backward );
 
 		expect( backwardPreventDefault ).toHaveBeenCalled();
-		expect( document.activeElement ).toBe( copyButton );
+		expect( document.activeElement ).toBe( wordpressHelp );
 
-		copyButton.focus();
+		wordpressHelp.focus();
 		const forward = new KeyboardEvent( 'keydown', { key: 'Tab', bubbles: true } );
 		const forwardPreventDefault = jest.spyOn( forward, 'preventDefault' );
 		document.dispatchEvent( forward );
@@ -430,22 +554,6 @@ describe( 'support-modal.js', () => {
 		description.click();
 
 		expect( action.classList.contains( 'is-description-open' ) ).toBe( true );
-	} );
-
-	test( 'WordPress action validates summary and blocked popups show an error', () => {
-		bootSupportModal();
-		const wordpressButton = document.querySelector( '[data-hcaptcha-support-continue="wordpress"]' );
-
-		wordpressButton.disabled = false;
-		wordpressButton.click();
-		expect( openSpy ).not.toHaveBeenCalled();
-		expect( document.getElementById( 'hcaptcha-support-summary' ).getAttribute( 'aria-invalid' ) ).toBe( 'true' );
-
-		document.getElementById( 'hcaptcha-support-summary' ).value = 'Need help';
-		openSpy.mockReturnValueOnce( null );
-		wordpressButton.click();
-
-		expect( document.getElementById( 'hcaptcha-support-status' ).textContent ).toBe( 'Your browser blocked the new tab. Please allow popups and try again.' );
 	} );
 
 	test( 'document keydown is ignored while modal is hidden', () => {
@@ -529,15 +637,19 @@ describe( 'support-modal.js', () => {
 			configurable: true,
 			value: undefined,
 		} );
-		document.querySelector( '[data-hcaptcha-support-copy]' ).click();
+		document.getElementById( 'hcaptcha-support-summary' ).value = 'Need help';
+		document.querySelector( '[data-hcaptcha-support-continue="wordpress"]' ).click();
 		await flushPromises();
 
+		expect( openSpy ).not.toHaveBeenCalled();
 		expect( document.getElementById( 'hcaptcha-support-status' ).textContent ).toBe( '' );
 
-		document.getElementById( 'hcaptcha-support-summary' ).value = 'Need help';
+		Object.defineProperty( window.navigator, 'clipboard', { configurable: true, value: { writeText: clipboardSpy } } );
 		openSpy.mockReturnValueOnce( null );
 		document.querySelector( '[data-hcaptcha-support-continue="wordpress"]' ).click();
+		await flushPromises();
 
+		expect( openSpy ).toHaveBeenCalledTimes( 1 );
 		expect( document.getElementById( 'hcaptcha-support-status' ).textContent ).toBe( '' );
 	} );
 	test( 'missing summary field is handled while rebuilding the report', () => {
@@ -565,8 +677,6 @@ describe( 'support-modal.js', () => {
 				report: {},
 			},
 		} );
-		document.querySelector( '[data-hcaptcha-support-continue="wordpress"]' ).disabled = false;
-
 		document.querySelector( '[data-hcaptcha-support-continue="wordpress"]' ).click();
 
 		expect( document.getElementById( 'hcaptcha-support-status' ).textContent ).toBe( '' );
@@ -579,7 +689,8 @@ describe( 'support-modal.js', () => {
 			},
 		} );
 
-		document.querySelector( '[data-hcaptcha-support-copy]' ).click();
+		document.getElementById( 'hcaptcha-support-summary' ).value = 'Need help';
+		document.querySelector( '[data-hcaptcha-support-continue="wordpress"]' ).click();
 		await flushPromises();
 
 		expect( document.getElementById( 'hcaptcha-support-status' ).textContent ).toBe( '' );

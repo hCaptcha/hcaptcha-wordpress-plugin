@@ -92,6 +92,44 @@ class MaxMindDb {
 	}
 
 	/**
+	 * Restore a missing weekly update and replace legacy 15-day schedules.
+	 *
+	 * @param bool $enabled Whether a MaxMind key is configured.
+	 */
+	public function ensure_update( bool $enabled ): void {
+		if ( ! $enabled ) {
+			$this->unschedule_update();
+
+			return;
+		}
+
+		if ( function_exists( 'as_get_scheduled_actions' ) ) {
+			$actions = as_get_scheduled_actions(
+				[
+					'hook'     => self::UPDATE_ACTION,
+					'group'    => 'hcaptcha',
+					'status'   => 'pending',
+					'per_page' => 2,
+				]
+			);
+
+			if ( 1 === count( $actions ) ) {
+				$schedule = reset( $actions )->get_schedule();
+
+				if ( $schedule instanceof \ActionScheduler_IntervalSchedule && WEEK_IN_SECONDS === (int) $schedule->get_recurrence() ) {
+					return;
+				}
+			}
+
+			if ( $actions ) {
+				$this->unschedule_update();
+			}
+		}
+
+		$this->schedule_update();
+	}
+
+	/**
 	 * Schedule the recurring DB update via Action Scheduler.
 	 *
 	 * @return void
@@ -127,11 +165,13 @@ class MaxMindDb {
 	/**
 	 * Load MaxMind DB if needed.
 	 *
-	 * @param string $key Maxmind key.
+	 * @param string|mixed $key Maxmind key.
 	 *
 	 * @return void
 	 */
-	public function load_db( string $key = '' ): void {
+	public function load_db( $key = '' ): void {
+		$key = is_scalar( $key ) ? (string) $key : '';
+
 		if ( ! $key ) {
 			return;
 		}

@@ -60,18 +60,26 @@ class Form {
 	 * @return string
 	 */
 	public function add_captcha( $output, array $atts ): string {
-		$search = '<div class="sdm_download_link">';
-		$args   = [
+		// Nested shortcodes render first. The last download control belongs to this item.
+		$output = (string) $output;
+		if ( ! preg_match_all( '#<div class="sdm_(?:fancy2_)?download_link">#', $output, $links, PREG_OFFSET_CAPTURE ) ) {
+			return $output;
+		}
+
+		[ $link, $offset ] = end( $links[0] );
+		$position          = $offset + strlen( $link );
+		$args              = [
 			'action' => self::ACTION,
 			'name'   => self::NONCE,
 			'id'     => $this->get_id( absint( $atts['id'] ) ),
 		];
 
-		return str_replace(
-			$search,
-			HCaptcha::form( $args ) . $search,
-			(string) $output
-		);
+		// Conditional downloads submit their own form.
+		if ( preg_match( '#<form\b[^>]*\bclass="[^"]*\bsdm-download-form\b[^"]*"[^>]*>#i', $output, $matches, PREG_OFFSET_CAPTURE, $position ) ) {
+			$position = $matches[0][1] + strlen( $matches[0][0] );
+		}
+
+		return substr_replace( $output, HCaptcha::form( $args ), $position, 0 );
 	}
 
 	/**

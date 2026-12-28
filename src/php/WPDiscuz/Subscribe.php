@@ -112,7 +112,7 @@ class Subscribe extends Base {
 	private function get_id( int $post_id ): array {
 		return [
 			'source'  => HCaptcha::get_class_source( static::class ),
-			'form_id' => $post_id,
+			'form_id' => 'subscribe_' . $post_id,
 		];
 	}
 

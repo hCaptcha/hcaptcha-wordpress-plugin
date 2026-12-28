@@ -62,10 +62,14 @@ class FormTest extends HCaptchaPluginWPTestCase {
 
 	/**
 	 * Test a form created and rendered by the live Formidable Forms plugin.
+	 *
+	 * @param bool $logged_in Render the form for a subscriber.
+	 * @dataProvider dropzone_users
 	 */
-	public function test_live_form_render(): void {
+	public function test_live_form_render( bool $logged_in ): void {
 		global $frm_settings, $wpdb;
 
+		wp_set_current_user( $logged_in ? self::factory()->user->create( [ 'role' => 'subscriber' ] ) : 0 );
 		$settings                 = FrmAppHelper::get_settings();
 		$settings->active_captcha = 'hcaptcha';
 		$settings->store();
@@ -96,6 +100,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		self::assertStringContainsString( 'type="text"', $html );
 		self::assertStringContainsString( 'class="h-captcha"', $html );
 		self::assertStringContainsString( 'hcaptcha_formidable_forms_nonce', $html );
+		self::assertTrue( wp_script_is( 'hcaptcha-form-upload' ) );
 	}
 
 	/**
@@ -129,6 +134,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	 */
 	public function tearDown(): void {
 		$GLOBALS['frm_settings'] = null;
+		wp_dequeue_script( 'hcaptcha-form-upload' );
 
 		unset( $GLOBALS['current_screen'] );
 
@@ -321,6 +327,71 @@ HTML;
 		$inline_expected = $container_start . $hcap_form . '</div>';
 
 		self::assertSame( $inline_expected, $subject->add_hcaptcha( $inline_html, $field, $atts ) );
+
+		$field['captcha_size']  = 'compact';
+		$field['captcha_theme'] = 'dark';
+		$rendered               = $subject->add_hcaptcha( $inline_html, $field, $atts );
+
+		self::assertStringContainsString( 'data-size="compact"', $rendered );
+		self::assertStringContainsString( 'data-theme="dark"', $rendered );
+
+		$field['captcha_size']  = 'default';
+		$field['captcha_theme'] = 'unsupported';
+
+		self::assertSame( $inline_expected, $subject->add_hcaptcha( $inline_html, $field, $atts ) );
+	}
+
+	/**
+	 * The saved defaults of a field must not replace the size and the theme of the plugin settings.
+	 *
+	 * @param array  $settings Size and theme of the plugin settings.
+	 * @param array  $field    Size and theme of the field.
+	 * @param string $size     Expected size.
+	 * @param string $theme    Expected theme.
+	 *
+	 * @return void
+	 * @dataProvider dp_test_size_and_theme
+	 */
+	public function test_size_and_theme( array $settings, array $field, string $size, string $theme ): void {
+		$frm_settings                 = FrmAppHelper::get_settings();
+		$active_captcha               = $frm_settings->active_captcha;
+		$frm_settings->active_captcha = 'hcaptcha';
+
+		$field = [
+			'type'          => 'captcha',
+			'captcha_size'  => $field[0],
+			'captcha_theme' => $field[1],
+		];
+
+		hcaptcha()->settings()->set( 'size', $settings[0] );
+		hcaptcha()->settings()->set( 'theme', $settings[1] );
+
+		try {
+			$html = ( new Form() )->add_hcaptcha(
+				'<div id="field_captcha" class="h-captcha"></div>',
+				$field,
+				[ 'form' => (object) [ 'id' => 5 ] ]
+			);
+		} finally {
+			$frm_settings->active_captcha = $active_captcha;
+		}
+
+		self::assertStringContainsString( 'data-size="' . $size . '"', $html );
+		self::assertStringContainsString( 'data-theme="' . $theme . '"', $html );
+	}
+
+	/**
+	 * Data provider for test_size_and_theme().
+	 *
+	 * @return array
+	 */
+	public function dp_test_size_and_theme(): array {
+		return [
+			'default field, invisible and dark' => [ [ 'invisible', 'dark' ], [ 'normal', 'light' ], 'invisible', 'dark' ],
+			'default field, compact and auto'   => [ [ 'compact', 'auto' ], [ 'normal', 'light' ], 'compact', 'auto' ],
+			'compact and dark field'            => [ [ 'normal', 'light' ], [ 'compact', 'dark' ], 'compact', 'dark' ],
+			'compact field, invisible'          => [ [ 'invisible', 'light' ], [ 'compact', 'light' ], 'invisible', 'light' ],
+		];
 	}
 
 	/**
@@ -491,7 +562,7 @@ HTML;
 			'name' => 'Email',
 		];
 		$subject = new Form();
-		$data    = $this->set_method_accessibility( $subject, 'get_data' )->invoke(
+		$entry   = $this->set_method_accessibility( $subject, 'get_entry_data' )->invoke(
 			$subject,
 			[ $field ],
 			[ 'item_meta' => [ 11 => $submitted ] ]
@@ -505,9 +576,55 @@ HTML;
 		);
 		add_filter( 'pre_transient_hcaptcha_disposable_email_blocklist', '__return_empty_array' );
 
-		self::assertSame( $expected, $data['email'] );
-		self::assertSame( $expected, $data['Email'] );
-		self::assertSame( $blocked, ( new DisposableEmail() )->is_disposable_email( $data['email'] ) );
+		self::assertSame( [ $expected ], $entry['email_addresses'] );
+		self::assertSame( $expected, $entry['data']['email'] );
+		self::assertSame( $expected, $entry['data']['Email'] );
+		self::assertSame( $blocked, ! ( new DisposableEmail() )->verify( $entry ) );
+	}
+
+	/**
+	 * A later email field cannot replace an earlier address for policy checks.
+	 */
+	public function test_all_native_email_fields_are_checked(): void {
+		$field     = (object) [
+			'id'   => 11,
+			'type' => 'email',
+			'name' => 'Email',
+		];
+		$other     = clone $field;
+		$other->id = 12;
+
+		add_filter( 'pre_transient_hcaptcha_disposable_email_blocklist', '__return_empty_array' );
+		add_filter(
+			'hcap_disposable_email_domains',
+			static function (): array {
+				return [ 'disposable.example' => true ];
+			}
+		);
+
+		$subject = new Form();
+		$method  = $this->set_method_accessibility( $subject, 'get_entry_data' );
+		$policy  = new DisposableEmail();
+		$first   = 'first@example.com';
+		$second  = 'second@example.com';
+		$blocked = 'user@disposable.example';
+
+		foreach ( [ [ $blocked, $second ], [ $first, $blocked ], [ $first, $second ] ] as $emails ) {
+			$entry = $method->invoke(
+				$subject,
+				[ $field, $other ],
+				[
+					'item_meta' => [
+						11 => [ $emails[0] ],
+						12 => $emails[1],
+					],
+				]
+			);
+
+			self::assertSame( $emails, $entry['email_addresses'] );
+			self::assertSame( $emails[0], $entry['data']['email'] );
+			self::assertSame( ! in_array( $blocked, $emails, true ), (bool) $policy->verify( $entry ) );
+		}
 	}
 
 	/**
@@ -641,6 +758,8 @@ HTML;
 	public function test_is_formidable_forms_admin_page(): void {
 		$formidable_admin_pages = [
 			'formidable_page_formidable-settings',
+			'forms_page_formidable-settings',
+			'customer-feedback_page_formidable-settings',
 		];
 
 		$subject = Mockery::mock( Form::class )->makePartial();
@@ -666,22 +785,143 @@ HTML;
 	/**
 	 * Create a form through the live Formidable Forms model.
 	 *
+	 * @param int $parent_id Saved repeater owner.
+	 *
 	 * @return int
 	 * @noinspection PhpRedundantOptionalArgumentInspection
 	 */
-	private function create_formidable_form(): int {
-		FrmAppController::install();
+	private function create_formidable_form( int $parent_id = 0 ): int {
+		static $schema_version = null;
+
+		// WordPress rolls back the version option between tests, while the tables and indexes persist.
+		if ( null === $schema_version ) {
+			FrmAppController::install();
+			$schema_version = get_option( 'frm_db_version' );
+		} else {
+			update_option( 'frm_db_version', $schema_version );
+		}
 
 		$form_id = FrmForm::create(
 			[
-				'form_key'    => uniqid( 'hcaptcha-form-', false ),
-				'name'        => 'hCaptcha integration form',
-				'description' => '',
+				'parent_form_id' => $parent_id,
+				'form_key'       => uniqid( 'hcaptcha-form-', false ),
+				'name'           => 'hCaptcha integration form',
+				'description'    => '',
 			]
 		);
 
 		self::assertIsInt( $form_id );
 
 		return $form_id;
+	}
+
+	/**
+	 * Apply the Dropzone check to the saved field's owner for both AJAX actions.
+	 *
+	 * @param bool $logged_in Dispatch the authenticated action.
+	 * @dataProvider dropzone_users
+	 */
+	public function test_dropzone_upload( bool $logged_in ): void {
+		wp_set_current_user( $logged_in ? self::factory()->user->create( [ 'role' => 'subscriber' ] ) : 0 );
+		$action   = $logged_in ? 'wp_ajax_frm_submit_dropzone' : 'wp_ajax_nopriv_frm_submit_dropzone';
+		$subject  = new Form();
+		$form_id  = $this->create_formidable_form();
+		$owner_id = $logged_in ? $form_id : $this->create_formidable_form( $form_id );
+		$file_id  = FrmField::create( FrmFieldsHelper::setup_new_vars( 'file', $owner_id ) );
+		self::assertIsInt( $file_id );
+		$field = FrmField::getOne( $file_id );
+
+		$_POST['form_id'] = '999999';
+		$errors           = null;
+		add_action(
+			$action,
+			static function ( $native_errors ) use ( &$errors, $field ) {
+				$errors = apply_filters( 'frm_validate_file', $native_errors, $field );
+			}
+		);
+		do_action( $action, [] );
+		self::assertSame( [], $errors );
+
+		self::assertIsInt( FrmField::create( FrmFieldsHelper::setup_new_vars( 'captcha', $form_id ) ) );
+		self::assertSame( [], $subject->verify_upload( [], $field ) );
+		do_action( $action, [ 'Native validation error' ] );
+		self::assertSame( [ 'Native validation error' ], $errors );
+		do_action( $action, [] );
+		self::assertSame( [ hcap_get_error_messages()['bad-signature'] ], $errors );
+
+		$this->prepare_verify_post( 'hcaptcha_formidable_forms_nonce', 'hcaptcha_formidable_forms', false );
+		$id = [
+			'source'  => [ static::$plugin ],
+			'form_id' => 999999,
+		];
+
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value( $id );
+		do_action( $action, [] );
+		self::assertSame( [ hcap_get_error_messages()['bad-signature'] ], $errors );
+
+		$id['form_id']                         = $form_id;
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value( $id );
+		do_action( $action, [] );
+		self::assertSame( [ hcap_get_error_messages()['fail'] ], $errors );
+
+		unset( $_POST['h-captcha-response'] );
+		$this->prepare_verify_request( 'valid-upload-token' );
+		do_action( $action, [] );
+		self::assertSame( [], $errors );
+
+		if ( $logged_in ) {
+			unset( $_POST['hcaptcha_formidable_forms_nonce'] );
+			do_action( $action, [] );
+			self::assertSame( [ hcap_get_error_messages()['bad-nonce'] ], $errors );
+		}
+
+		unset( $_POST['h-captcha-response'] );
+		add_filter( 'hcap_protect_form', '__return_false' );
+		do_action( $action, [] );
+		self::assertSame( [], $errors );
+	}
+
+	/**
+	 * Staff can add files on the entry screens, which have no widget.
+	 *
+	 * @param string $capability Formidable capability.
+	 * @dataProvider dp_staff_dropzone_upload
+	 */
+	public function test_staff_dropzone_upload( string $capability ): void {
+		$user = self::factory()->user->create_and_get( [ 'role' => 'editor' ] );
+		$user->add_cap( $capability );
+		wp_set_current_user( $user->ID );
+
+		new Form();
+		$form_id = $this->create_formidable_form();
+		$field   = FrmField::getOne( FrmField::create( FrmFieldsHelper::setup_new_vars( 'file', $form_id ) ) );
+		self::assertIsInt( FrmField::create( FrmFieldsHelper::setup_new_vars( 'captcha', $form_id ) ) );
+
+		$errors = null;
+		add_action(
+			'wp_ajax_frm_submit_dropzone',
+			static function () use ( &$errors, $field ) {
+				$errors = apply_filters( 'frm_validate_file', [], $field );
+			}
+		);
+		do_action( 'wp_ajax_frm_submit_dropzone' );
+
+		self::assertSame( [], $errors );
+	}
+
+	/** Capabilities to edit and to add entries in the admin. */
+	public static function dp_staff_dropzone_upload(): array {
+		return [
+			[ 'frm_edit_entries' ],
+			[ 'frm_create_entries' ],
+		];
+	}
+
+	/** Both variants of the public Dropzone form. */
+	public static function dropzone_users(): array {
+		return [
+			'guest'      => [ false ],
+			'subscriber' => [ true ],
+		];
 	}
 }

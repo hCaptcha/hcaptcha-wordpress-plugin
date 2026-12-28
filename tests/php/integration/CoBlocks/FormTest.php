@@ -92,6 +92,21 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * CoBlocks replaces a submitted form with a success message.
+	 */
+	public function test_submitted_form_does_not_schedule_sdk(): void {
+		$subject = new Form();
+		ob_start();
+		( new CoBlocks_Form() )->success_message( [ 'successText' => 'Sent' ] );
+		$message               = ob_get_clean();
+		$block                 = [ 'blockName' => 'coblocks/form' ];
+		hcaptcha()->form_shown = false;
+
+		self::assertSame( $message, $subject->add_hcaptcha( $message, $block, new WP_Block( $block ) ) );
+		self::assertFalse( hcaptcha()->form_shown );
+	}
+
+	/**
 	 * Test add_hcaptcha().
 	 *
 	 * @return void

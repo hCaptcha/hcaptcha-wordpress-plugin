@@ -14,6 +14,7 @@
 	const controllerGates = new WeakMap();
 	const controllers = new Set();
 	const contexts = [ 'product', 'cart', 'minicart', 'express_checkout' ];
+	let gateway;
 
 	function getRoots( context ) {
 		if ( 'express_checkout' === context ) {
@@ -25,6 +26,18 @@
 
 	function getField( root, name ) {
 		return root.querySelector( `[name="${ name }"]` );
+	}
+
+	// hCaptcha moves the honeypot and time token into the surrounding checkout form.
+	function getForm( root ) {
+		return root.closest( 'form.checkout' ) || root;
+	}
+
+	// A payment spends the time token, and wallet buttons in their iframes cannot renew it on a click.
+	function renewTimeToken( root ) {
+		if ( getField( getForm( root ), 'hcap_fst_token' ) ) {
+			window.hCaptchaFST?.getToken?.();
+		}
 	}
 
 	function getResponse( root ) {
@@ -56,6 +69,65 @@
 
 	function getReadyRoot( context ) {
 		return getRoots( context ).find( isReady ) || null;
+	}
+
+	function getGatewayContext( element ) {
+		if ( element.closest( 'form.checkout' ) ) {
+			return 'express_checkout';
+		}
+
+		return element.closest( '.wc-proceed-to-checkout' ) ? 'cart' : 'product';
+	}
+
+	// Stripe hides the container when there are no wallets for the selected variation.
+	function watchWalletVisibility( element, root ) {
+		const updateVisibility = () => {
+			root.hidden = element.style.display === 'none';
+		};
+
+		element.before( root );
+		updateVisibility();
+
+		if ( ! window.MutationObserver ) {
+			return null;
+		}
+
+		const observer = new MutationObserver( updateVisibility );
+		observer.observe( element, { attributeFilter: [ 'style' ] } );
+		return observer;
+	}
+
+	// WooCommerce Stripe Gateway mounts wallet iframes without Payment Plugins' controllers.
+	function syncGateway() {
+		const element = document.getElementById( 'wc-stripe-express-checkout-element' );
+
+		if ( gateway && ( gateway.element !== element || ! gateway.root.isConnected ) ) {
+			gateway.observer?.disconnect();
+			gateway = null;
+		}
+
+		if ( ! element ) {
+			return;
+		}
+
+		if ( ! gateway ) {
+			const context = getGatewayContext( element );
+			const [ root ] = getRoots( context );
+
+			if ( ! root ) {
+				return;
+			}
+
+			// Shared widgets must remain visible for the other payment methods.
+			const observer = root.hidden ? watchWalletVisibility( element, root ) : null;
+			gateway = { element, context, root, observer };
+		}
+
+		const blocked = ! isReady( gateway.root );
+		if ( element.hasAttribute( 'inert' ) !== blocked ) {
+			element.toggleAttribute( 'inert', blocked );
+			element.style.opacity = blocked ? '0.5' : '';
+		}
 	}
 
 	function syncController( controller ) {
@@ -96,6 +168,7 @@
 	}
 
 	function syncControllers( context ) {
+		syncGateway();
 		for ( const controller of controllers ) {
 			if ( context === controller.context?.getPage?.() ) {
 				syncController( controller );
@@ -104,6 +177,7 @@
 	}
 
 	function syncAllControllers() {
+		syncGateway();
 		for ( const controller of controllers ) {
 			syncController( controller );
 		}
@@ -147,6 +221,11 @@
 			}, maxProofAge );
 			proofStates.set( root, state );
 			matched = true;
+
+			// The time token must live at least as long as the proof.
+			if ( window.hCaptchaFST && ! window.hCaptchaFST.isReady( getForm( root ), maxProofAge ) ) {
+				renewTimeToken( root );
+			}
 		}
 
 		if ( matched ) {
@@ -172,7 +251,8 @@
 	}
 
 	function getProofFields( root ) {
-		const hpInput = root.querySelector( 'input[id^="hcap_hp_"]' );
+		const form = getForm( root );
+		const hpInput = form.querySelector( 'input[id^="hcap_hp_"]' );
 		const names = [
 			'h-captcha-response',
 			'hcaptcha-widget-id',
@@ -188,7 +268,8 @@
 				continue;
 			}
 
-			const field = getField( root, name );
+			const scope = name === hpInput?.name || name === 'hcap_fst_token' ? form : root;
+			const field = getField( scope, name );
 
 			if ( field ) {
 				fields[ name ] = field.value;
@@ -198,13 +279,9 @@
 		return fields;
 	}
 
-	function isStripeCheckout( options ) {
-		if ( 'POST' !== String( options?.method || '' ).toUpperCase() ) {
-			return false;
-		}
-
+	function getRoute( options ) {
 		if ( typeof options.url !== 'string' ) {
-			return '/wc-stripe/v1/cart/checkout' === options.path;
+			return typeof options.path === 'string' ? options.path.split( '?' )[ 0 ] : '';
 		}
 
 		let url;
@@ -212,22 +289,27 @@
 		try {
 			url = new URL( options.url, window.location.href );
 		} catch {
-			return false;
+			return '';
 		}
 
 		if ( url.origin !== window.location.origin ) {
-			return false;
+			return '';
 		}
 
 		if ( 'wc_stripe_frontend_request' === url.searchParams.get( 'wc-ajax' ) ) {
-			return '/wc-stripe/v1/cart/checkout' === url.searchParams.get( 'path' );
+			return url.searchParams.get( 'path' );
 		}
 
-		if ( '/wc-stripe/v1/cart/checkout' === url.searchParams.get( 'rest_route' ) ) {
-			return true;
+		const restRoute = url.searchParams.get( 'rest_route' );
+
+		if ( restRoute ) {
+			return restRoute;
 		}
 
-		return url.pathname.replace( /\/+$/, '' ).endsWith( '/wp-json/wc-stripe/v1/cart/checkout' );
+		const path = url.pathname.replace( /\/+$/, '' );
+		const index = path.indexOf( '/wp-json/' );
+
+		return -1 === index ? '' : path.slice( index + '/wp-json'.length );
 	}
 
 	function resetProof( root, context ) {
@@ -238,24 +320,39 @@
 			window.hCaptchaReset( widget );
 		}
 
+		renewTimeToken( root );
 		syncControllers( context );
 	}
 
 	function addProof( options, next ) {
-		if ( ! isStripeCheckout( options ) ) {
+		if ( 'POST' !== String( options?.method || '' ).toUpperCase() ) {
 			return next( options );
 		}
 
+		const route = getRoute( options );
 		const data = options.data;
-		const context = data?.context;
+		const isGateway = '/wc/store/v1/checkout' === route &&
+			'stripe' === data?.payment_method && Array.isArray( data.payment_data ) &&
+			data.payment_data.some( ( field ) => 'express_payment_type' === field?.key && field.value );
+
+		if ( isGateway ) {
+			syncGateway();
+			if ( ! gateway ) {
+				return next( options );
+			}
+		} else if ( '/wc-stripe/v1/cart/checkout' !== route ) {
+			return next( options );
+		}
+
+		const context = isGateway ? gateway.context : data?.context;
 
 		if ( ! data || Array.isArray( data ) || 'object' !== typeof data || ! contexts.includes( context ) ) {
 			return Promise.reject( new Error( missingProofMessage ) );
 		}
 
-		const root = getReadyRoot( context );
+		const root = isGateway ? gateway.root : getReadyRoot( context );
 
-		if ( ! root ) {
+		if ( ! isReady( root ) ) {
 			return Promise.reject( new Error( missingProofMessage ) );
 		}
 
@@ -300,11 +397,12 @@
 	};
 
 	window.hCaptchaWCStripeExpress = app;
+	syncGateway();
 	wp.hooks.addFilter( 'hcaptcha.formSelector', 'hcaptcha-wc-stripe-express', ( selector ) => `${ selector }, ${ wrapperSelector }` );
 	wp.apiFetch.use( addProof );
 	window.wcStripe?.actions?.addAction( 'payment_element_ready', syncController );
-	window.wcStripe?.actions?.addAction( 'express_element_ready', ( availableMethods, gateway ) => {
-		syncController( gateway?.controller );
+	window.wcStripe?.actions?.addAction( 'express_element_ready', ( availableMethods, paymentGateway ) => {
+		syncController( paymentGateway?.controller );
 	} );
 	if ( window.MutationObserver && document.body ) {
 		new MutationObserver( syncAllControllers ).observe( document.body, { childList: true, subtree: true } );

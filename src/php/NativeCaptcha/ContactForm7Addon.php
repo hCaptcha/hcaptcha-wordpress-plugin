@@ -10,6 +10,7 @@
 
 namespace HCaptcha\NativeCaptcha;
 
+use HCaptcha\CF7\CF7;
 use HCaptcha\MigrationWizard\SurfaceMapping;
 use WPCF7_ContactForm;
 use WPCF7_Submission;
@@ -137,6 +138,18 @@ class ContactForm7Addon {
 	 * @return bool
 	 */
 	private function has_embedded_hcaptcha( $contact_form ): bool {
-		return $contact_form instanceof WPCF7_ContactForm && false !== strpos( (string) $contact_form->prop( 'form' ), '[cf7-hcaptcha' );
+		if ( ! $contact_form instanceof WPCF7_ContactForm ) {
+			return false;
+		}
+
+		/**
+		 * Read the author template while hCaptcha temporarily marks its render positions.
+		 *
+		 * @param string            $template     Form template.
+		 * @param WPCF7_ContactForm $contact_form Contact form.
+		 */
+		$template = (string) apply_filters( 'hcap_cf7_form_template', (string) $contact_form->prop( 'form' ), $contact_form );
+
+		return CF7::has_embedded_tag( $template );
 	}
 }

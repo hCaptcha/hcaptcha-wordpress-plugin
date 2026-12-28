@@ -216,6 +216,43 @@ class LostPasswordTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * Recovery needs a solved challenge, but not a permanent email address of the account.
+	 */
+	public function test_recovery_without_email_policy(): void {
+		$user   = get_userdata( $this->factory()->user->create( [ 'user_email' => 'recipient@blocked.test' ] ) );
+		$native = array_merge( $this->native_payload( 'user_lost_password' ), [ 'user_login' => $user->user_login ] );
+
+		add_filter(
+			'hcap_disposable_email_domains',
+			static function (): array {
+				return [ 'blocked.test' => true ];
+			}
+		);
+
+		foreach ( [ false, true ] as $solved ) {
+			Messages::clear();
+			$this->prepare_verify_post( 'hcaptcha_easy_digital_downloads_lostpassword_nonce', 'hcaptcha_easy_digital_downloads_lostpassword', $solved );
+			hcaptcha()->settings()->set( 'disposable_email', [ 'on' ] );
+			hcaptcha()->has_result = false;
+
+			$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+				[
+					'source'  => [ 'easy-digital-downloads/easy-digital-downloads.php' ],
+					'form_id' => 'lost_password',
+				]
+			);
+			$this->set_route( 'POST', $native );
+
+			$expected = $solved ? [] : [ 'fail' => hcap_get_error_messages()['fail'] ];
+
+			// A rejected request removes the native handler.
+			add_action( 'edd_user_lost_password', 'edd_handle_lost_password_request' );
+			self::assertSame( (int) $solved, $this->dispatch_before_reset_key( $native ) );
+			self::assertSame( $expected, Messages::get_by_type( 'error' ) );
+		}
+	}
+
+	/**
 	 * A signed proof from another EDD form must not unlock recovery.
 	 */
 	public function test_foreign_widget_identity_stops_recovery(): void {

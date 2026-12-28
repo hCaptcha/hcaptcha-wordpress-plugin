@@ -53,14 +53,16 @@ class Login extends LoginBase {
 	/**
 	 * Verify hCaptcha.
 	 *
-	 * @param array     $post      The $_POST data.
-	 * @param array     $settings  Elementor widget settings.
-	 * @param Bootstrap $bootstrap Bootstrap instance.
+	 * @param array|mixed $post      The $_POST data.
+	 * @param array       $settings  Elementor widget settings.
+	 * @param Bootstrap   $bootstrap Bootstrap instance.
 	 *
 	 * @return void
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function verify( array $post, array $settings, Bootstrap $bootstrap ): void {
+	public function verify( $post, array $settings, Bootstrap $bootstrap ): void {
+		$post = (array) $post;
+
 		if ( ! $this->is_login_limit_exceeded() ) {
 			return;
 		}

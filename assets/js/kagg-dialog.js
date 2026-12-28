@@ -103,13 +103,13 @@ const kaggDialog = window.kaggDialog || ( function( document ) {
 
 			const { onAction } = this.settings;
 			const dialog = this.getConfirmDialog();
+			const opener = dialog.ownerDocument.activeElement;
+			const buttons = dialog.querySelectorAll( '.btn' );
 			const promise = new Promise( ( resolve ) => {
 				dialog.querySelector( '.kagg-dialog-bg' ).addEventListener( 'click', resolve );
 
-				[ ...dialog.querySelectorAll( '.btn' ) ].map( ( btn ) => {
+				buttons.forEach( ( btn ) => {
 					btn.addEventListener( 'click', resolve );
-
-					return btn;
 				} );
 			} );
 
@@ -122,6 +122,28 @@ const kaggDialog = window.kaggDialog || ( function( document ) {
 
 			dialog.querySelector( '.kagg-dialog-title' ).innerHTML = this.settings.title;
 			dialog.querySelector( '.kagg-dialog-content' ).innerHTML = this.settings.content;
+			dialog.setAttribute( 'role', 'dialog' );
+			dialog.setAttribute( 'aria-modal', 'true' );
+			dialog.setAttribute( 'aria-label', dialog.querySelector( '.kagg-dialog-title' ).textContent );
+
+			dialog.addEventListener( 'keydown', ( event ) => {
+				if ( event.key === 'Escape' ) {
+					event.preventDefault();
+					event.stopPropagation();
+					dialog.querySelector( '.kagg-dialog-bg' ).click();
+					return;
+				}
+
+				if ( event.key === 'Tab' ) {
+					const controls = dialog.querySelectorAll( 'a[href], button:enabled, input:enabled, select:enabled, textarea:enabled' );
+					const first = controls[ 0 ];
+					const last = controls[ controls.length - 1 ];
+					if ( event.target === ( event.shiftKey ? first : last ) ) {
+						event.preventDefault();
+						( event.shiftKey ? last : first ).focus();
+					}
+				}
+			} );
 
 			dialog.className = 'kagg-dialog';
 
@@ -130,12 +152,21 @@ const kaggDialog = window.kaggDialog || ( function( document ) {
 			}
 
 			dialog.classList.add( 'open' );
+			buttons[ 0 ].focus();
 
 			waitClick()
 				.then( ( result ) => {
-					onAction( result );
-
-					dialog.remove();
+					try {
+						// The action can read form controls or move focus to another dialog.
+						onAction( result );
+					} finally {
+						const active = dialog.ownerDocument.activeElement;
+						const restoreFocus = active === dialog.ownerDocument.body || dialog.contains( active );
+						dialog.remove();
+						if ( restoreFocus ) {
+							opener?.focus();
+						}
+					}
 				} );
 		},
 	};

@@ -71,7 +71,7 @@ class ForminatorDetector extends AbstractDetector {
 						'recaptcha',
 						'forminator_form',
 						DetectionResult::CONFIDENCE_HIGH,
-						'Forminator has reCAPTCHA keys configured. Forms may use reCAPTCHA.'
+						__( 'Forminator has reCAPTCHA keys configured. Forms may use reCAPTCHA.', 'hcaptcha-for-forms-and-more' )
 					),
 				];
 			}

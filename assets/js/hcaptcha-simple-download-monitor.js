@@ -2,7 +2,7 @@
 
 import { helper } from './hcaptcha-helper.js';
 
-const downloadContainer = 'div.sdm_download_item, div.sdm_download_button_box_default';
+const downloadContainer = 'div.sdm_download_link, div.sdm_fancy2_download_link, div.sdm_download_item, div.sdm_download_button_box_default';
 
 /**
  * Add hCaptcha fields to a download URL.
@@ -56,12 +56,18 @@ export function pageshowHandler( event ) {
 	const deferDownload = ( button, container ) => {
 		const widget = container?.querySelector( '.h-captcha:not(.hcaptcha-widget-id)' );
 
-		if ( ! window.HCaptchaMainObject?.formInteractionEvent || ! widget || container.dataset.hCaptchaId ) {
+		if ( ! window.HCaptchaMainObject?.formInteractionEvent || ! widget ) {
 			return false;
 		}
 
+		const automatic = 'invisible' === widget.dataset.size || 'true' === widget.dataset.force;
+		if ( container.dataset.hCaptchaId ) {
+			// A replayed click can arrive just after the visible widget was rendered.
+			return ! automatic && ! container.querySelector( '[name="h-captcha-response"]' )?.value;
+		}
+
 		// Visible challenges need the visitor to solve them before clicking Download again.
-		if ( ( 'invisible' === widget.dataset.size || 'true' === widget.dataset.force ) && ! pendingDownloads.has( button ) ) {
+		if ( automatic && ! pendingDownloads.has( button ) ) {
 			pendingDownloads.add( button );
 
 			const resumeDownload = () => {
@@ -91,19 +97,31 @@ export function pageshowHandler( event ) {
 		}
 	} );
 
-	$( 'a.sdm_download' ).on( 'click', function( event ) {
+	$( 'a.sdm_download, a.sdm_fancy2_download_dl_link' ).not( '.sdm_download_with_condition' ).on( 'click auxclick', function( event ) {
+		if ( event.type === 'auxclick' && event.button !== 1 ) {
+			return;
+		}
+
 		const link = event.currentTarget;
 		const item = link.closest( downloadContainer );
 
-		if ( ! item?.querySelector( '.h-captcha, .hcaptcha-widget-id' ) ) {
+		if ( ! link.hasAttribute( 'href' ) || ! item?.querySelector( '.h-captcha, .hcaptcha-widget-id' ) ) {
 			return;
 		}
 
-		event.preventDefault();
 		if ( deferDownload( link, item ) ) {
+			event.preventDefault();
 			return;
 		}
 
-		window.location.href = getDownloadUrl( $( item ), link.href );
+		// Let the browser honor the target and modifier keys during the native action.
+		const original = link.getAttribute( 'href' );
+		const url = getDownloadUrl( $( item ), link.href );
+		link.href = url;
+		setTimeout( () => {
+			if ( link.href === url ) {
+				link.setAttribute( 'href', original );
+			}
+		}, 0 );
 	} );
 }( jQuery ) );

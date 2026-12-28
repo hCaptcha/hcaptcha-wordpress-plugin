@@ -42,6 +42,8 @@ class FormTest extends HCaptchaWPTestCase {
 
 		self::assertSame( 10, has_action( 'cwg_instock_after_email_field', [ $subject, 'after_email_field' ] ) );
 		self::assertSame( 10, has_action( 'cwginstock_after_submit_button', [ $subject, 'after_submit_button' ] ) );
+		self::assertSame( 0, has_filter( 'cwginstock_signup_limits', [ $subject, 'verify_before_quota' ] ) );
+		self::assertSame( [ 'email' => 20 ], $subject->verify_before_quota( [ 'email' => 20 ] ) );
 		self::assertSame( 0, has_action( 'cwginstock_ajax_data', [ $subject, 'verify' ] ) );
 		self::assertSame( -1, has_action( 'wp_print_footer_scripts', [ $subject, 'enqueue_scripts' ] ) );
 		self::assertSame( 10, has_filter( 'script_loader_tag', [ $subject, 'add_type_module' ] ) );
@@ -211,6 +213,22 @@ class FormTest extends HCaptchaWPTestCase {
 			[ 'msg' => "<div class='cwginstockerror' style='color:red;'>Verification failed.</div>" ],
 			$result
 		);
+	}
+
+	/**
+	 * Load scripts before a product or category popup is opened.
+	 */
+	public function test_enqueue_scripts_for_popup(): void {
+		FunctionMocker::replace( 'is_shop', false );
+		FunctionMocker::replace( 'is_product', false );
+		FunctionMocker::replace( 'is_product_taxonomy', true );
+
+		hcaptcha()->form_shown = false;
+		( new Form() )->enqueue_scripts();
+
+		self::assertTrue( hcaptcha()->form_shown );
+		self::assertTrue( wp_script_is( 'hcaptcha-back-in-stock-notifier' ) );
+		wp_dequeue_script( 'hcaptcha-back-in-stock-notifier' );
 	}
 
 	/**

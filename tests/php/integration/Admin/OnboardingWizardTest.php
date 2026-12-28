@@ -16,6 +16,7 @@ use HCaptcha\Settings\PluginSettingsBase;
 use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
 use ReflectionClass;
 use ReflectionException;
+use RuntimeException;
 use tad\FunctionMocker\FunctionMocker;
 
 /**
@@ -34,6 +35,7 @@ class OnboardingWizardTest extends HCaptchaWPTestCase {
 	public function tearDown(): void {
 		unset(
 			$_GET[ OnboardingWizard::STEP_PARAM ],
+			$_GET[ OnboardingWizard::AUTO_SETUP_PARAM ],
 			$_GET[ OnboardingWizard::NONCE_PARAM ],
 			$_POST['nonce'],
 			$_POST['value'],
@@ -203,6 +205,69 @@ class OnboardingWizardTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * The automatic setup runs on the General tab and turns on settings of the Anti-Spam tab too.
+	 *
+	 * @throws ReflectionException ReflectionException.
+	 */
+	public function test_auto_setup_saves_settings_of_all_tabs(): void {
+		// The parent adds fields of the Anti-Spam tab to the General one.
+		add_filter(
+			'hcap_form_fields',
+			static function ( $form_fields, $instance ) {
+				return $instance instanceof General ?
+					array_diff_key( $form_fields, array_flip( [ 'set_min_submit_time', 'honeypot' ] ) ) :
+					$form_fields;
+			},
+			20,
+			2
+		);
+		$this->refresh_settings(
+			[
+				'site_key'            => 'some site key',
+				'force'               => [],
+				'honeypot'            => [],
+				'set_min_submit_time' => [],
+				'blacklisted_ips'     => '7.7.7.7',
+			]
+		);
+		$this->set_admin_user();
+		set_current_screen( 'settings_page_hcaptcha' );
+
+		$general = $this->get_general_tab();
+
+		self::assertArrayNotHasKey( 'honeypot', $this->set_method_accessibility( $general, 'form_fields' )->invoke( $general ) );
+
+		$_GET[ OnboardingWizard::AUTO_SETUP_PARAM ] = '1';
+		$_GET[ OnboardingWizard::NONCE_PARAM ]      = wp_create_nonce( OnboardingWizard::AUTO_SETUP_ACTION );
+
+		// The setup ends with a redirect and exit.
+		add_filter(
+			'wp_redirect',
+			static function () {
+				throw new RuntimeException( 'redirect' );
+			}
+		);
+
+		// Saving the settings of a tab filters them.
+		add_filter( 'pre_update_option_' . PluginSettingsBase::OPTION_NAME, [ $general, 'pre_update_option_filter' ], 10, 2 );
+
+		try {
+			$general->maybe_handle_onboarding_auto_setup();
+			self::fail( 'The setup has not finished.' );
+		} catch ( RuntimeException $e ) {
+			self::assertSame( 'redirect', $e->getMessage() );
+		}
+
+		$saved = get_option( PluginSettingsBase::OPTION_NAME );
+
+		self::assertSame( [ 'on' ], $saved['force'] );
+		self::assertSame( [ 'on' ], $saved['honeypot'] );
+		self::assertSame( [ 'on' ], $saved['set_min_submit_time'] );
+		self::assertSame( '7.7.7.7', $saved['blacklisted_ips'] );
+		self::assertSame( 'some site key', $saved['site_key'] );
+	}
+
+	/**
 	 * Test verify_request().
 	 */
 	public function test_verify_request(): void {
@@ -297,6 +362,34 @@ class OnboardingWizardTest extends HCaptchaWPTestCase {
 		self::assertSame( HCAPTCHA_URL . '/assets/css/onboarding-wizard.min.css', $style->src );
 		self::assertSame( [], $style->deps );
 		self::assertSame( HCAPTCHA_VERSION, $style->ver );
+	}
+
+	/**
+	 * Only the active wizard may localize the shared script in tabs mode.
+	 *
+	 * @throws ReflectionException ReflectionException.
+	 */
+	public function test_admin_enqueue_scripts_on_shared_screen(): void {
+		$this->refresh_settings( [ OnboardingWizard::OPTION_NAME => 'step 8' ] );
+		$general      = $this->get_general_tab();
+		$integrations = hcaptcha()->settings()->get_tab( Integrations::class );
+
+		foreach ( [ $general, $integrations ] as $tab ) {
+			$this->set_protected_property( $tab, 'admin_mode', 'tabs' );
+		}
+
+		FunctionMocker::replace(
+			'filter_input',
+			static function ( $type, $key ) {
+				return 'tab' === $key ? 'integrations' : 'hcaptcha';
+			}
+		);
+		set_current_screen( 'settings_page_hcaptcha' );
+		$this->make_initialized_wizard( $integrations )->admin_enqueue_scripts();
+		$this->make_initialized_wizard( $general )->admin_enqueue_scripts();
+		$data = wp_scripts()->registered[ OnboardingWizard::HANDLE ]->extra['data'];
+		self::assertStringContainsString( '"page":"integrations"', $data );
+		self::assertStringNotContainsString( '"page":"general"', $data );
 	}
 
 	/**
@@ -418,6 +511,35 @@ class OnboardingWizardTest extends HCaptchaWPTestCase {
 
 		self::assertSame( '{"success":true}', $json );
 		self::assertSame( $value, $option[ OnboardingWizard::OPTION_NAME ] );
+	}
+
+	/** A rejected write must not trigger the completion dialog. */
+	public function test_ajax_update_rejected_completion(): void {
+		$this->set_admin_user();
+		$this->refresh_settings(
+			[
+				OnboardingWizard::OPTION_NAME => 'step 9',
+				'avada_status'                => [ 'login' ],
+			]
+		);
+		$_REQUEST['nonce'] = wp_create_nonce( OnboardingWizard::UPDATE_ACTION );
+		$_POST['value']    = 'completed';
+
+		$hook   = 'pre_update_option_' . PluginSettingsBase::OPTION_NAME;
+		$reject = static function ( $value, $old_value ) {
+			return $old_value;
+		};
+		add_filter( $hook, $reject, PHP_INT_MAX, 2 );
+		try {
+			$response = json_decode( $this->run_ajax_update( $this->get_general_tab() ), true );
+		} finally {
+			remove_filter( $hook, $reject, PHP_INT_MAX );
+		}
+
+		$stored = get_option( PluginSettingsBase::OPTION_NAME );
+		self::assertSame( 'step 9', $stored[ OnboardingWizard::OPTION_NAME ] );
+		self::assertSame( [ 'login' ], $stored['avada_status'] );
+		self::assertFalse( $response['success'] );
 	}
 
 	/**

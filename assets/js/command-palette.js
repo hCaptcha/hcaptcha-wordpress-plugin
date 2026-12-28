@@ -40,6 +40,14 @@ const commandPalette = function() {
 };
 
 commandPalette.navigate = function( url ) {
+	const target = new URL( url, window.location.href );
+
+	// Navigating to the current fragment does not fire hashchange.
+	if ( target.hash && target.href === window.location.href && window.hCaptchaSettingsBase?.highlightHash ) {
+		window.hCaptchaSettingsBase.highlightHash( target.hash.slice( 1 ) );
+		return;
+	}
+
 	window.location.href = url;
 };
 

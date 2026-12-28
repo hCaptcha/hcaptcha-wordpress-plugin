@@ -110,6 +110,8 @@ class OrderWithdrawalTest extends WooCommerceTestCase {
 	 * Test hCaptcha insertion into the live WooCommerce review template.
 	 */
 	public function test_template_part_injection(): void {
+		$this->open_page_with_references();
+
 		$hcaptcha = $this->get_hcap_form(
 			[
 				'action' => 'hcaptcha_wc_order_withdrawal',

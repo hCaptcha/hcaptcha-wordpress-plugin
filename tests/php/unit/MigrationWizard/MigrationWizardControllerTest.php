@@ -69,6 +69,10 @@ class MigrationWizardControllerTest extends HCaptchaTestCase {
 					return $plugin_url;
 				}
 
+				if ( 'HCAPTCHA_PATH' === $name ) {
+					return '/plugin';
+				}
+
 				if ( 'HCAPTCHA_VERSION' === $name ) {
 					return $plugin_version;
 				}
@@ -112,10 +116,14 @@ class MigrationWizardControllerTest extends HCaptchaTestCase {
 			->with(
 				MigrationWizard::HANDLE,
 				$plugin_url . "/assets/js/migration-wizard$min.js",
-				[ MigrationWizard::DIALOG_HANDLE ],
+				[ MigrationWizard::DIALOG_HANDLE, 'wp-i18n' ],
 				$plugin_version,
 				true
 			)
+			->once();
+
+		WP_Mock::userFunction( 'wp_set_script_translations' )
+			->with( MigrationWizard::HANDLE, 'hcaptcha-for-forms-and-more', '/plugin/languages' )
 			->once();
 
 		WP_Mock::userFunction( 'admin_url' )
@@ -146,8 +154,7 @@ class MigrationWizardControllerTest extends HCaptchaTestCase {
 							&& $apply_nonce === $data['applyNonce']
 							&& 'OK' === $data['i18n']['okBtnText']
 							&& 'reCAPTCHA' === $data['i18n']['providerRecaptcha']
-							&& 'Turnstile' === $data['i18n']['providerTurnstile']
-							&& isset( $data['i18n']['foundSurfaces'][0], $data['i18n']['migratableCount'][1] );
+							&& 'Turnstile' === $data['i18n']['providerTurnstile'];
 					}
 				)
 			)
@@ -176,9 +183,9 @@ class MigrationWizardControllerTest extends HCaptchaTestCase {
 		$settings->shouldReceive( 'get' )->with( 'secret_key' )->once()->andReturn( 'secret-key' );
 		$settings->shouldReceive( 'tab_url' )->with( General::class )->once()->andReturn( 'https://example.test/general' );
 		$settings->shouldReceive( 'tab_url' )->with( Integrations::class )->once()->andReturn( 'https://example.test/integrations' );
-		$main->shouldReceive( 'settings' )->with()->once()->andReturn( $settings );
+		$main->shouldReceive( 'settings' )->with()->twice()->andReturn( $settings );
 
-		WP_Mock::userFunction( 'hcaptcha' )->with()->once()->andReturn( $main );
+		WP_Mock::userFunction( 'hcaptcha' )->with()->twice()->andReturn( $main );
 		WP_Mock::userFunction( 'get_transient' )
 			->with( MigrationWizard::STATE_TRANSIENT )
 			->once()
@@ -186,6 +193,8 @@ class MigrationWizardControllerTest extends HCaptchaTestCase {
 		WP_Mock::passthruFunction( 'esc_url' );
 		WP_Mock::passthruFunction( 'esc_attr' );
 		WP_Mock::passthruFunction( 'esc_html__' );
+		WP_Mock::passthruFunction( '__' );
+		WP_Mock::passthruFunction( 'esc_html' );
 		WP_Mock::userFunction( 'wp_json_encode' )
 			->with( $saved_state )
 			->once()
@@ -213,6 +222,9 @@ class MigrationWizardControllerTest extends HCaptchaTestCase {
 		self::assertStringContainsString( 'data-has-keys="1"', $output );
 		self::assertStringContainsString( 'data-settings-url="https://example.test/general"', $output );
 		self::assertStringContainsString( 'Scan Site', $output );
+		foreach ( [ 'reCAPTCHA', 'Cloudflare Turnstile', 'MTCaptcha', 'Really Simple CAPTCHA', 'Prosopo Procaptcha' ] as $provider ) {
+			self::assertSame( 2, substr_count( $output, $provider ), $provider );
+		}
 		self::assertStringContainsString( 'View Integrations', $output );
 	}
 
@@ -496,7 +508,7 @@ class MigrationWizardControllerTest extends HCaptchaTestCase {
 		$main     = Mockery::mock( Main::class )->makePartial();
 
 		$settings->shouldReceive( 'get' )->with( 'site_key' )->once()->andReturn( '' );
-		$settings->shouldReceive( 'get' )->with( 'secret_key' )->once()->andReturn( 'secret-key' );
+		$settings->shouldReceive( 'get' )->with( 'secret_key' )->never();
 		$main->shouldReceive( 'settings' )->with()->once()->andReturn( $settings );
 
 		WP_Mock::passthruFunction( '__' );
@@ -580,11 +592,12 @@ class MigrationWizardControllerTest extends HCaptchaTestCase {
 
 		$scanner->shouldReceive( 'scan' )->once()->andReturn( new ScanResult( [ $detection ], [], [] ) );
 		$settings->shouldReceive( 'get_raw_settings' )->with()->once()->andReturn( 'broken' );
-		$main->shouldReceive( 'settings' )->with()->once()->andReturn( $settings );
+		$settings->shouldReceive( 'get' )->with( 'site_key' )->once()->andReturn( '' );
+		$main->shouldReceive( 'settings' )->with()->twice()->andReturn( $settings );
 		$subject->shouldAllowMockingProtectedMethods();
 		$subject->shouldReceive( 'create_scanner' )->once()->andReturn( $scanner );
 
-		WP_Mock::userFunction( 'hcaptcha' )->with()->once()->andReturn( $main );
+		WP_Mock::userFunction( 'hcaptcha' )->with()->twice()->andReturn( $main );
 		WP_Mock::userFunction( 'set_transient' )
 			->with(
 				MigrationWizard::STATE_TRANSIENT,
@@ -600,6 +613,7 @@ class MigrationWizardControllerTest extends HCaptchaTestCase {
 		$result = $subject->scan();
 
 		self::assertSame( [], $result['already_enabled'] );
+		self::assertFalse( $result['has_keys'] );
 	}
 
 	/**
@@ -626,11 +640,12 @@ class MigrationWizardControllerTest extends HCaptchaTestCase {
 			->with()
 			->once()
 			->andReturn( [ 'wp_status' => [ 'login' ] ] );
-		$main->shouldReceive( 'settings' )->with()->once()->andReturn( $settings );
+		$settings->shouldReceive( 'get' )->with( 'site_key' )->once()->andReturn( '' );
+		$main->shouldReceive( 'settings' )->with()->twice()->andReturn( $settings );
 		$subject->shouldAllowMockingProtectedMethods();
 		$subject->shouldReceive( 'create_scanner' )->once()->andReturn( $scanner );
 
-		WP_Mock::userFunction( 'hcaptcha' )->with()->once()->andReturn( $main );
+		WP_Mock::userFunction( 'hcaptcha' )->with()->twice()->andReturn( $main );
 		WP_Mock::userFunction( 'set_transient' )
 			->with(
 				MigrationWizard::STATE_TRANSIENT,
@@ -646,6 +661,7 @@ class MigrationWizardControllerTest extends HCaptchaTestCase {
 		$result = $subject->scan();
 
 		self::assertSame( [], $result['already_enabled'] );
+		self::assertFalse( $result['has_keys'] );
 	}
 
 	/**

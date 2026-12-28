@@ -69,7 +69,15 @@ wp.hooks.addFilter(
 		const urlParams = new URLSearchParams( data );
 		const action = urlParams.get( 'action' );
 		const nodeId = urlParams.get( 'node_id' );
-		const $node = $( '[data-node=' + nodeId + ']' );
+		if ( ! nodeId || ! [ 'fl_builder_email', 'fl_builder_login_form_submit', 'fl_builder_subscribe_form_submit' ].includes( action ) ) {
+			return;
+		}
+		const $node = $( '[data-node]' ).filter( ( index, el ) => el.dataset.node === nodeId );
+
+		// Legacy Subscribe modules parse the response themselves, even on validation failure.
+		if ( action === 'fl_builder_subscribe_form_submit' && options.dataTypes?.[ 0 ] === '*' ) {
+			options.dataTypes[ 0 ] = 'text';
+		}
 
 		helper.addHCaptchaData(
 			options,
@@ -92,14 +100,7 @@ wp.hooks.addFilter(
 			$node,
 		);
 
-		if (
-			[
-				'fl_builder_email',
-				'fl_builder_login_form_submit',
-				'fl_builder_subscribe_form_submit',
-			].includes( action ) &&
-			'function' === typeof jqXHR?.always
-		) {
+		if ( 'function' === typeof jqXHR?.always ) {
 			jqXHR.always( () => {
 				if ( 'function' === typeof window.hCaptchaFST?.getToken ) {
 					window.hCaptchaFST.getToken();

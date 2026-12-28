@@ -275,7 +275,8 @@ HTML;
 		$cf7_shortcode         = '[contact-form-7 id="4315f34" title="Contact form 2"]';
 		$live_container        = '<div id="postbox-container-live" class="postbox-container"><div id="form-live"><h3>Live Form</h3>' . $cf7_shortcode . '</div></div>';
 		$stripe_form           = '<div class="wpcf7-stripe">Some Stripe content</div>';
-		$live_stripe_container = '<div id="postbox-container-live" class="postbox-container"><div id="form-live"><h3>Live Form</h3>' . $stripe_form . '</div></div>';
+		$live_stripe_container = '<div id="postbox-container-live" class="postbox-container"><div id="form-live"><h3>Live Form</h3>' .
+			'<p class="hcaptcha-cf7-stripe-notice">The hCaptcha settings for this form are independent of the Stripe payment field.</p>' . $stripe_form . '</div></div>';
 
 		$expected = <<<HTML
 <div class="wrap" id="wpcf7-contact-form-editor">
@@ -413,7 +414,7 @@ HTML;
 		FunctionMocker::replace( '\HCaptcha\CF7\current_user_can', true );
 		$_REQUEST['nonce']  = wp_create_nonce( Admin::UPDATE_FORM_ACTION );
 		$_POST['shortcode'] = '';
-		$_POST['form']      = '[text* your-name]';
+		$_POST['form']      = '[text* your-name]<select name="size"><option>M</option></select><input type="submit" value="Send"><not-allowed></not-allowed>';
 		$die_handler        = static function () {
 			return static function () {};
 		};
@@ -426,6 +427,18 @@ HTML;
 			$response = json_decode( ob_get_clean(), true );
 			self::assertTrue( $response['success'] );
 			self::assertStringContainsString( 'your-name', $response['data'] );
+			self::assertStringContainsString( '<select name="size">', $response['data'] );
+			self::assertStringContainsString( '<option>M</option>', $response['data'] );
+			self::assertStringContainsString( 'type="submit"', $response['data'] );
+			self::assertStringNotContainsString( '<not-allowed', $response['data'] );
+			self::assertStringNotContainsString( 'hcaptcha-cf7-stripe-notice', $response['data'] );
+
+			$_POST['form'] = '<div class="wpcf7-stripe">Stripe</div>';
+			ob_start();
+			( new Admin() )->update_form();
+			$response = json_decode( ob_get_clean(), true );
+			self::assertTrue( $response['success'] );
+			self::assertSame( 1, substr_count( $response['data'], 'hcaptcha-cf7-stripe-notice' ) );
 		} finally {
 			remove_filter( 'wp_doing_ajax', '__return_true' );
 			remove_filter( 'wp_die_ajax_handler', $die_handler );

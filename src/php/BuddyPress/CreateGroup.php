@@ -110,7 +110,14 @@ class CreateGroup {
 	 * @return bool|WP_Error
 	 */
 	public function verify_rest( $permission, WP_REST_Request $request ) {
-		if ( true !== $permission ) {
+		$id = $this->get_expected_id();
+
+		if (
+			true !== $permission ||
+			current_user_can( 'bp_moderate' ) ||
+			/** This filter is documented in src/php/Helpers/HCaptcha.php. */
+			! apply_filters( 'hcap_protect_form', true, $id['source'], $id['form_id'] )
+		) {
 			return $permission;
 		}
 
@@ -128,7 +135,7 @@ class CreateGroup {
 			],
 			[]
 		);
-		$error     = API::verify_post_data( self::NAME, self::ACTION, $post_data, $this->get_expected_id(), $entry );
+		$error     = API::verify_post_data( self::NAME, self::ACTION, $post_data, $id, $entry );
 
 		return null === $error ? true : new WP_Error( 'hcaptcha_bp_rest_group', $error, [ 'status' => 400 ] );
 	}

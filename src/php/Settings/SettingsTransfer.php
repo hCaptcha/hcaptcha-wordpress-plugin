@@ -8,6 +8,8 @@
 namespace HCaptcha\Settings;
 
 use HCaptcha\Admin\MaxMindDb;
+use HCaptcha\Admin\OnboardingWizard;
+use HCaptcha\AntiSpam\DisposableEmail;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Helpers\Request;
 use WP_Error;
@@ -66,8 +68,10 @@ class SettingsTransfer {
 		}
 
 		// Remove keys from settings to avoid duplication and accidental exposure.
-		// The network-wide mode belongs to the exporting site, not to the settings.
-		unset( $old_settings['site_key'], $old_settings['secret_key'], $old_settings['maxmind_key'], $old_settings[ General::NETWORK_WIDE ] );
+		unset( $old_settings['site_key'], $old_settings['secret_key'], $old_settings['maxmind_key'], $old_settings['license'] );
+
+		// Network mode and setup progress belong to the individual installation.
+		unset( $old_settings[ General::NETWORK_WIDE ], $old_settings[ OnboardingWizard::OPTION_NAME ] );
 
 		$data = [
 			'meta'     => [
@@ -145,20 +149,21 @@ class SettingsTransfer {
 
 		$old_settings         = $settings->get_raw_settings();
 		$old_network_settings = $network_wide ? get_site_option( PluginSettingsBase::OPTION_NAME, [] ) : null;
-		// REST and Abilities callers may import only a few fields. Preserve every
-		// omitted setting, including checkboxes that admin form saves treat as off.
-		$new_settings = array_replace( (array) $old_settings, $new_settings );
 
-		// Apply the same field-specific sanitization as each admin settings tab.
+		// Only sanitize incoming fields. Omitted values have already been saved by their own tabs.
 		foreach ( $settings->get_tabs() as $tab ) {
 			$new_settings = $tab->sanitize_option_callback( $new_settings );
 		}
 
+		// Preserve omitted settings, including checkboxes that admin form saves treat as off.
+		$new_settings = array_replace( (array) $old_settings, $new_settings );
+
 		// Prepare the combined settings value like the admin UI does.
-		$prepared = $general->pre_update_option_filter( $new_settings, $old_settings );
+		$prepared = $general->pre_update_option_filter( $new_settings, $old_settings, true );
 
 		if ( $prepared !== $old_settings ) {
-			$updated = update_option( PluginSettingsBase::OPTION_NAME, $prepared );
+			// The active tab must not prepare this combined value a second time.
+			$updated = false !== $prepared && SettingsStorage::write_prepared( $prepared, false );
 
 			if ( ! $updated ) {
 				return new WP_Error(
@@ -175,11 +180,65 @@ class SettingsTransfer {
 		// Synchronize MaxMind from the value actually saved in the site option.
 		$saved_settings = $this->get_saved_import_settings( $network_wide, (array) $prepared );
 		$this->sync_maxmind_db( $settings, (array) $old_settings, $saved_settings );
+		$this->sync_disposable_email( $settings, (array) $old_settings, $saved_settings, $network_wide );
 
-		$settings->init(); // Re-read options.
+		$settings->init(); // Use the imported credentials for license detection.
 		HCaptcha::save_license_level();
+		$settings->refresh_settings(); // Expose the stored license in this request.
 
 		return null;
+	}
+
+	/**
+	 * Allow only editable fields in the current scope, for both forms and imports.
+	 *
+	 * Everyone who manages the settings may change the keys. Hosts need more rights, as scripts are loaded from them.
+	 *
+	 * @param array $value  Submitted values.
+	 * @param array $fields Field definitions.
+	 * @param bool  $import Whether the settings are imported.
+	 *
+	 * @return array
+	 */
+	public static function filter_fields( array $value, array $fields, bool $import = false ): array {
+		$value = array_intersect_key( $value, $fields );
+
+		foreach ( $value as $key => $setting ) {
+			$field = $fields[ $key ];
+
+			if ( in_array( $field['type'], [ 'file', 'button' ], true ) ||
+				( General::SECTION_ENTERPRISE === ( $field['section'] ?? '' ) && ! Advanced::can_edit_enterprise_hosts( $import ) )
+			) {
+				unset( $value[ $key ] );
+			}
+		}
+
+		return $value;
+	}
+
+	/**
+	 * Whether the current user may not import Enterprise hosts that the file contains.
+	 *
+	 * @param array $payload    Import payload.
+	 * @param bool  $allow_keys Whether keys and hosts are imported.
+	 *
+	 * @return bool
+	 */
+	public function has_skipped_hosts( array $payload, bool $allow_keys ): bool {
+		if ( Advanced::can_edit_enterprise_hosts( true ) ) {
+			return false;
+		}
+
+		$settings = hcaptcha()->settings();
+		$fields   = General::get_all_form_fields();
+
+		foreach ( $this->get_import_settings( $payload, $allow_keys ) as $key => $host ) {
+			if ( General::SECTION_ENTERPRISE === ( $fields[ $key ]['section'] ?? '' ) && $host && $settings->get( $key ) !== $host ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -224,6 +283,27 @@ class SettingsTransfer {
 	}
 
 	/**
+	 * Synchronize blocklist updates when importing outside the Anti-spam tab.
+	 *
+	 * @param Settings $settings     Plugin settings.
+	 * @param array    $old_settings Settings before the import.
+	 * @param array    $new_settings Imported settings.
+	 * @param bool     $network_wide Whether the option is network-wide.
+	 */
+	private function sync_disposable_email( Settings $settings, array $old_settings, array $new_settings, bool $network_wide ): void {
+		if ( ( $new_settings['disposable_email'][0] ?? '' ) === ( $old_settings['disposable_email'][0] ?? '' ) ) {
+			return;
+		}
+
+		$tab  = $settings->get_tab( AntiSpamPage::class );
+		$hook = ( $network_wide ? 'pre_update_site_option_' : 'pre_update_option_' ) . PluginSettingsBase::OPTION_NAME;
+
+		if ( $tab instanceof AntiSpamPage && false === has_filter( $hook, [ $tab, 'maybe_toggle_disposable_email' ] ) && hcaptcha()->get( DisposableEmail::class ) ) {
+			$tab->maybe_toggle_disposable_email( SettingsStorage::get( $network_wide ), $old_settings );
+		}
+	}
+
+	/**
 	 * Check whether network-wide settings can be imported in the current context.
 	 *
 	 * @param bool $network_wide Whether network-wide settings are active.
@@ -237,6 +317,24 @@ class SettingsTransfer {
 	}
 
 	/**
+	 * Summarize the same fields the importer reads, including keys in older settings blocks.
+	 *
+	 * @param array $payload Import payload.
+	 *
+	 * @return array{settings_count:int, has_keys:bool}
+	 */
+	public function get_import_summary( array $payload ): array {
+		$fields = $this->get_import_settings( $payload, true );
+		unset( $fields[ 'maxmind_key' . General::REMOVE_SUFFIX ] );
+		$keys = array_intersect_key( $fields, array_flip( [ 'site_key', 'secret_key', 'maxmind_key' ] ) );
+
+		return [
+			'settings_count' => count( $fields ) - count( $keys ),
+			'has_keys'       => (bool) $keys,
+		];
+	}
+
+	/**
 	 * Get settings from an import payload.
 	 *
 	 * @param array $payload    Import payload.
@@ -247,7 +345,11 @@ class SettingsTransfer {
 	private function get_import_settings( array $payload, bool $allow_keys ): array {
 		$settings = (array) ( $payload['settings'] ?? [] );
 
-		unset( $settings[ General::NETWORK_WIDE ] );
+		// Import files cannot supply the admin form's removal checkbox.
+		unset( $settings[ 'maxmind_key' . General::REMOVE_SUFFIX ], $settings['license'] );
+		unset( $settings[ General::NETWORK_WIDE ], $settings[ OnboardingWizard::OPTION_NAME ] );
+
+		$settings = $this->map_registration( $settings );
 
 		if ( ! $allow_keys ) {
 			$settings = array_diff_key( $settings, array_flip( self::KEY_SETTINGS ) );
@@ -264,8 +366,41 @@ class SettingsTransfer {
 
 			if ( array_key_exists( 'maxmind_key', $payload['keys'] ) ) {
 				$settings['maxmind_key'] = $payload['keys']['maxmind_key'];
+
+				// An explicitly empty exported key clears the license. An omitted key preserves it.
+				if ( '' === $settings['maxmind_key'] ) {
+					$settings[ 'maxmind_key' . General::REMOVE_SUFFIX ] = '1';
+				}
 			}
 		}
+
+		return $settings;
+	}
+
+	/**
+	 * Map Theme My Login registration to the destination site type.
+	 *
+	 * @param array $settings Imported settings.
+	 *
+	 * @return array
+	 */
+	private function map_registration( array $settings ): array {
+		if ( ! is_array( $settings['theme_my_login_status'] ?? null ) ) {
+			return $settings;
+		}
+
+		$registration = is_multisite() ? 'signup' : 'register';
+		$forms        = [];
+
+		foreach ( $settings['theme_my_login_status'] as $form ) {
+			$form = in_array( $form, [ 'signup', 'register' ], true ) ? $registration : $form;
+
+			if ( ! in_array( $form, $forms, true ) ) {
+				$forms[] = $form;
+			}
+		}
+
+		$settings['theme_my_login_status'] = $forms;
 
 		return $settings;
 	}

@@ -47,11 +47,19 @@ function getDom() {
 
 describe( 'admin-forminator', () => {
 	let hCaptchaBindEvents;
+	const observers = [];
+	const Observer = window.MutationObserver;
 
 	beforeEach( () => {
 		// Mock hCaptchaBindEvents
 		hCaptchaBindEvents = jest.fn();
 		global.hCaptchaBindEvents = hCaptchaBindEvents;
+
+		jest.spyOn( window, 'MutationObserver' ).mockImplementation( ( callback ) => {
+			const observer = new Observer( callback );
+			observers.push( observer );
+			return observer;
+		} );
 
 		// Set up DOM
 		document.body.innerHTML = getDom();
@@ -67,8 +75,11 @@ describe( 'admin-forminator', () => {
 	} );
 
 	afterEach( () => {
-		// Restore hCaptchaBindEvents
-		global.hCaptchaBindEvents.mockRestore();
+		document.removeEventListener( 'DOMContentLoaded', window.hCaptchaForminator.loaded );
+		$( document ).off( 'ajaxSuccess', window.hCaptchaForminator.ajaxSuccessHandler );
+		observers.splice( 0 ).forEach( ( observer ) => observer.disconnect() );
+		jest.restoreAllMocks();
+		delete window.hCaptchaBindEvents;
 	} );
 
 	test( 'ajaxSuccess event handler calls hCaptchaBindEvents when action is forminator_load_form', () => {

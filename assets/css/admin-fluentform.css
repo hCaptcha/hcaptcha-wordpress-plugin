@@ -1,6 +1,6 @@
-body.fluent-forms_page_fluent_forms_settings .ff_hcaptcha_wrap .ff_card_head h5,
-body.fluent-forms_page_fluent_forms_settings .ff_hcaptcha_wrap .ff_card_head p,
-body.fluent-forms_page_fluent_forms_settings .ff_hcaptcha_wrap .ff_card_body,
-body.fluent-forms_page_fluent_forms_settings .ff_hcaptcha_wrap .mt-4 {
+body:is(.fluent-forms_page_fluent_forms_settings, .fluent-forms-pro_page_fluent_forms_settings) .ff_hcaptcha_wrap .ff_card_head h5,
+body:is(.fluent-forms_page_fluent_forms_settings, .fluent-forms-pro_page_fluent_forms_settings) .ff_hcaptcha_wrap .ff_card_head p,
+body:is(.fluent-forms_page_fluent_forms_settings, .fluent-forms-pro_page_fluent_forms_settings) .ff_hcaptcha_wrap .ff_card_body,
+body:is(.fluent-forms_page_fluent_forms_settings, .fluent-forms-pro_page_fluent_forms_settings) .ff_hcaptcha_wrap .mt-4 {
 	display: none;
 }

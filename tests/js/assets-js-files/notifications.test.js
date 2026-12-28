@@ -10,6 +10,7 @@ const defaultNotifications = {
 	ajaxUrl: 'https://test.test/wp-admin/admin-ajax.php',
 	dismissNotificationAction: 'hcap_dismiss_notification',
 	dismissNotificationNonce: 'nonce-dismiss',
+	dismissNotificationError: 'Error dismissing notification.',
 	resetNotificationAction: 'hcap_reset_notification',
 	resetNotificationNonce: 'nonce-reset',
 };
@@ -76,12 +77,7 @@ describe( 'notifications.js', () => {
 
 	beforeEach( () => {
 		jest.clearAllMocks();
-		postSpy = jest.spyOn( $, 'post' ).mockImplementation( () => ( {
-			// jQuery 1.x style alias used by notifications.js in reset path
-			done() {
-				return this;
-			},
-		} ) );
+		postSpy = jest.spyOn( $, 'post' ).mockImplementation( () => $.Deferred().resolve( { success: true } ) );
 	} );
 
 	afterEach( () => {
@@ -118,11 +114,7 @@ describe( 'notifications.js', () => {
 		const calls = [];
 		jest.spyOn( $, 'post' ).mockImplementation( ( opts ) => {
 			calls.push( opts );
-			return {
-				done() {
-					return this;
-				},
-			};
+			return $.Deferred().resolve( { success: true } );
 		} );
 		// Trigger dismisses of the second now
 		document.querySelector( '.hcaptcha-notification[data-id="n2"] .notice-dismiss' ).click();
@@ -131,6 +123,34 @@ describe( 'notifications.js', () => {
 		expect( calls[ 0 ].data.action ).toBe( defaultNotifications.dismissNotificationAction );
 		expect( calls[ 0 ].data.nonce ).toBe( defaultNotifications.dismissNotificationNonce );
 		expect( calls[ 0 ].data.id ).toBe( 'n2' );
+	} );
+
+	test.each( [ 'rejected', 'offline' ] )( 'keeps the card available after a failed dismissal (%s)', ( failure ) => {
+		bootNotifications();
+		const request = $.Deferred();
+		postSpy.mockReturnValueOnce( request );
+		const button = document.querySelector( '.notice-dismiss' );
+		const dismiss = jest.fn();
+		button.addEventListener( 'click', dismiss );
+		button.click();
+		button.click();
+		expect( dismiss ).not.toHaveBeenCalled();
+		expect( postSpy ).toHaveBeenCalledTimes( 1 );
+		expect( button.disabled ).toBe( true );
+
+		if ( failure === 'offline' ) {
+			request.reject();
+		} else {
+			request.resolve( { success: false, data: 'Save failed' } );
+		}
+		expect( document.querySelectorAll( '.hcaptcha-notification' ) ).toHaveLength( 2 );
+		expect( button.disabled ).toBe( false );
+		expect( document.querySelector( '[role="alert"]' ).textContent ).toBe(
+			failure === 'offline' ? defaultNotifications.dismissNotificationError : 'Save failed',
+		);
+		expect( document.querySelector( '.hcaptcha-general-reset-notifications' ).classList.contains( 'hidden' ) ).toBe( true );
+		button.click();
+		expect( document.querySelectorAll( '.hcaptcha-notification' ) ).toHaveLength( 1 );
 	} );
 
 	test( 'dismissing last notification removes notifications container', () => {
@@ -281,6 +301,9 @@ describe( 'notifications.js', () => {
 		const prevBtn = document.querySelector( '#hcaptcha-navigation .prev' );
 		const nextBtn = document.querySelector( '#hcaptcha-navigation .next' );
 
+		expect( prevBtn.disabled ).toBe( true );
+		expect( nextBtn.disabled ).toBe( false );
+
 		// Currently at index 0 (first visible). Going prev → newIndex = -1 → fails newIndex >= 0.
 		const pageBefore = document.getElementById( 'hcaptcha-navigation-page' ).textContent;
 		handleNavClick( { target: prevBtn } );
@@ -288,6 +311,8 @@ describe( 'notifications.js', () => {
 
 		// Navigate to last (index 1), then try to go next → newIndex = 2 → fails newIndex < length.
 		handleNavClick( { target: nextBtn } ); // now at index 1
+		expect( prevBtn.disabled ).toBe( false );
+		expect( nextBtn.disabled ).toBe( true );
 		handleNavClick( { target: nextBtn } ); // out of bounds → no-op
 		expect( document.getElementById( 'hcaptcha-navigation-page' ).textContent ).toBe( '2' );
 	} );

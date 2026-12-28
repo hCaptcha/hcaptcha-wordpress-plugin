@@ -71,7 +71,7 @@ class BrevoDetector extends AbstractDetector {
 				'recaptcha',
 				'sendinblue_form',
 				DetectionResult::CONFIDENCE_HIGH,
-				'Brevo has forms with reCAPTCHA keys configured.'
+				__( 'Brevo has forms with reCAPTCHA keys configured.', 'hcaptcha-for-forms-and-more' )
 			);
 		}
 
@@ -80,7 +80,7 @@ class BrevoDetector extends AbstractDetector {
 				'turnstile',
 				'sendinblue_form',
 				DetectionResult::CONFIDENCE_HIGH,
-				'Brevo has forms with Cloudflare Turnstile keys configured.'
+				__( 'Brevo has forms with Cloudflare Turnstile keys configured.', 'hcaptcha-for-forms-and-more' )
 			);
 		}
 

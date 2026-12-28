@@ -35,7 +35,7 @@ class Subscribe extends Base {
 	}
 
 	/**
-	 * Add the widget before the module's submit button.
+	 * Keep the inline button in the same row as the subscription fields.
 	 *
 	 * @param string|mixed    $out    Module markup.
 	 * @param FLBuilderModule $module Module.
@@ -44,7 +44,7 @@ class Subscribe extends Base {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function add_subscribe_captcha( $out, FLBuilderModule $module ) {
-		if ( false === strpos( (string) $out, 'class="fl-subscribe-form ' ) ) {
+		if ( 'subscribe-form' !== $module->slug || false === strpos( (string) $out, 'class="fl-subscribe-form ' ) ) {
 			return $out;
 		}
 
@@ -56,7 +56,14 @@ class Subscribe extends Base {
 			]
 		);
 
-		return str_replace( '<div class="fl-form-button"', $widget . '<div class="fl-form-button"', (string) $out );
+		// In the inline template the success message follows the button and optional terms.
+		$target = '<div class="fl-form-button"';
+
+		if ( false !== strpos( $out, 'fl-subscribe-form-inline' ) && false !== strpos( $out, '<div class="fl-form-success-message"' ) ) {
+			$target = '<div class="fl-form-success-message"';
+		}
+
+		return str_replace( $target, $widget . $target, (string) $out );
 	}
 
 	/** Verify before the native AJAX callback subscribes the email. */
@@ -65,14 +72,17 @@ class Subscribe extends Base {
 			self::NONCE,
 			self::ACTION,
 			$this->get_expected_id(),
-			[
-				'data' => EntryData::from_post(
-					[
-						'email' => 'email',
-						'name'  => 'name',
-					]
-				),
-			]
+			EntryData::with_emails(
+				[
+					'data' => EntryData::from_post(
+						[
+							'email' => 'email',
+							'name'  => 'name',
+						]
+					),
+				],
+				[ $this->native_email() ]
+			)
 		);
 
 		if ( null !== $error_message ) {

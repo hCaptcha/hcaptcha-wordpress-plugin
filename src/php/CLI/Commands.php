@@ -127,9 +127,9 @@ class Commands {
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 		$json = file_get_contents( $file );
-		$data = Utils::json_decode_arr( $json );
+		$data = Utils::json_decode_arr( (string) $json );
 
-		if ( JSON_ERROR_NONE !== json_last_error() ) {
+		if ( ! $data ) {
 			WP_CLI::error( 'Invalid JSON.' );
 		}
 
@@ -156,15 +156,14 @@ class Commands {
 				WP_CLI::error( $result->get_error_message() );
 			}
 
-			$has_keys       = isset( $data['keys'] );
-			$settings_count = is_array( $data['settings'] ?? null ) ? count( (array) $data['settings'] ) : 0;
+			$summary = $transfer->get_import_summary( $data );
 
 			WP_CLI::success(
 				sprintf(
 					'Dry run completed. Detected %d settings fields. Keys present: %s. Keys would be applied: %s.',
-					$settings_count,
-					$has_keys ? 'yes' : 'no',
-					( $has_keys && $allow_keys ) ? 'yes' : 'no'
+					$summary['settings_count'],
+					$summary['has_keys'] ? 'yes' : 'no',
+					( $summary['has_keys'] && $allow_keys ) ? 'yes' : 'no'
 				)
 			);
 
@@ -177,7 +176,7 @@ class Commands {
 			WP_CLI::error( $result->get_error_message() );
 		}
 
-		if ( isset( $data['keys'] ) && ! $allow_keys ) {
+		if ( ! $allow_keys && $transfer->get_import_summary( $data )['has_keys'] ) {
 			WP_CLI::warning( 'Keys present in JSON were skipped. Use --allow-keys to import.' );
 		}
 

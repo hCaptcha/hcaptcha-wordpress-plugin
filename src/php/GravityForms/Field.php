@@ -103,18 +103,20 @@ class Field extends GF_Field {
 		add_filter( 'gform_field_groups_form_editor', [ $this, 'add_to_field_groups' ] );
 		add_filter( 'gform_duplicate_field_link', [ $this, 'disable_duplication' ] );
 		add_action( 'admin_print_footer_scripts-' . self::EDITOR_SCREEN_ID, [ $this, 'enqueue_admin_script' ] );
-		add_action( 'admin_print_footer_scripts-' . self::SETTINGS_SCREEN_ID, [ $this, 'enqueue_admin_script' ] );
+		add_action( 'admin_print_footer_scripts', [ $this, 'enqueue_settings_script' ], 9 );
 		add_filter( 'hcap_print_hcaptcha_scripts', [ $this, 'print_hcaptcha_scripts' ], 0 );
 	}
 
 	/**
 	 * Add hCaptcha field to field groups.
 	 *
-	 * @param array $field_groups Field groups.
+	 * @param array|mixed $field_groups Field groups.
 	 *
 	 * @return array
 	 */
-	public function add_to_field_groups( array $field_groups ): array {
+	public function add_to_field_groups( $field_groups ): array {
+		$field_groups = (array) $field_groups;
+
 		$advanced_fields = $field_groups['advanced_fields']['fields'] ?? [];
 		$index           = array_search( 'captcha', array_column( $advanced_fields, 'data-type' ), true );
 
@@ -219,9 +221,7 @@ class Field extends GF_Field {
 		$is_form_editor  = $this->is_form_editor();
 		$id              = (int) $this->id;
 		$field_id        = $is_entry_detail || $is_form_editor || 0 === $form_id ? "input_$id" : 'input_' . $form_id . "_$id";
-		$hcaptcha_size   = hcaptcha()->settings()->get( 'size' );
 		$tabindex        = GFCommon::$tab_index > 0 ? GFCommon::$tab_index++ : 0;
-		$tabindex        = 'invisible' === $hcaptcha_size ? -1 : $tabindex;
 		$args            = [
 			'action'        => Base::ACTION,
 			'name'          => Base::NONCE,
@@ -233,22 +233,33 @@ class Field extends GF_Field {
 			],
 		];
 
+		$widget = HCaptcha::form( $args );
+		$attrs  = ' id="' . $field_id . '"';
+
+		// Respect an explicit filtered tabindex, including zero, and the final widget size.
+		if ( false === strpos( $widget, 'data-tabindex=' ) ) {
+			$tabindex = false !== strpos( $widget, 'data-size="invisible"' ) ? -1 : $tabindex;
+			$attrs   .= ' data-tabindex="' . $tabindex . '"';
+		}
+
 		return preg_replace(
 			'#class="([^"]*\bh-captcha\b[^"]*)"#',
-			'class="$1" id="' . $field_id . '" data-tabindex="' . $tabindex . '"',
-			HCaptcha::form( $args )
+			'class="$1"' . $attrs,
+			$widget
 		);
 	}
 
 	/**
 	 * Disable hCaptcha field duplication.
 	 *
-	 * @param string $duplicate_field_link Duplicate link.
+	 * @param string|mixed $duplicate_field_link Duplicate link.
 	 *
 	 * @return string
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
-	public function disable_duplication( string $duplicate_field_link ): string {
+	public function disable_duplication( $duplicate_field_link ): string {
+		$duplicate_field_link = is_scalar( $duplicate_field_link ) ? (string) $duplicate_field_link : '';
+
 		$action = rgpost( 'action' );
 
 		if ( 'rg_add_field' === $action ) {
@@ -270,6 +281,24 @@ class Field extends GF_Field {
 		$type = $field->type ?? '';
 
 		return 'hcaptcha' === $type ? '' : $duplicate_field_link;
+	}
+
+	/**
+	 * The translated Forms menu changes the settings screen prefix.
+	 */
+	public function enqueue_settings_script(): void {
+		if ( $this->is_settings_screen() ) {
+			$this->enqueue_admin_script();
+		}
+	}
+
+	/**
+	 * Check the stable Gravity Forms settings page slug.
+	 *
+	 * @return bool
+	 */
+	private function is_settings_screen(): bool {
+		return (bool) preg_match( '/_page_gf_settings$/', get_current_screen()->id ?? '' );
 	}
 
 	/**
@@ -295,10 +324,15 @@ class Field extends GF_Field {
 			constant( 'HCAPTCHA_VERSION' )
 		);
 
+		// Only the form editor needs to bind newly added widgets.
+		$deps = $this->is_settings_screen()
+			? [ 'jquery', self::DIALOG_HANDLE ]
+			: [ 'jquery', 'hcaptcha', self::DIALOG_HANDLE ];
+
 		wp_enqueue_script(
 			self::ADMIN_HANDLE,
 			HCAPTCHA_URL . "/assets/js/admin-gravity-forms$min.js",
-			[ 'jquery', 'hcaptcha', self::DIALOG_HANDLE ],
+			$deps,
 			HCAPTCHA_VERSION,
 			true
 		);

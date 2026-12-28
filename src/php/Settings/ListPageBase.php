@@ -9,6 +9,7 @@ namespace HCaptcha\Settings;
 
 use DateTimeImmutable;
 use Exception;
+use HCaptcha\Admin\Events\TableBase;
 use HCaptcha\Helpers\Utils;
 
 /**
@@ -50,11 +51,6 @@ abstract class ListPageBase extends PluginSettingsBase {
 	public const TIMESPAN_DELIMITER = ' - ';
 
 	/**
-	 * Transient name where to store a page bulk action message.
-	 */
-	protected const TRANSIENT = 'hcaptcha_page_base';
-
-	/**
 	 * Default date format.
 	 */
 	private const DATE_FORMAT = 'Y-m-d';
@@ -79,6 +75,13 @@ abstract class ListPageBase extends PluginSettingsBase {
 	 * @var bool
 	 */
 	protected bool $allowed = false;
+
+	/**
+	 * Per-tab screen key for WordPress column preferences.
+	 *
+	 * @var string
+	 */
+	private string $column_page = '';
 
 	/**
 	 * Move hCaptcha events to Trash.
@@ -119,6 +122,32 @@ abstract class ListPageBase extends PluginSettingsBase {
 	}
 
 	/**
+	 * Keep the registered screen hook but store each report's hidden columns separately.
+	 */
+	protected function get_table_page_hook(): string {
+		$hook = (string) get_plugin_page_hook( $this->option_page(), $this->parent_slug );
+
+		if ( self::MODE_TABS === $this->admin_mode && '' !== $hook ) {
+			$screen            = convert_to_screen( TableBase::get_screen_id( $hook ) );
+			$this->column_page = $screen->id . '-' . strtolower( $this->tab_name() );
+
+			add_filter(
+				'get_user_option_manage' . $screen->id . 'columnshidden',
+				function ( $hidden, $option, $user ) {
+					$columns = get_user_option( 'manage' . $this->column_page . 'columnshidden', $user->ID );
+
+					// Keep the previous shared preference until this tab has its own setting.
+					return is_array( $columns ) ? $columns : $hidden;
+				},
+				10,
+				3
+			);
+		}
+
+		return $hook;
+	}
+
+	/**
 	 * Get a suggested data format from an item's array.
 	 *
 	 * @param array $items Items array.
@@ -126,12 +155,11 @@ abstract class ListPageBase extends PluginSettingsBase {
 	 * @return string
 	 */
 	protected function get_date_format( array $items ): string {
-		$gmt_offset = (int) get_option( 'gmt_offset' ) * constant( 'HOUR_IN_SECONDS' );
-		$max_time   = 0;
-		$min_time   = PHP_INT_MAX;
+		$max_time = 0;
+		$min_time = PHP_INT_MAX;
 
 		foreach ( $items as $item ) {
-			$time     = strtotime( $item->date_gmt ) + $gmt_offset;
+			$time     = strtotime( $item->date_gmt . ' UTC' );
 			$max_time = max( $time, $max_time );
 			$min_time = min( $time, $min_time );
 		}
@@ -157,12 +185,17 @@ abstract class ListPageBase extends PluginSettingsBase {
 			}
 		}
 
-		if ( $time_diff < constant( 'MINUTE_IN_SECONDS' ) ) {
+		if ( 'second' === $this->unit ) {
 			$date_format = 'Y-m-d H:i:s';
-		} elseif ( $time_diff < constant( 'DAY_IN_SECONDS' ) ) {
+		} elseif ( in_array( $this->unit, [ 'minute', 'hour' ], true ) ) {
 			$date_format = 'Y-m-d H:i';
 		} else {
 			$date_format = 'Y-m-d';
+		}
+
+		// During a clock change, the same local minute can represent two different instants.
+		if ( 'Y-m-d' !== $date_format && wp_date( 'P', $min_time ) !== wp_date( 'P', $max_time ) ) {
+			return str_replace( ' ', '\T', $date_format ) . 'P';
 		}
 
 		return $date_format;
@@ -217,7 +250,7 @@ abstract class ListPageBase extends PluginSettingsBase {
 		wp_enqueue_script(
 			self::HANDLE,
 			constant( 'HCAPTCHA_URL' ) . "/assets/js/settings-list-page-base$min.js",
-			[ self::FLATPICKR_HANDLE ],
+			[ 'jquery', self::FLATPICKR_HANDLE ],
 			constant( 'HCAPTCHA_VERSION' ),
 			true
 		);
@@ -226,11 +259,13 @@ abstract class ListPageBase extends PluginSettingsBase {
 			self::HANDLE,
 			self::OBJECT,
 			[
-				'noAction'  => __( 'Please select a bulk action.', 'hcaptcha-for-forms-and-more' ),
-				'noItems'   => __( 'Please select at least one item to perform this action on.', 'hcaptcha-for-forms-and-more' ),
-				'DoingBulk' => __( 'Doing bulk action...', 'hcaptcha-for-forms-and-more' ),
-				'delimiter' => self::TIMESPAN_DELIMITER,
-				'locale'    => $this->get_language_code(),
+				'noAction'   => __( 'Please select a bulk action.', 'hcaptcha-for-forms-and-more' ),
+				'noItems'    => __( 'Please select at least one item to perform this action on.', 'hcaptcha-for-forms-and-more' ),
+				'DoingBulk'  => __( 'Doing bulk action...', 'hcaptcha-for-forms-and-more' ),
+				'bulkError'  => __( 'The bulk action result is unknown. Refresh the page to check the selected items.', 'hcaptcha-for-forms-and-more' ),
+				'delimiter'  => self::TIMESPAN_DELIMITER,
+				'locale'     => $this->get_language_code(),
+				'columnPage' => $this->column_page,
 			]
 		);
 	}
@@ -256,21 +291,19 @@ abstract class ListPageBase extends PluginSettingsBase {
 				'name'         => [],
 				'value'        => [],
 				'checked'      => [],
-				'aria-hidden'  => [],
 				'data-default' => [],
 			],
 		];
 
 		?>
 		<div class="hcaptcha-filter">
-			<button id="hcaptcha-datepicker-popover-button" class="button" role="button" aria-haspopup="true">
+			<button id="hcaptcha-datepicker-popover-button" class="button" type="button" aria-expanded="false" aria-controls="hcaptcha-datepicker-popover">
 				<?php echo esc_html( $chosen_filter ); ?>
 			</button>
-			<div class="hcaptcha-datepicker-popover">
+			<div id="hcaptcha-datepicker-popover" class="hcaptcha-datepicker-popover">
 				<div class="hcaptcha-datepicker-popover-content">
 					<ul class="hcaptcha-datepicker-choices"
-						aria-label="<?php esc_attr_e( 'Datepicker options', 'hcaptcha-for-forms-and-more' ); ?>"
-						aria-orientation="vertical">
+						aria-label="<?php esc_attr_e( 'Datepicker options', 'hcaptcha-for-forms-and-more' ); ?>">
 						<?php echo wp_kses( '<li>' . implode( '</li><li>', $choices ) . '</li>', $choices_allowed_html ); ?>
 					</ul>
 					<div class="hcaptcha-datepicker-calendar">
@@ -357,24 +390,7 @@ abstract class ListPageBase extends PluginSettingsBase {
 			return; // For testing purposes.
 		}
 
-		set_transient( self::TRANSIENT, $action['success'] );
-
-		wp_send_json_success();
-	}
-
-	/**
-	 * Get and clean the transient.
-	 *
-	 * @return string
-	 */
-	protected function get_clean_transient(): string {
-		$bulk_message = (string) get_transient( self::TRANSIENT );
-
-		if ( $bulk_message ) {
-			delete_transient( self::TRANSIENT );
-		}
-
-		return $bulk_message;
+		wp_send_json_success( $action['success'] );
 	}
 
 	/**
@@ -411,7 +427,7 @@ abstract class ListPageBase extends PluginSettingsBase {
 			$checked        = checked( $selected, $choice, false );
 			$default        = (int) self::DEFAULT_TIMESPAN_DAYS === $choice ? 'data-default' : '';
 			$choices[]      = sprintf(
-				'<label %s>%s<input type="radio" aria-hidden="true" name="timespan" value="%s" %s %s></label>',
+				'<label %s>%s<input type="radio" name="timespan" value="%s" %s %s></label>',
 				$checked ? 'class="is-selected"' : '',
 				esc_html( $label ),
 				esc_attr( $this->concat_dates( ...$timespan_dates ) ),
@@ -469,9 +485,12 @@ abstract class ListPageBase extends PluginSettingsBase {
 		$days_diff    = '';
 		$current_date = date_create_immutable( 'now', $timezone )->setTime( 23, 59, 59 );
 
-		// Calculate the day difference only if the end date is equal to the current date.
-		if ( ! $current_date->diff( $end_date )->format( '%a' ) ) {
-			$days_diff = $end_date->diff( $start_date )->format( '%a' );
+		$span = $start_date->diff( $end_date->setTime( 0, 0 ) )->days;
+
+		if ( $current_date->getTimestamp() === $end_date->getTimestamp() ) {
+			$days_diff = $span ? (string) ( $span + 1 ) : '0';
+		} elseif ( ! $span && $current_date->modify( '-1 day' )->getTimestamp() === $end_date->getTimestamp() ) {
+			$days_diff = '1';
 		}
 
 		[ $days, $timespan_label ] = $this->get_date_filter_choices( $days_diff );
@@ -521,7 +540,9 @@ abstract class ListPageBase extends PluginSettingsBase {
 
 		if ( (int) $days > 0 ) {
 			try {
-				$start_date = $start_date->modify( "-$days day" );
+				$offset     = max( 1, (int) $days - 1 );
+				$start_date = $start_date->modify( "-$offset day" );
+				$end_date   = '1' === $days ? $start_date : $end_date;
 			} catch ( Exception $e ) {
 				// @codeCoverageIgnoreStart
 				$start_date = $end_date;

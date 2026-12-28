@@ -81,6 +81,36 @@ function hcap_filter_address_headers( array $address_headers, string $remote_add
 }
 
 /**
+ * Read the last Forwarded element without interpreting separators inside quoted strings.
+ *
+ * The proxy adds its element to the end. The text before it comes from the client and can be malformed,
+ * so it is skipped and not parsed.
+ *
+ * @param string $value Forwarded header.
+ *
+ * @return string|null Null when the last element is not a list of parameters.
+ */
+function hcap_get_forwarded_for( string $value ): ?string {
+	$pair = '[ \t]*([\w!#$%&\'*+.^\x60|~-]+)[ \t]*=[ \t]*("(?:[^"\\\\\r\n]++|\\\\[^\r\n])*+"|[^,;" \t\r\n]++)[ \t]*';
+
+	if ( ! preg_match( '/\A(?:.*,)?(' . $pair . '(?:;' . $pair . ')*)\z/s', $value, $element ) ) {
+		return null;
+	}
+
+	preg_match_all( '/\G' . $pair . '(?:;|\z)/', $element[1], $pairs );
+
+	$keys = array_keys( array_map( 'strtolower', $pairs[1] ), 'for', true );
+
+	if ( 1 !== count( $keys ) ) {
+		return '';
+	}
+
+	$for = $pairs[2][ $keys[0] ];
+
+	return '"' === $for[0] ? (string) preg_replace( '/\\\\(.)/', '$1', substr( $for, 1, -1 ) ) : $for;
+}
+
+/**
  * Get the client address from a trusted address header.
  *
  * A proxy appends the address it received the request from, so the last entry of a
@@ -93,12 +123,11 @@ function hcap_filter_address_headers( array $address_headers, string $remote_add
  * @return string
  */
 function hcap_get_header_client_ip( string $header, string $value ): string {
-	$entries = array_values( array_filter( array_map( 'trim', explode( ',', $value ) ), 'strlen' ) );
-	$entry   = (string) end( $entries );
+	$entry = 'HTTP_FORWARDED' === $header ? hcap_get_forwarded_for( $value ) : null;
 
-	// The RFC 7239 Forwarded header keeps the address in its "for" parameter.
-	if ( 'HTTP_FORWARDED' === $header && preg_match( '/(?:^|;)\s*for\s*=\s*"?([^";]+)"?/i', $entry, $matches ) ) {
-		$entry = trim( $matches[1] );
+	if ( null === $entry ) {
+		$entries = array_values( array_filter( array_map( 'trim', explode( ',', $value ) ), 'strlen' ) );
+		$entry   = (string) end( $entries );
 	}
 
 	// Remove the port from "[IPv6]:port" and "IPv4:port".
@@ -289,7 +318,8 @@ function hcap_check_site_config(): array {
 	];
 	$url    = add_query_arg( $params, hcaptcha()->get_check_site_config_url() );
 
-	$raw_response = wp_remote_post( $url );
+	// The host can be available via an outgoing proxy only, see API::process_request().
+	$raw_response = wp_remote_post( $url, [ 'redirection' => 0 ] );
 
 	if ( is_wp_error( $raw_response ) ) {
 		return [

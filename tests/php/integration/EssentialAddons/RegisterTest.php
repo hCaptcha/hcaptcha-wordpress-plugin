@@ -69,8 +69,9 @@ class RegisterTest extends HCaptchaPluginWPTestCase {
 
 		self::assertSame(
 			10,
-			has_action( 'eael/login-register/after-password-field', [ $subject, 'add_register_hcaptcha' ] )
+			has_action( 'eael/login-register/before-register-recaptcha', [ $subject, 'add_register_hcaptcha' ] )
 		);
+		self::assertFalse( has_action( 'eael/login-register/after-password-field', [ $subject, 'add_register_hcaptcha' ] ) );
 		self::assertSame( 10, has_action( 'eael/login-register/before-register', [ $subject, 'verify' ] ) );
 		self::assertSame( 10, has_filter( 'eael/login-register/register-form-allowed-html', [ $subject, 'allow_hcaptcha_html' ] ) );
 
@@ -379,6 +380,8 @@ class RegisterTest extends HCaptchaPluginWPTestCase {
 		);
 
 		add_filter( 'wp_doing_ajax', '__return_true' );
+		// The test handler returns from wp_die(), so prevent the fallback from sending headers.
+		add_filter( 'wp_redirect', '__return_false' );
 		add_filter(
 			'wp_die_ajax_handler',
 			static function () use ( &$die_arr ) {

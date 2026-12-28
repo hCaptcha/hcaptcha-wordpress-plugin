@@ -33,6 +33,12 @@ class Protect {
 	 */
 	private const NONCE = 'hcaptcha_passster_nonce';
 
+	/** Verified requests awaiting the native unlock result, keyed by request identity.
+	 *
+	 * @var array
+	 */
+	private array $pending = [];
+
 	/**
 	 * Constructor.
 	 */
@@ -47,9 +53,12 @@ class Protect {
 	 */
 	private function init_hooks(): void {
 		add_filter( 'do_shortcode_tag', [ $this, 'do_shortcode_tag' ], 10, 4 );
+		add_filter( 'render_block_passster/content-lock', [ $this, 'add_widget' ] );
 		add_action( 'wp_ajax_validate_input', [ $this, 'verify' ], 9 );
 		add_action( 'wp_ajax_nopriv_validate_input', [ $this, 'verify' ], 9 );
 		add_filter( 'rest_pre_dispatch', [ $this, 'verify_rest' ], 9, 3 );
+		add_filter( 'rest_request_after_callbacks', [ $this, 'after_unlock' ], 10, 3 );
+		add_action( 'wp_footer', [ $this, 'print_link_widget' ] );
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
 		add_filter( 'script_loader_tag', [ $this, 'add_type_module' ], 10, 3 );
 		add_action( 'wp_head', [ $this, 'print_inline_styles' ], 20 );
@@ -69,17 +78,25 @@ class Protect {
 		if (
 			null !== $result ||
 			'POST' !== $request->get_method() ||
-			1 !== preg_match( '@^/passster/v1/unlock$@i', $request->get_route() )
+			1 !== preg_match( '@^/passster/v1/(unlock|hash)$@i', $request->get_route(), $matches )
 		) {
 			return $result;
 		}
 
-		$post_data     = $request->get_json_params();
-		$post_data     = is_array( $post_data ) ? $post_data : [];
-		$expected_id   = $this->get_id(
-			$this->get_numeric_id( $post_data, 'area_id' ),
-			$this->get_numeric_id( $post_data, 'post_id' )
-		);
+		$post_data = $request->get_params();
+		$post_id   = $this->get_numeric_id( $post_data, 'post_id' );
+
+		if ( 'hash' === strtolower( $matches[1] ) ) {
+			$grant = $post_data['hcaptcha_grant'] ?? '';
+
+			if ( is_string( $grant ) && $post_id && UnlockGrant::redeem( $grant, [ $post_id ] ) ) {
+				return null;
+			}
+
+			return $this->verify_link( $post_data, $post_id );
+		}
+
+		$expected_id   = $this->get_id( $this->get_unlock_area( $post_data ), $post_id );
 		$error_message = API::verify_post_data(
 			self::NONCE,
 			self::ACTION,
@@ -88,10 +105,78 @@ class Protect {
 			$this->get_entry( $post_data )
 		);
 
-		if ( null === $error_message ) {
-			return null;
+		if ( null !== $error_message ) {
+			return $this->error_response( $error_message );
 		}
 
+		$siteverify = API::get_siteverify_response();
+		if ( $post_id && true === ( $siteverify['success'] ?? false ) ) {
+			$this->pending[ spl_object_id( $request ) ] = [ $request, $post_id, $siteverify ];
+		}
+
+		return null;
+	}
+
+	/**
+	 * Verify the request of an unlock link, which Passster sends without its form.
+	 *
+	 * @param array $post_data REST parameters.
+	 * @param int   $post_id   Post ID.
+	 *
+	 * @return WP_REST_Response|null
+	 */
+	private function verify_link( array $post_data, int $post_id ): ?WP_REST_Response {
+		// The visitor fills out nothing, so a link is always too fast.
+		hcaptcha()->settings()->set( 'set_min_submit_time', [ '' ] );
+
+		$error_message = API::verify_post_data(
+			self::NONCE,
+			self::ACTION,
+			$post_data,
+			$this->get_id( 0, $post_id ),
+			$this->get_entry( $post_data )
+		);
+
+		return null === $error_message ? null : $this->error_response( $error_message );
+	}
+
+	/**
+	 * Authorize a follow-up only after Passster also accepted this unlock.
+	 *
+	 * @param mixed           $response Native callback result.
+	 * @param array           $handler  Route handler.
+	 * @param WP_REST_Request $request  REST request.
+	 *
+	 * @return mixed
+	 */
+	public function after_unlock( $response, $handler, WP_REST_Request $request ) {
+		$key = spl_object_id( $request );
+
+		if ( ! isset( $this->pending[ $key ] ) ) {
+			return $response;
+		}
+
+		[ , $post_id, $siteverify ] = $this->pending[ $key ];
+		unset( $this->pending[ $key ] );
+
+		if ( $response instanceof WP_REST_Response && 200 === $response->get_status() && true === ( $response->get_data()['success'] ?? false ) ) {
+			$grant = wp_generate_password( 48, false );
+			if ( UnlockGrant::issue( $grant, [ $post_id ], $siteverify ) ) {
+				$response->header( 'X-HCaptcha-Grant', $grant );
+			}
+		}
+
+		return $response;
+	}
+
+	/**
+	 * Return a failure in Passster's native format.
+	 *
+	 * @param string $error_message Verification error.
+	 *
+	 * @return WP_REST_Response
+	 */
+	private function error_response( string $error_message ): WP_REST_Response {
 		return new WP_REST_Response(
 			[
 				'success' => false,
@@ -112,25 +197,37 @@ class Protect {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function do_shortcode_tag( $output, string $tag, $attr, array $m ) {
-		if ( 'passster' !== $tag ) {
+		if ( ! in_array( $tag, [ 'passster', 'content_protector' ], true ) ) {
 			return $output;
 		}
 
-		$area_id = 0;
+		return $this->add_widget( $output );
+	}
 
-		if ( preg_match( '/data-area="([^"]*)"/i', $output, $m ) ) {
-			$area_id = absint( $m[1] );
+	/**
+	 * Add a widget to a Passster shortcode or protected content block.
+	 *
+	 * @param string|mixed $output Form markup.
+	 *
+	 * @return mixed
+	 */
+	public function add_widget( $output ) {
+		$search = '<button name="submit"';
+
+		if ( ! is_string( $output ) || false === strpos( $output, $search ) || false !== strpos( $output, self::NONCE ) ) {
+			return $output;
 		}
 
-		$args = [
+		$area_id = preg_match( '/\bdata-area="(\d+)"/i', $output, $m ) ? absint( $m[1] ) : 0;
+		$post_id = preg_match( '/\bdata-post-id="(\d+)"/i', $output, $m ) ? absint( $m[1] ) : 0;
+		$args    = [
 			'mandatory' => true,
 			'action'    => self::ACTION,
 			'name'      => self::NONCE,
 			'auto'      => true,
-			'id'        => $this->get_id( $area_id, (int) get_the_ID() ),
+			'id'        => $this->get_id( $area_id, $post_id ?: (int) get_the_ID() ),
 		];
 
-		$search  = '<button name="submit"';
 		$replace = HCaptcha::form( $args ) . $search;
 
 		$output = str_replace(
@@ -146,14 +243,42 @@ class Protect {
 	}
 
 	/**
+	 * Print a widget for an unlock link.
+	 *
+	 * Passster checks the password of a link by its script. The page can have no form at this time.
+	 *
+	 * @return void
+	 */
+	public function print_link_widget(): void {
+		$data = (string) wp_scripts()->get_data( 'passster-public', 'data' );
+
+		if ( ! preg_match( '/"link_pass":"[^"]/', $data ) || ! preg_match( '/"post_id":"?(\d+)/', $data, $m ) ) {
+			return;
+		}
+
+		$args = [
+			'mandatory' => true,
+			'action'    => self::ACTION,
+			'name'      => self::NONCE,
+			'id'        => $this->get_id( 0, (int) $m[1] ),
+		];
+
+		?>
+		<div class="hcaptcha-passster-link" hidden>
+			<?php HCaptcha::form_display( $args ); ?>
+		</div>
+		<?php
+	}
+
+	/**
 	 * Verify captcha.
 	 *
-	 * @param string $input Password input.
+	 * @param string|mixed $input Password input.
 	 *
 	 * @return void
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function verify( string $input ): void {
+	public function verify( $input ): void {
 		// phpcs:disable WordPress.Security.NonceVerification.Missing -- The API verifies the nonce below.
 		$entry       = $this->get_entry( wp_unslash( $_POST ) );
 		$expected_id = $this->get_id(
@@ -272,5 +397,19 @@ class Protect {
 ';
 
 		HCaptcha::css_display( $css );
+	}
+
+	/**
+	 * Select an area only when Passster will check its password.
+	 *
+	 * @param array $post_data REST parameters.
+	 *
+	 * @return int
+	 */
+	private function get_unlock_area( array $post_data ): int {
+		$area_target = empty( sanitize_text_field( $post_data['block_id'] ?? '' ) ) &&
+			'area' === sanitize_text_field( $post_data['protection'] ?? '' );
+
+		return $area_target ? $this->get_numeric_id( $post_data, 'area_id' ) : 0;
 	}
 }

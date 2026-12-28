@@ -52,6 +52,16 @@ class RegisterTest extends HCaptchaWPTestCase {
 	 * @return void
 	 */
 	public function test_add_hcaptcha(): void {
+		$this->open_page_with_references();
+
+		$legacy = ( new Register() )->add_hcaptcha(
+			'<form><div class="swpm-registration-submit-section" align="center"><input type="submit"></div></form>',
+			'swpm_registration_form',
+			[],
+			[]
+		);
+		self::assertSame( 1, substr_count( $legacy, 'name="hcaptcha-widget-id"' ) );
+
 		$output = ( new Register() )->add_hcaptcha(
 			'<form><div class="swpm-form-row swpm-submit-section swpm-registration-submit-section"></div></form>',
 			'swpm_registration_form',
@@ -65,6 +75,7 @@ class RegisterTest extends HCaptchaWPTestCase {
 
 		self::assertStringContainsString( 'h-captcha', $output );
 		self::assertStringContainsString( HCaptcha::widget_id_value( $id ), $output );
+		self::assertStringContainsString( wp_referer_field( false ), $output );
 		self::assertStringContainsString( 'name="hcap_hp_test"', $output );
 		self::assertStringContainsString( 'name="hcap_hp_sig"', $output );
 	}

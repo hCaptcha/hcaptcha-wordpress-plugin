@@ -27,6 +27,7 @@ describe( 'GiveWP donor dashboard', () => {
 		}, next );
 
 		expect( form.querySelector( '.h-captcha' ) ).not.toBeNull();
+		expect( window.hCaptchaBindEvents ).toHaveBeenCalledWith( form.querySelector( '.h-captcha' ) );
 		expect( next ).toHaveBeenCalledWith( expect.objectContaining( {
 			data: expect.objectContaining( {
 				email: 'reader@example.com',
@@ -50,6 +51,6 @@ describe( 'GiveWP donor dashboard', () => {
 
 		const form = document.querySelector( 'form.give-donor-dashboard__auth-modal-form' );
 		expect( form.querySelectorAll( '.hcaptcha-givewp-donor-dashboard' ) ).toHaveLength( 1 );
-		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
+		expect( window.hCaptchaBindEvents ).not.toHaveBeenCalled();
 	} );
 } );

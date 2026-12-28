@@ -4,7 +4,6 @@
  * @param HCaptchaEventsObject.ajaxUrl
  * @param HCaptchaEventsObject.bulkAction
  * @param HCaptchaEventsObject.bulkNonce
- * @param HCaptchaEventsObject.bulkMessage
  * @param HCaptchaEventsObject.failed
  * @param HCaptchaEventsObject.failedLabel
  * @param HCaptchaEventsObject.succeed
@@ -21,6 +20,7 @@ const events = function( $ ) {
 	function initChart() {
 		const ctx = document.getElementById( 'eventsChart' );
 		const aspectRatio = window.innerWidth > 600 ? 3 : 2;
+		const labels = window.hCaptchaChartLabels( HCaptchaEventsObject.succeed );
 
 		new Chart( ctx, {
 			type: 'bar',
@@ -42,9 +42,11 @@ const events = function( $ ) {
 				responsive: true,
 				maintainAspectRatio: true,
 				aspectRatio,
+				plugins: labels.plugins,
 				scales: {
 					x: {
 						type: 'time',
+						ticks: labels.ticks,
 						time: {
 							displayFormats: {
 								millisecond: 'HH:mm:ss',
@@ -57,7 +59,7 @@ const events = function( $ ) {
 								quarter: 'dd.MM.yyyy',
 								year: 'dd.MM.yyyy',
 							},
-							tooltipFormat: 'dd.MM.yyyy HH:mm',
+							tooltipFormat: HCaptchaEventsObject.unit === 'second' ? 'dd.MM.yyyy HH:mm:ss' : 'dd.MM.yyyy HH:mm',
 							unit: HCaptchaEventsObject.unit,
 						},
 					},
@@ -75,7 +77,13 @@ const events = function( $ ) {
 	function handleBulkAction( event ) {
 		event.preventDefault();
 
-		const form = event.target.closest( 'form' );
+		const button = event.currentTarget;
+
+		if ( button.disabled ) {
+			return;
+		}
+
+		const form = button.closest( 'form' );
 		const formData = new FormData( form );
 
 		const bulk = formData.get( 'action' );
@@ -101,30 +109,37 @@ const events = function( $ ) {
 			ids: JSON.stringify( ids ),
 		};
 
+		button.disabled = true;
+
 		$.post( {
 			url: HCaptchaEventsObject.ajaxUrl,
 			data,
 			beforeSend: () => hCaptchaSettingsBase.showSuccessMessage( HCaptchaListPageBaseObject.DoingBulk ),
 		} )
 			.done( function( response ) {
-				if ( ! response.success ) {
-					hCaptchaSettingsBase.showErrorMessage( response.data );
+				if ( response?.success !== true || typeof response.data !== 'string' || ! response.data.trim() ) {
+					button.disabled = false;
+					const message = response?.success === false && typeof response.data === 'string' && response.data.trim();
+					hCaptchaSettingsBase.showErrorMessage( message || HCaptchaListPageBaseObject.bulkError );
 
 					return;
 				}
 
+				window.hCaptchaBulkNotice.save( HCaptchaEventsObject.bulkAction, response.data );
 				window.location.reload();
 			} )
 			.fail(
-				function( response ) {
-					hCaptchaSettingsBase.showErrorMessage( response.statusText );
+				function( response, status ) {
+					button.disabled = false;
+					const message = status !== 'parsererror' && response.statusText;
+					hCaptchaSettingsBase.showErrorMessage( message || HCaptchaListPageBaseObject.bulkError );
 				},
 			);
 	}
 
 	initChart();
 
-	hCaptchaSettingsBase.showSuccessMessage( HCaptchaEventsObject.bulkMessage );
+	hCaptchaSettingsBase.showSuccessMessage( window.hCaptchaBulkNotice.take( HCaptchaEventsObject.bulkAction ) );
 	document.getElementById( 'doaction' )?.addEventListener( 'click', handleBulkAction );
 };
 

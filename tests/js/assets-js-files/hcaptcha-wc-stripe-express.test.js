@@ -3,6 +3,7 @@
 describe( 'hCaptcha WooCommerce Stripe express checkout', () => {
 	let middleware;
 	let actions;
+	const observers = [];
 
 	function loadBridge( html = '', settings = {
 		nonceName: 'hcaptcha_wc_checkout_nonce',
@@ -19,6 +20,15 @@ describe( 'hCaptcha WooCommerce Stripe express checkout', () => {
 		window.HCaptchaWCStripeExpressObject = settings;
 		window.hCaptchaReset = jest.fn();
 		delete window.hCaptchaWCStripeExpress;
+
+		const Observer = window.MutationObserver;
+		if ( Observer ) {
+			jest.spyOn( window, 'MutationObserver' ).mockImplementation( ( callback ) => {
+				const observer = new Observer( callback );
+				observers.push( observer );
+				return observer;
+			} );
+		}
 
 		require( '../../../assets/js/hcaptcha-wc-stripe-express.js' );
 		middleware = window.wp.apiFetch.use.mock.calls[ 0 ][ 0 ];
@@ -72,7 +82,23 @@ describe( 'hCaptcha WooCommerce Stripe express checkout', () => {
 		};
 	}
 
+	function gatewayOptions( wallet = 'applePay' ) {
+		return {
+			method: 'POST',
+			path: '/wc/store/v1/checkout',
+			headers: { 'X-WCSTRIPE-EXPRESS-CHECKOUT': 'true' },
+			data: {
+				payment_method: 'stripe',
+				payment_data: [
+					{ key: 'wc-stripe-confirmation-token', value: 'confirmation-token' },
+					{ key: 'express_payment_type', value: wallet },
+				],
+			},
+		};
+	}
+
 	afterEach( () => {
+		observers.splice( 0 ).forEach( ( observer ) => observer.disconnect() );
 		document.body.innerHTML = '';
 		delete window.wp;
 		delete global.wp;
@@ -81,6 +107,156 @@ describe( 'hCaptcha WooCommerce Stripe express checkout', () => {
 		delete window.hCaptchaReset;
 		delete window.hCaptchaWCStripeExpress;
 		jest.restoreAllMocks();
+	} );
+
+	test( 'gates WooCommerce Stripe Gateway on a product until a wallet is available and the guest solves hCaptcha', async () => {
+		const app = loadBridge( '<div id="wc-stripe-express-checkout-element" style="display:none"></div>' );
+		const element = document.getElementById( 'wc-stripe-express-checkout-element' );
+		const root = makeRoot( 'product' );
+		root.hidden = true;
+		const next = jest.fn( () => Promise.resolve( 'paid' ) );
+		const options = gatewayOptions();
+		await Promise.resolve();
+		expect( root.hidden ).toBe( true );
+
+		element.style.display = 'block';
+		await Promise.resolve();
+		expect( root.hidden ).toBe( false );
+		expect( element.previousElementSibling ).toBe( root );
+		expect( element.hasAttribute( 'inert' ) ).toBe( true );
+		await expect( middleware( options, next ) ).rejects.toThrow( 'Complete the test CAPTCHA.' );
+		expect( next ).not.toHaveBeenCalled();
+
+		solve( app, root, 'Product', 'apple-token' );
+		expect( element.hasAttribute( 'inert' ) ).toBe( false );
+		await expect( middleware( options, next ) ).resolves.toBe( 'paid' );
+		expect( next ).toHaveBeenCalledWith( {
+			...options,
+			data: {
+				...options.data,
+				'hcaptcha-widget-id': 'signed-product',
+				'h-captcha-response': 'apple-token',
+				hcaptcha_wc_checkout_nonce: 'nonce-product',
+				hcap_hp_product: '',
+				hcap_hp_sig: 'hp-signature',
+				hcap_fst_token: 'fst-token',
+			},
+		} );
+		expect( options.data[ 'h-captcha-response' ] ).toBeUndefined();
+		expect( element.hasAttribute( 'inert' ) ).toBe( true );
+		expect( window.hCaptchaReset ).toHaveBeenCalledWith( root.querySelector( 'h-captcha' ) );
+
+		element.style.display = 'none';
+		await Promise.resolve();
+		expect( root.hidden ).toBe( true );
+	} );
+
+	test( 'requires a fresh cart token after a failed Google Pay attempt', async () => {
+		const app = loadBridge( '<div class="wc-proceed-to-checkout"><div id="wc-stripe-express-checkout-element"></div></div>' );
+		const root = makeRoot( 'cart' );
+		const options = gatewayOptions( 'googlePay' );
+		options.url = '/?rest_route=/wc/store/v1/checkout';
+		const next = jest.fn().mockRejectedValueOnce( new Error( 'Declined' ) ).mockResolvedValue( 'paid' );
+		solve( app, root, 'Cart', 'first-token' );
+		await expect( middleware( options, next ) ).rejects.toThrow( 'Declined' );
+		await expect( middleware( options, next ) ).rejects.toThrow( 'Complete the test CAPTCHA.' );
+		solve( app, root, 'Cart', 'second-token' );
+		await expect( middleware( options, next ) ).resolves.toBe( 'paid' );
+		expect( next.mock.calls[ 1 ][ 0 ].data[ 'h-captcha-response' ] ).toBe( 'second-token' );
+	} );
+
+	test( 'renews the time token after a payment and before a solved challenge outlives it', async () => {
+		const app = loadBridge();
+		const root = makeRoot( 'cart' );
+		const isReady = jest.fn( () => true );
+		const getToken = jest.fn();
+		window.hCaptchaFST = { isReady, getToken };
+
+		try {
+			solve( app, root, 'Cart', 'first-token' );
+			expect( isReady ).toHaveBeenLastCalledWith( root, 90_000 );
+			expect( getToken ).not.toHaveBeenCalled();
+
+			await expect( middleware( stripeOptions( 'cart' ), () => Promise.reject( new Error( 'Declined' ) ) ) )
+				.rejects.toThrow( 'Declined' );
+			expect( getToken ).toHaveBeenCalledTimes( 1 );
+
+			isReady.mockReturnValue( false );
+			solve( app, root, 'Cart', 'second-token' );
+			expect( getToken ).toHaveBeenCalledTimes( 2 );
+
+			// A form without this protection has no time token.
+			root.querySelector( '[name="hcap_fst_token"]' ).remove();
+			solve( app, root, 'Cart', 'third-token' );
+			expect( getToken ).toHaveBeenCalledTimes( 2 );
+		} finally {
+			delete window.hCaptchaFST;
+		}
+	} );
+
+	test( 'relocks the Stripe element when WooCommerce refreshes the cart', async () => {
+		const html = '<div class="wc-proceed-to-checkout"><div id="wc-stripe-express-checkout-element"></div></div>';
+		const app = loadBridge( html );
+		solve( app, makeRoot( 'cart' ), 'Cart', 'old-token' );
+		document.body.innerHTML = html;
+		const root = makeRoot( 'cart' );
+		root.hidden = true;
+		await Promise.resolve();
+		const element = document.getElementById( 'wc-stripe-express-checkout-element' );
+		expect( element.previousElementSibling ).toBe( root );
+		expect( element.hasAttribute( 'inert' ) ).toBe( true );
+		await expect( middleware( gatewayOptions(), jest.fn() ) ).rejects.toThrow( 'Complete the test CAPTCHA.' );
+		solve( app, root, 'Cart', 'new-token' );
+		expect( element.hasAttribute( 'inert' ) ).toBe( false );
+		app.onCartExpired();
+		expect( element.hasAttribute( 'inert' ) ).toBe( true );
+	} );
+
+	test( 'uses the existing classic checkout widget for Link and preserves fields moved into the form', async () => {
+		loadBridge( `<form class="checkout">
+			<div id="wc-stripe-express-checkout-element"></div>
+			<input name="hcap_fst_token" value="time-token">
+			<input id="hcap_hp_wc" name="hcap_hp_wc" value="">
+			<div class="hcaptcha-wc-checkout-proof">
+				<h-captcha class="h-captcha"></h-captcha>
+				<input name="hcaptcha-widget-id" value="signed-checkout">
+				<textarea name="h-captcha-response">link-token</textarea>
+			</div>
+		</form>` );
+		document.dispatchEvent( new CustomEvent( 'hCaptchaSubmitted', { detail: { token: 'link-token' } } ) );
+		const options = gatewayOptions( 'link' );
+		options.url = '/shop/wp-json/wc/store/v1/checkout';
+		const next = jest.fn();
+		await middleware( options, next );
+		expect( next.mock.calls[ 0 ][ 0 ].data ).toMatchObject( {
+			'hcaptcha-widget-id': 'signed-checkout',
+			'h-captcha-response': 'link-token',
+			hcap_fst_token: 'time-token',
+			hcap_hp_wc: '',
+		} );
+	} );
+
+	test( 'leaves cards, unrelated requests, other origins and pages without the Stripe element alone', async () => {
+		loadBridge();
+		makeRoot( 'product', { challenge: false } );
+		const next = jest.fn();
+		const options = gatewayOptions();
+		await middleware( options, next );
+		expect( next ).toHaveBeenCalledWith( options );
+		document.body.insertAdjacentHTML( 'afterbegin', '<div id="wc-stripe-express-checkout-element"></div>' );
+
+		for ( const request of [
+			{ ...options, method: 'GET' },
+			{ ...options, data: { ...options.data, payment_data: [] } },
+			{ ...options, data: { ...options.data, payment_method: 'other' } },
+			{ ...options, path: '/wc/store/v1/checkout/123' },
+			{ ...options, url: 'https://different.example.test/wp-json/wc/store/v1/checkout' },
+		] ) {
+			await middleware( request, next );
+			expect( next ).toHaveBeenLastCalledWith( request );
+		}
+		await middleware( options, next );
+		expect( next ).toHaveBeenLastCalledWith( { ...options, data: { ...options.data, 'hcaptcha-widget-id': 'signed-product' } } );
 	} );
 
 	test( 'registers only one middleware, selector, and native readiness hooks', () => {

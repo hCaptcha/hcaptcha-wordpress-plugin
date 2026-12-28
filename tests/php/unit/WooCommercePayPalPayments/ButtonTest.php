@@ -78,6 +78,30 @@ class ButtonTest extends HCaptchaTestCase {
 	}
 
 	/**
+	 * WooCommerce restores legacy inner blocks by replacing a string.
+	 */
+	public function test_restored_express_blocks(): void {
+		$settings = Mockery::mock();
+		$settings->shouldReceive( 'is' )->with( 'woocommerce_status', 'checkout' )->twice()->andReturn( false, true );
+		$main = Mockery::mock();
+		$main->shouldReceive( 'settings' )->twice()->andReturn( $settings );
+		WP_Mock::userFunction( 'hcaptcha' )->twice()->andReturn( $main );
+		FunctionMocker::replace( '\HCaptcha\Helpers\HCaptcha::get_class_source', [ 'source' ] );
+		FunctionMocker::replace( '\HCaptcha\Helpers\HCaptcha::form', 'captcha' );
+
+		foreach ( [ 'cart', 'checkout' ] as $type ) {
+			$subject = $this->create_subject();
+			$markup  = '<div data-block-name="woocommerce/' . $type . '-express-payment-block"></div>';
+			$html    = $subject->restored_express_block( $markup );
+			self::assertStringContainsString( 'hcaptcha-woocommerce-paypal-payments', $html );
+			self::assertSame( $html, $subject->restored_express_block( $html ) );
+		}
+
+		$checkout = '<div data-block-name="woocommerce/checkout-express-payment-block"></div>';
+		self::assertSame( $checkout, $this->create_subject()->restored_express_block( $checkout ) );
+	}
+
+	/**
 	 * Test checkout block protection marks the PayPal captcha as present.
 	 */
 	public function test_add_checkout_block_captcha_with_checkout_protection(): void {
@@ -133,7 +157,7 @@ class ButtonTest extends HCaptchaTestCase {
 	 * Test no PayPal script is queued without a captcha or PayPal button.
 	 */
 	public function test_enqueue_scripts_without_paypal_button(): void {
-		WP_Mock::userFunction( 'wp_script_is' )->twice()->andReturn( false );
+		WP_Mock::userFunction( 'wp_script_is' )->times( 5 )->andReturn( false );
 		WP_Mock::userFunction( 'wp_enqueue_script' )->never();
 
 		$this->create_subject()->enqueue_scripts();

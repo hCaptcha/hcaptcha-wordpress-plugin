@@ -106,6 +106,8 @@ class RegisterTest extends HCaptchaPluginWPTestCase {
 	 * @return void
 	 */
 	public function test_add_captcha(): void {
+		$this->open_page_with_references();
+
 		$tag  = 'bbp-register';
 		$attr = [];
 		$m    = [];

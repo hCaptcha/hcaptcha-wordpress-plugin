@@ -76,6 +76,11 @@ class HCaptchaHandler {
 		add_action( 'elementor/init', [ $this, 'init' ], 20 );
 
 		add_filter( 'hcap_print_hcaptcha_scripts', [ $this, 'print_hcaptcha_scripts' ] );
+
+		if ( ! static::is_enabled() ) {
+			return;
+		}
+
 		add_filter( 'elementor_pro/forms/render/item', [ $this, 'hide_other_captcha_item' ], 20, 3 );
 		add_action( 'elementor_pro/forms/validation', [ $this, 'skip_other_captcha_validation' ], 9, 2 );
 
@@ -104,6 +109,8 @@ class HCaptchaHandler {
 
 		foreach ( (array) $widget->get_settings_for_display( 'form_fields' ) as $field ) {
 			if ( self::FIELD_ID === ( $field['field_type'] ?? '' ) ) {
+				// Elementor prepares the column before applying the item filter.
+				$widget->add_render_attribute( 'field-group' . $index, 'style', 'display: none;' );
 				$item['field_type']  = 'hcap-disabled-native-captcha';
 				$item['field_label'] = false;
 
@@ -437,6 +444,8 @@ class HCaptchaHandler {
 		$fields = $record->get_field( [ 'type' => static::get_hcaptcha_name() ] );
 
 		if ( empty( $fields ) ) {
+			$this->reject_hidden_form( $record, $ajax_handler );
+
 			return;
 		}
 
@@ -455,15 +464,71 @@ class HCaptchaHandler {
 	}
 
 	/**
+	 * Reject a form without hCaptcha which the visitor cannot see on the site.
+	 *
+	 * @param Form_Record  $record       Record.
+	 * @param Ajax_Handler $ajax_handler Ajax handler.
+	 *
+	 * @return void
+	 */
+	private function reject_hidden_form( Form_Record $record, Ajax_Handler $ajax_handler ): void {
+		$form_settings = (array) $record->get( 'form_settings' );
+
+		// The page from the request. The template of a global widget is selected by this page.
+		if ( self::is_form_visible( absint( $form_settings['edit_post_id'] ?? 0 ) ) ) {
+			return;
+		}
+
+		$message = hcap_get_error_messages()['bad-signature'];
+
+		$ajax_handler->add_error( self::FIELD_ID, $message );
+		$ajax_handler->add_error_message( $message );
+	}
+
+	/**
+	 * Whether the visitor can see the form saved in the post.
+	 *
+	 * Elementor finds a form by the post ID from the request. An old revision or an unpublished copy of the page
+	 * may contain the form as it was before hCaptcha was added.
+	 *
+	 * @param int $post_id Post ID.
+	 *
+	 * @return bool
+	 */
+	public static function is_form_visible( int $post_id ): bool {
+		$post = $post_id ? get_post( $post_id ) : null;
+
+		if ( ! $post || current_user_can( 'edit_post', $post_id ) ) {
+			return true;
+		}
+
+		// Even in a preview, Elementor prints the ID of the main post, not of a revision.
+		if ( 'revision' === $post->post_type ) {
+			return false;
+		}
+
+		// A template inserted by its shortcode is shown regardless of its status.
+		return 'elementor_library' === $post->post_type ||
+			is_post_status_viewable( $post->post_status ) ||
+			current_user_can( 'read_post', $post_id );
+	}
+
+	/**
 	 * Render field.
 	 *
-	 * @param array       $item       Item.
+	 * @param array|mixed $item       Item.
 	 * @param int         $item_index Item index.
 	 * @param Widget_Base $widget     Widget.
 	 *
 	 * @return void
 	 */
-	public function render_field( array $item, int $item_index, Widget_Base $widget ): void {
+	public function render_field( $item, int $item_index, Widget_Base $widget ): void {
+		$item = (array) $item;
+
+		if ( ! isset( $item['custom_id'] ) ) {
+			return;
+		}
+
 		$hcaptcha_html = '<div class="elementor-field" id="form-field-' . esc_html( $item['custom_id'] ) . '">';
 
 		$this->add_render_attributes( $item, $item_index, $widget );

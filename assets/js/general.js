@@ -58,6 +58,7 @@ const general = function( $ ) {
 	const $customThemes = $( '[name="hcaptcha_settings[custom_themes][]"]' );
 	const $configParams = $( '[name="hcaptcha_settings[config_params]"]' );
 	const $themeEditorLauncher = $( '.hcaptcha-theme-editor-launcher' );
+	const savedConfigJSON = $configParams.val();
 	const $themeEditor = $( '.hcaptcha-theme-editor' );
 	const themeEditorPreviewOnly = 'true' === $themeEditor.attr( 'data-theme-editor-preview-only' );
 	const $themeEditorStatus = $( '.hcaptcha-theme-editor-dirty' );
@@ -76,6 +77,9 @@ const general = function( $ ) {
 	let initialCustomThemes = false;
 	let activeThemeGroup = 'palette';
 	let pendingHCaptchaParams = null;
+	let initialPreviewParams = null;
+	let savedPreviewKeys = [];
+	const previewAttributes = new Map();
 	let hCaptchaApiReady = false;
 
 	modes[ HCaptchaGeneralObject.modeLive ] = HCaptchaGeneralObject.siteKey;
@@ -84,7 +88,10 @@ const general = function( $ ) {
 	modes[ HCaptchaGeneralObject.modeTestEnterpriseBotDetected ] = HCaptchaGeneralObject.modeTestEnterpriseBotDetectedSiteKey;
 
 	let credentialsChanged = false;
+	let configCheckPending = false;
 
+	const systemError = console.error;
+	const systemClear = console.clear;
 	let consoleLogs = [];
 
 	interceptConsoleLogs();
@@ -93,41 +100,22 @@ const general = function( $ ) {
 	function interceptConsoleLogs() {
 		consoleLogs = [];
 
-		const systemLog = console.log;
-		const systemWarn = console.warn;
-		const systemInfo = console.info;
-		const systemError = console.error;
-		const systemClear = console.clear;
+		// Other components also write to the console while the sample widget loads.
+		console.error = function( ...args ) {
+			for ( const arg of args ) {
+				if (
+					typeof arg === 'string' &&
+					/hcaptcha|^invalid sitekey/i.test( arg ) &&
+					! arg.startsWith( 'JQMIGRATE:' ) &&
+					arg !== 'Missing sitekey - https://docs.hcaptcha.com/configuration#javascript-api'
+				) {
+					consoleLogs.push( 'Console error: ' + arg );
+				}
+			}
 
-		/* istanbul ignore next */
-		// eslint-disable-next-line no-unused-vars
-		console.log = function( message ) {
-			consoleLogs.push( [ 'Console log:', arguments ] );
-			systemLog.apply( console, arguments );
+			systemError.apply( console, args );
 		};
 
-		/* istanbul ignore next */
-		// eslint-disable-next-line no-unused-vars
-		console.warn = function( message ) {
-			consoleLogs.push( [ 'Console warn:', arguments ] );
-			systemWarn.apply( console, arguments );
-		};
-
-		/* istanbul ignore next */
-		// eslint-disable-next-line no-unused-vars
-		console.info = function( message ) {
-			consoleLogs.push( [ 'Console info:', arguments ] );
-			systemInfo.apply( console, arguments );
-		};
-
-		/* istanbul ignore next */
-		// eslint-disable-next-line no-unused-vars
-		console.error = function( message ) {
-			consoleLogs.push( [ 'Console error:', arguments ] );
-			systemError.apply( console, arguments );
-		};
-
-		/* istanbul ignore next */
 		console.clear = function() {
 			consoleLogs = [];
 			systemClear();
@@ -135,38 +123,11 @@ const general = function( $ ) {
 	}
 
 	function getCleanConsoleLogs() {
-		const ignore = [
-			'recaptchacompat disabled',
-			'Missing sitekey - https://docs.hcaptcha.com/configuration#javascript-api',
-		];
-		const logs = [];
-
-		for ( let i = 0; i < consoleLogs.length; i++ ) {
-			// Extract strings only (some JS functions push objects to the console).
-			const consoleLog = consoleLogs[ i ];
-			const type = consoleLog[ 0 ];
-			const args = consoleLog[ 1 ];
-			const keys = Object.keys( args );
-			const lines = [];
-
-			for ( let a = 0; a < keys.length; a++ ) {
-				const arg = args[ a ];
-
-				if (
-					typeof arg === 'string' &&
-					ignore.indexOf( arg ) === -1 &&
-					! arg.startsWith( 'JQMIGRATE:' )
-				) {
-					lines.push( [ type, arg ].join( ' ' ) );
-				}
-			}
-
-			logs.push( lines.join( '\n' ) );
-		}
+		const logs = consoleLogs.join( '\n' );
 
 		consoleLogs = [];
 
-		return logs.join( '\n' );
+		return logs;
 	}
 
 	function clearMessage() {
@@ -176,8 +137,25 @@ const general = function( $ ) {
 		$message = $( msgSelector );
 	}
 
+	/**
+	 * Decode HTML entities.
+	 *
+	 * @param {string} text Text with entities.
+	 *
+	 * @return {string} Plain text.
+	 */
+	function decodeEntities( text ) {
+		// Nothing can load or run in a separate document.
+		const textarea = document.implementation.createHTMLDocument( '' ).createElement( 'textarea' );
+
+		textarea.innerHTML = text;
+
+		return textarea.textContent;
+	}
+
 	function showMessage( message = '', msgClass = '' ) {
-		message = String( message );
+		// The server escapes its messages, while the lines below are added as text.
+		message = decodeEntities( String( message ) );
 
 		const logs = getCleanConsoleLogs();
 
@@ -191,10 +169,10 @@ const general = function( $ ) {
 		$message.removeClass();
 		$message.addClass( msgClass + ' notice is-dismissible' );
 
-		const messageLines = message.split( '\n' ).map( function( line ) {
-			return `<p>${ line }</p>`;
+		$message.empty();
+		message.split( '\n' ).forEach( ( line ) => {
+			$message.append( $( '<p>' ).text( line ) );
 		} );
-		$message.html( messageLines.join( '' ) );
 
 		$( document ).trigger( 'wp-updates-notice-added' );
 
@@ -236,14 +214,32 @@ const general = function( $ ) {
 		return 'dark' === mode ? '#333333' : '#FAFAFA';
 	}
 
-	function hCaptchaUpdate( params = {} ) {
+	function hCaptchaUpdate( params = {}, replacePreview = false ) {
 		if ( ! hCaptchaApiReady ) {
-			pendingHCaptchaParams = Object.assign( {}, pendingHCaptchaParams || {}, params );
+			pendingHCaptchaParams = {
+				params: replacePreview ? params : { ...pendingHCaptchaParams?.params, ...params },
+				replacePreview: replacePreview || pendingHCaptchaParams?.replacePreview,
+			};
 
 			return;
 		}
 
-		const globalParams = Object.assign( {}, hCaptcha.getParams(), params );
+		if ( ! initialPreviewParams ) {
+			initialPreviewParams = { ...hCaptcha.getParams() };
+			// PHP has already merged the saved custom configuration into the page parameters.
+			for ( const key of savedPreviewKeys ) {
+				if ( typeof initialPreviewParams[ key ] !== 'function' ) {
+					delete initialPreviewParams[ key ];
+				}
+			}
+		}
+
+		if ( replacePreview ) {
+			previewAttributes.forEach( ( value, name ) => $sampleHCaptcha.attr( name, value ) );
+			params = { ...getBasePreviewParams(), ...params };
+		}
+
+		const globalParams = { ...( replacePreview ? initialPreviewParams : hCaptcha.getParams() ), ...params };
 		const isCustomThemeActive = $customThemes.prop( 'checked' );
 		const isModeLive = 'live' === $mode.val();
 
@@ -281,7 +277,12 @@ const general = function( $ ) {
 				continue;
 			}
 
-			$sampleHCaptcha.attr( `data-${ key }`, `${ params[ key ] }` );
+			const name = `data-${ key }`;
+
+			if ( replacePreview && ! previewAttributes.has( name ) ) {
+				previewAttributes.set( name, $sampleHCaptcha.attr( name ) ?? null );
+			}
+			$sampleHCaptcha.attr( name, `${ params[ key ] }` );
 		}
 
 		hCaptcha.bindEvents();
@@ -368,7 +369,17 @@ const general = function( $ ) {
 			const defaultMode = getNestedValue( defaultTheme, [ 'palette', 'mode' ] ) || 'light';
 			const mode = getNestedValue( normalized.theme, [ 'palette', 'mode' ] ) || defaultMode;
 
-			pruneDefaultThemeValues( normalized.theme, getDefaultThemeForMode( mode ) );
+			const defaults = getDefaultThemeForMode( mode );
+			const grey = normalized.theme.palette?.grey;
+			const fill = grey?.[ mode === 'dark' ? '800' : '100' ];
+			const border = grey?.[ mode === 'dark' ? '200' : '300' ];
+			if ( fill ) {
+				setNestedValue( defaults, [ 'component', 'checkbox', 'main', 'fill' ], fill );
+			}
+			if ( border ) {
+				setNestedValue( defaults, [ 'component', 'checkbox', 'main', 'border' ], border );
+			}
+			pruneDefaultThemeValues( normalized.theme, defaults );
 
 			if ( mode !== defaultMode ) {
 				setNestedValue( normalized.theme, [ 'palette', 'mode' ], mode );
@@ -642,7 +653,7 @@ const general = function( $ ) {
 				[ 'palette', 'grey', isDark ? '200' : '700' ],
 				isDark ? '#F5F5F5' : '#555555',
 			),
-			'--hcap-widget-label': getThemePreviewValue( customTheme, [ 'palette', 'text', 'body' ], '#333333' ),
+			'--hcap-widget-label': getThemePreviewValue( theme, [ 'palette', 'text', 'body' ], '#333333' ),
 			'--hcap-widget-brand': getThemePreviewValue(
 				customTheme,
 				[ 'palette', 'grey', isDark ? '200' : '700' ],
@@ -698,7 +709,7 @@ const general = function( $ ) {
 			const isActive = view === $button.attr( 'data-theme-preview-view' );
 
 			$button.toggleClass( 'is-active', isActive );
-			$button.attr( 'aria-selected', isActive ? 'true' : 'false' );
+			$button.attr( 'aria-selected', isActive ? 'true' : 'false' ).prop( 'tabIndex', isActive ? 0 : -1 );
 		} );
 
 		$themeEditor.find( '[data-theme-preview-pane]' ).each( function() {
@@ -750,6 +761,10 @@ const general = function( $ ) {
 		} ).attr( {
 			'aria-label': `${ formatThemeFieldLabel( leaf.path ) } ${ HCaptchaGeneralObject.hexValue }`,
 			'data-theme-hex-path': fullPath.join( '--' ),
+		} ).on( 'invalid', function() {
+			if ( $themeEditor.prop( 'hidden' ) ) {
+				openThemeEditor();
+			}
 		} );
 
 		$( '<span>', {
@@ -836,6 +851,8 @@ const general = function( $ ) {
 			.toggleClass( 'is-invalid', ! valid )
 			.text( valid ? HCaptchaGeneralObject.validJSON : HCaptchaGeneralObject.invalidJSON );
 		$themeEditorJSONError.text( error );
+		$themeEditorLauncher.find( '[data-theme-editor-recovery]' ).prop( 'hidden', valid || themeEditorPreviewOnly );
+		$themeEditorLauncher.find( '[data-theme-editor-restore]' ).prop( 'hidden', initialNormalizedConfigParams === null );
 
 		if ( valid ) {
 			$themeEditorPreviewNote.empty().append( $themeEditorPreviewDefaultContent.clone() );
@@ -849,7 +866,7 @@ const general = function( $ ) {
 	function getBasePreviewParams() {
 		return {
 			hl: $language.val(),
-			sitekey: $siteKey.val(),
+			sitekey: $mode.val() === HCaptchaGeneralObject.modeLive ? $siteKey.val() : modes[ $mode.val() ],
 			size: $size.val(),
 			theme: $theme.val(),
 		};
@@ -890,7 +907,7 @@ const general = function( $ ) {
 			previewParams.theme = {};
 		}
 
-		hCaptchaUpdate( previewParams );
+		hCaptchaUpdate( previewParams, true );
 	}
 
 	function applyCustomThemes( params, options ) {
@@ -941,7 +958,6 @@ const general = function( $ ) {
 				credentialsChanged = false;
 
 				showSuccessMessage( response.data );
-				$submit.attr( 'disabled', false );
 			} )
 			.fail(
 				/**
@@ -952,6 +968,8 @@ const general = function( $ ) {
 				},
 			)
 			.always( function() {
+				configCheckPending = false;
+				$submit.prop( 'disabled', $configParams.attr( 'aria-invalid' ) === 'true' && ! themeEditorPreviewOnly );
 				hCaptchaUpdate();
 			} );
 	}
@@ -977,7 +995,11 @@ const general = function( $ ) {
 			$el.prop( 'disabled', false )
 				.prop( 'readOnly', true )
 				.attr( 'aria-disabled', 'true' )
-				.on( 'keydown.hcaptchaHelper paste.hcaptchaHelper drop.hcaptchaHelper', ( e ) => e.preventDefault() );
+				.on( 'keydown.hcaptchaHelper paste.hcaptchaHelper drop.hcaptchaHelper', ( e ) => {
+					if ( e.key !== 'Tab' ) {
+						e.preventDefault();
+					}
+				} );
 		} else {
 			$el.prop( 'readOnly', false )
 				.removeAttr( 'aria-disabled' )
@@ -1024,7 +1046,7 @@ const general = function( $ ) {
 				// Block paste, drop, and keydown events.
 				const $input = $( e.currentTarget );
 
-				if ( $input.is( '[readonly]' ) || $input.attr( 'aria-disabled' ) === 'true' ) {
+				if ( e.key !== 'Tab' && ( $input.is( '[readonly]' ) || $input.attr( 'aria-disabled' ) === 'true' ) ) {
 					e.preventDefault();
 				}
 			} );
@@ -1079,15 +1101,21 @@ const general = function( $ ) {
 		showErrorMessage();
 
 		if ( pendingHCaptchaParams !== null ) {
-			const params = pendingHCaptchaParams;
+			const { params, replacePreview } = pendingHCaptchaParams;
 
 			pendingHCaptchaParams = null;
-			hCaptchaUpdate( params );
+			hCaptchaUpdate( params, replacePreview );
 		}
 	} );
 
 	$checkConfig.on( 'click', function( event ) {
 		event.preventDefault();
+
+		if ( configCheckPending ) {
+			return;
+		}
+
+		configCheckPending = true;
 
 		// Check if hCaptcha is solved.
 		if ( $( '.hcaptcha-general-sample-hcaptcha textarea[name="h-captcha-response"]' ).val() === '' ) {
@@ -1100,7 +1128,10 @@ const general = function( $ ) {
 						text: HCaptchaGeneralObject.OKBtnText,
 					},
 				},
-				onAction: () => window.hCaptchaBindEvents(),
+				onAction: () => {
+					configCheckPending = false;
+					window.hCaptchaBindEvents();
+				},
 			} );
 
 			return;
@@ -1110,12 +1141,18 @@ const general = function( $ ) {
 	} );
 
 	$submit.on( 'click', function( event ) {
+		if ( configCheckPending || ! validateThemeColors() ) {
+			event.preventDefault();
+			return;
+		}
+
 		if ( ! credentialsChanged ) {
 			return;
 		}
 
 		event.preventDefault();
 
+		configCheckPending = true;
 		const viewportHeight = $( window ).height();
 		const buttonHeight = $checkConfig.outerHeight();
 		const buttonTop = $checkConfig.offset().top;
@@ -1127,6 +1164,7 @@ const general = function( $ ) {
 			},
 			1000,
 		).promise().done( function() {
+			configCheckPending = false;
 			$checkConfig[ 0 ].click();
 		} );
 	} );
@@ -1205,14 +1243,14 @@ const general = function( $ ) {
 		$themeEditor.find( '[data-theme-editor-close]' ).trigger( 'focus' );
 	}
 
-	function closeThemeEditor() {
+	function closeThemeEditor( restoreFocus = true ) {
 		const wasOpen = ! $themeEditor.prop( 'hidden' );
 
 		$themeEditor.prop( 'hidden', true );
 		$themeEditorOpen.attr( 'aria-expanded', 'false' );
 		$( document ).off( '.hcaptchaThemeEditorDrag' );
 
-		if ( wasOpen ) {
+		if ( wasOpen && restoreFocus ) {
 			$themeEditorOpen.trigger( 'focus' );
 		}
 	}
@@ -1231,7 +1269,19 @@ const general = function( $ ) {
 				scrollTop: $sample.offset().top - hCaptchaSettingsBase.getStickyHeight() - 20,
 			},
 			300,
-		);
+		).promise().done( function() {
+			if ( $themeEditor.prop( 'hidden' ) ) {
+				return;
+			}
+
+			const editor = $themeEditor[ 0 ].getBoundingClientRect();
+			const sample = $sample[ 0 ].getBoundingClientRect();
+
+			if ( editor.left < sample.right && editor.right > sample.left && editor.top < sample.bottom && editor.bottom > sample.top ) {
+				closeThemeEditor( false );
+				$sample.attr( 'tabindex', '-1' )[ 0 ].focus( { preventScroll: true } );
+			}
+		} );
 	}
 
 	function initThemeEditorDragging() {
@@ -1310,6 +1360,7 @@ const general = function( $ ) {
 
 		try {
 			lastValidConfigParams = parseConfigParams();
+			savedPreviewKeys = initialCustomThemes ? Object.keys( lastValidConfigParams ) : [];
 			initialNormalizedConfigParams = normalizeConfigParams( lastValidConfigParams );
 			setConfigValidationState( true );
 		} catch ( error ) {
@@ -1349,7 +1400,7 @@ const general = function( $ ) {
 			setThemeEditorDirty( dirty );
 
 			if ( updateHCaptcha ) {
-				hCaptchaUpdate( getBasePreviewParams() );
+				hCaptchaUpdate( {}, true );
 			}
 		}
 	}
@@ -1362,7 +1413,7 @@ const general = function( $ ) {
 	} );
 
 	$themeEditorOpen.on( 'click', openThemeEditor );
-	$themeEditor.on( 'click', '[data-theme-editor-close]', closeThemeEditor );
+	$themeEditor.on( 'click', '[data-theme-editor-close]', () => closeThemeEditor() );
 	$themeEditor.on( 'click', '[data-theme-editor-show-sample]', showRealHCaptcha );
 
 	$( document ).on( 'keydown.hcaptchaThemeEditor', function( event ) {
@@ -1371,21 +1422,60 @@ const general = function( $ ) {
 		}
 	} );
 
-	$configParams.on( 'input', lodash.debounce( function() {
+	const updateFromJSON = lodash.debounce( function() {
 		setThemeEditorDirty( true );
 		applyCustomThemes( {}, { dirty: true, render: true } );
-	}, 300 ) );
+	}, 300 );
+	$configParams.on( 'input', updateFromJSON );
+
+	$themeEditorLauncher.on( 'click', '[data-theme-editor-restore]', function() {
+		$configParams.val( savedConfigJSON );
+		applyCustomThemes( {}, { dirty: true, render: true } );
+		$themeEditorOpen.trigger( 'focus' );
+	} );
+
+	$themeEditor.on( 'keydown', '[data-theme-editor-tab], [data-theme-preview-view]', function( event ) {
+		if ( ! [ 'ArrowRight', 'ArrowLeft', 'Home', 'End' ].includes( event.key ) || event.ctrlKey || event.altKey || event.metaKey ) {
+			return;
+		}
+
+		event.preventDefault();
+		const $tabs = $( this ).closest( '[role="tablist"]' ).find( '[role="tab"]:enabled' );
+		const index = $tabs.index( this );
+		const next = {
+			ArrowRight: ( index + 1 ) % $tabs.length,
+			ArrowLeft: ( index + $tabs.length - 1 ) % $tabs.length,
+			Home: 0,
+			End: $tabs.length - 1,
+		}[ event.key ];
+
+		if ( next !== index ) {
+			// A validation failure can prevent the requested tab change.
+			$tabs.eq( next ).trigger( 'click' ).filter( '[aria-selected="true"]' ).trigger( 'focus' );
+		}
+	} );
 
 	$themeEditor.on( 'click', '[data-theme-editor-tab]', function() {
 		const $tab = $( this );
 		const tabName = $tab.attr( 'data-theme-editor-tab' );
+
+		if ( tabName === 'json' && ! validateThemeColors() ) {
+			return;
+		}
+
+		if ( tabName === 'visual' ) {
+			updateFromJSON.cancel?.();
+			if ( ! applyCustomThemes( {}, { dirty: true, render: true } ) ) {
+				return;
+			}
+		}
 
 		$themeEditor.find( '[data-theme-editor-tab]' ).each( function() {
 			const $candidate = $( this );
 			const isActive = $candidate.is( $tab );
 
 			$candidate.toggleClass( 'is-active', isActive );
-			$candidate.attr( 'aria-selected', isActive ? 'true' : 'false' );
+			$candidate.attr( 'aria-selected', isActive ? 'true' : 'false' ).prop( 'tabIndex', isActive ? 0 : -1 );
 		} );
 
 		$themeEditor.find( '[data-theme-editor-pane]' ).each( function() {
@@ -1397,7 +1487,17 @@ const general = function( $ ) {
 		} );
 	} );
 
+	function validateThemeColors() {
+		const invalidColor = $themeEditor.find( '[data-theme-hex-path]:invalid' )[ 0 ];
+
+		return ! invalidColor || invalidColor.reportValidity();
+	}
+
 	$themeEditor.on( 'click', '[data-theme-group]', function() {
+		if ( ! validateThemeColors() ) {
+			return;
+		}
+
 		const $button = $( this );
 
 		activeThemeGroup = $button.attr( 'data-theme-group' );
@@ -1429,7 +1529,10 @@ const general = function( $ ) {
 		$color.closest( '.hcaptcha-theme-editor-color-controls' )
 			.find( '[data-theme-hex-path]' )
 			.val( value )
-			.attr( 'aria-invalid', 'false' );
+			.attr( 'aria-invalid', 'false' )
+			.each( function() {
+				this.setCustomValidity( '' );
+			} );
 		updateVisualThemeValue( path, value );
 	} );
 
@@ -1437,14 +1540,16 @@ const general = function( $ ) {
 		const $hex = $( this );
 		const value = $hex.val().trim();
 
-		if ( ! /^#[0-9a-f]{6}$/i.test( value ) ) {
-			$hex.attr( 'aria-invalid', 'true' );
+		const valid = /^#[0-9a-f]{6}$/i.test( value );
+		this.setCustomValidity( valid || themeEditorPreviewOnly ? '' : `${ HCaptchaGeneralObject.hexValue }: #RRGGBB` );
+		$hex.attr( 'aria-invalid', valid ? 'false' : 'true' );
+
+		if ( ! valid ) {
 			return;
 		}
 
 		const path = $hex.attr( 'data-theme-hex-path' ).split( '--' );
 
-		$hex.attr( 'aria-invalid', 'false' );
 		$hex.closest( '.hcaptcha-theme-editor-color-controls' )
 			.find( '[data-theme-color-path]' )
 			.val( value );
@@ -1458,7 +1563,6 @@ const general = function( $ ) {
 			configParams.theme = {};
 		}
 
-		pruneDefaultThemeValues( configParams.theme, defaultTheme );
 		setNestedValue( configParams.theme, [ 'palette', 'mode' ], $( this ).val() );
 		applyValidatedConfig( configParams, { dirty: true, format: true, render: true } );
 	} );
@@ -1466,13 +1570,23 @@ const general = function( $ ) {
 	$themeEditor.on( 'click', '[data-theme-editor-reset-section]', function() {
 		const configParams = deepClone( lastValidConfigParams );
 		const groupPath = getActiveThemeGroupPath();
-		const defaultGroup = getNestedValue( defaultTheme, groupPath );
+		const components = configParams.theme?.component;
 
-		if ( ! isObject( configParams.theme ) ) {
-			configParams.theme = {};
+		if ( 'palette' === activeThemeGroup ) {
+			if ( ! isObject( configParams.theme ) ) {
+				configParams.theme = {};
+			}
+
+			configParams.theme.palette = deepClone( defaultTheme.palette );
+		} else if ( isObject( components ) ) {
+			// Inherit the active mode's defaults without persisting component colors.
+			delete components[ groupPath[ 1 ] ];
+
+			if ( ! Object.keys( components ).length ) {
+				delete configParams.theme.component;
+			}
 		}
 
-		setNestedValue( configParams.theme, groupPath, deepClone( defaultGroup ) );
 		applyValidatedConfig( configParams, { dirty: true, format: true, render: true } );
 	} );
 

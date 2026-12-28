@@ -14,6 +14,8 @@ use WP_Error;
 
 /** Protects the wpForo frontend password recovery form. */
 class LostPassword {
+	use AuthForm;
+
 	/** Nonce action. */
 	private const ACTION = 'hcaptcha_wpforo_lost_password';
 
@@ -23,12 +25,12 @@ class LostPassword {
 	/** Constructor. */
 	public function __construct() {
 		add_action( 'wpforo_lostpass_form_end', [ $this, 'add_captcha' ] );
-		add_action( 'lostpassword_post', [ $this, 'verify' ], 10, 2 );
+		add_action( 'lostpassword_post', [ $this, 'verify' ] );
 	}
 
-	/** Add hCaptcha to the forum recovery form. */
-	public function add_captcha(): void {
-		HCaptcha::form_display(
+	/** Get hCaptcha for the forum recovery form. */
+	private function get_hcaptcha(): string {
+		return HCaptcha::form(
 			[
 				'action' => self::ACTION,
 				'name'   => self::NONCE,
@@ -54,7 +56,10 @@ class LostPassword {
 			self::NONCE,
 			self::ACTION,
 			$this->get_expected_id(),
-			[ 'data' => EntryData::from_post( [ 'username' => 'user_login' ] ) ]
+			EntryData::with_emails(
+				[ 'data' => EntryData::from_post( [ 'username' => 'user_login' ] ) ],
+				[]
+			)
 		);
 
 		HCaptcha::add_error_message( $errors, $error_message );

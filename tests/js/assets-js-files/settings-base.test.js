@@ -48,10 +48,10 @@ function bootSettingsBase( opts = {} ) {
 // ─── section toggle h3 click ──────────────────────────────────────────────────
 
 describe( 'section toggle h3 click', () => {
-	jest.useFakeTimers();
 	let postSpy;
 
 	beforeEach( () => {
+		jest.useFakeTimers();
 		jest.clearAllMocks();
 		postSpy = jest.spyOn( $, 'post' ).mockImplementation( () => {
 			const d = $.Deferred();
@@ -61,6 +61,8 @@ describe( 'section toggle h3 click', () => {
 	} );
 
 	afterEach( () => {
+		jest.runOnlyPendingTimers();
+		jest.useRealTimers();
 		postSpy.mockRestore();
 	} );
 
@@ -77,6 +79,33 @@ describe( 'section toggle h3 click', () => {
 		// Click again to toggle back.
 		$h3.trigger( 'click' );
 		expect( $h3.hasClass( 'closed' ) ).toBe( false );
+	} );
+
+	test( 'section buttons expose the current expanded state and keep heading clicks in sync', () => {
+		bootSettingsBase();
+		const $heading = $( '.hcaptcha-section-keys' );
+		const $button = $heading.children( 'button' );
+
+		expect( $button.attr( 'type' ) ).toBe( 'button' );
+		expect( $button.attr( 'aria-expanded' ) ).toBe( 'true' );
+		$button.trigger( 'click' );
+		expect( $button.attr( 'aria-expanded' ) ).toBe( 'false' );
+		$heading.trigger( 'click' );
+		expect( $button.attr( 'aria-expanded' ) ).toBe( 'true' );
+		expect( postSpy ).toHaveBeenCalledTimes( 1 );
+		jest.runAllTimers();
+		expect( postSpy ).toHaveBeenCalledTimes( 2 );
+		expect( postSpy.mock.calls.map( ( [ options ] ) => options.data.status ) ).toEqual( [ false, true ] );
+	} );
+
+	test( 'continues pending section saves after a failed request', () => {
+		const first = $.Deferred();
+		postSpy.mockReturnValueOnce( first );
+		bootSettingsBase();
+		$( '.hcaptcha-section-keys' ).trigger( 'click' ).trigger( 'click' );
+		expect( postSpy ).toHaveBeenCalledTimes( 1 );
+		first.reject( { statusText: 'offline' } );
+		expect( postSpy ).toHaveBeenCalledTimes( 2 );
 	} );
 
 	test( 'section toggle .done with success=true is a no-op (covers else branch of if(!response.success))', () => {
@@ -159,20 +188,10 @@ describe( 'setHeaderBarTop', () => {
 // ─── highLight ────────────────────────────────────────────────────────────────
 
 describe( 'highLight', () => {
-	// jsdom does not allow redefining window.location, but we can mock the
-	// properties that highLight reads: window.location.href, .hash and document.referrer.
-	beforeEach( () => {} );
-
 	afterEach( () => {
 		// Restore by navigating back to original (jsdom supports assign).
 		window.location.hash = '';
 		Object.defineProperty( document, 'referrer', { value: '', configurable: true } );
-	} );
-
-	test( 'does nothing when referrer is empty', () => {
-		Object.defineProperty( document, 'referrer', { value: '', configurable: true } );
-		bootSettingsBase();
-		expect( true ).toBe( true );
 	} );
 
 	test( 'does nothing when hash is empty', () => {
@@ -189,25 +208,10 @@ describe( 'highLight', () => {
 		expect( true ).toBe( true );
 	} );
 
-	test( 'highlights element found by id', () => {
-		Object.defineProperty( document, 'referrer', { value: 'http://other.test/', configurable: true } );
-		window.location.hash = '#hlight_target';
-
-		jest.useFakeTimers();
-		bootSettingsBase();
-
-		// Add element after boot so highLight already ran — test via highlightElement directly.
-		jest.useRealTimers();
-
-		// highLight ran at boot time; element didn't exist → no error.
-		expect( true ).toBe( true );
-	} );
-
 	test( 'highlights element found by id when element exists at boot', () => {
 		Object.defineProperty( document, 'referrer', { value: 'http://other.test/', configurable: true } );
 		window.location.hash = '#hlight_id_el';
 
-		// Put element in DOM before boot so highLight finds it.
 		document.body.innerHTML = getDom() + '<input id="hlight_id_el" type="text" />';
 
 		jest.useFakeTimers();
@@ -221,8 +225,8 @@ describe( 'highLight', () => {
 		expect( el.classList.contains( 'blink' ) ).toBe( true );
 	} );
 
-	test( 'highlights element found by name attribute when element exists at boot', () => {
-		Object.defineProperty( document, 'referrer', { value: 'http://other.test/', configurable: true } );
+	test.each( [ '', 'http://other.test/' ] )( 'highlights a bookmarked field by name with referrer "%s"', ( referrer ) => {
+		Object.defineProperty( document, 'referrer', { value: referrer, configurable: true } );
 		window.location.hash = '#hlight_name_el';
 
 		document.body.innerHTML = getDom() + '<table><tbody><tr><td><input name="hcaptcha_settings[hlight_name_el]" type="text" /></td></tr></tbody></table>';
@@ -244,6 +248,16 @@ describe( 'highLight', () => {
 // ─── setupLightBox ────────────────────────────────────────────────────────────
 
 describe( 'setupLightBox', () => {
+	test.each( [ '#hcaptcha-lightbox-modal', '#hcaptcha-lightbox-img' ] )( 'preserves the link when %s is missing', ( selector ) => {
+		bootSettingsBase();
+		$( selector ).remove();
+		const click = $.Event( 'click' );
+
+		$( '.hcaptcha-lightbox' ).trigger( click );
+
+		expect( click.isDefaultPrevented() ).toBe( false );
+	} );
+
 	test( 'clicking lightbox link sets img src and shows modal', () => {
 		bootSettingsBase();
 
@@ -255,6 +269,7 @@ describe( 'setupLightBox', () => {
 
 	test( 'clicking lightbox modal background hides it and clears img src', () => {
 		bootSettingsBase();
+		$( '#hcaptcha-lightbox-modal' ).replaceWith( $( '#hcaptcha-lightbox-modal' ).clone() );
 
 		$( '.hcaptcha-lightbox' ).trigger( 'click' );
 		$( '#hcaptcha-lightbox-modal' ).trigger( 'click' );
@@ -371,6 +386,26 @@ describe( 'highlightElement', () => {
 		jest.useRealTimers();
 	} );
 
+	test( 'highlights the visible control leading to the advanced theme settings', () => {
+		bootSettingsBase();
+		document.body.insertAdjacentHTML( 'beforeend', `
+			<button data-theme-editor-open>Open</button>
+			<div class="hcaptcha-theme-editor" hidden>
+				<button data-theme-editor-tab="json">JSON</button>
+				<div hidden><textarea id="config_params"></textarea></div>
+			</div>
+		` );
+		const field = document.getElementById( 'config_params' );
+		window.hCaptchaSettingsBase.highlightElement( field );
+		jest.runAllTimers();
+		expect( document.querySelector( '[data-theme-editor-open]' ).classList.contains( 'blink' ) ).toBe( true );
+		document.querySelector( '.hcaptcha-theme-editor' ).hidden = false;
+		window.hCaptchaSettingsBase.highlightElement( field );
+		jest.runAllTimers();
+		expect( document.querySelector( '[data-theme-editor-tab="json"]' ).classList.contains( 'blink' ) ).toBe( true );
+		expect( field.classList.contains( 'blink' ) ).toBe( false );
+	} );
+
 	test( 'highlights a plain element (adds blink class after timeout)', () => {
 		bootSettingsBase();
 		const el = document.querySelector( '.hcaptcha-header-bar' );
@@ -378,6 +413,21 @@ describe( 'highlightElement', () => {
 		jest.runAllTimers();
 
 		expect( el.classList.contains( 'blink' ) ).toBe( true );
+	} );
+
+	test( 'centers below the sticky bars without retaining a scroll margin override', () => {
+		bootSettingsBase();
+		const target = document.querySelector( '.hcaptcha-section-keys' );
+		target.style.scrollMarginTop = '8px';
+		window.hCaptchaSettingsBase.getStickyHeight = () => 234;
+		target.scrollIntoView = jest.fn( () => {
+			expect( target.style.scrollMarginTop ).toBe( '234px' );
+		} );
+
+		window.hCaptchaSettingsBase.highlightElement( target );
+		jest.runAllTimers();
+		expect( target.scrollIntoView ).toHaveBeenCalledTimes( 1 );
+		expect( target.style.scrollMarginTop ).toBe( '8px' );
 	} );
 
 	test( 'highlights a checkbox element via closest fieldset', () => {
@@ -414,6 +464,27 @@ describe( 'highlightElement', () => {
 		jest.runAllTimers();
 
 		expect( clickSpy ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'only the latest navigation expands and scrolls the section', () => {
+		bootSettingsBase();
+		document.body.insertAdjacentHTML( 'beforeend', '<h3 class="closed">Section</h3><table><tr><td><input id="first"><input id="second"></td></tr></table>' );
+		const header = document.querySelector( 'h3.closed' );
+		const toggle = jest.fn( () => header.classList.toggle( 'closed' ) );
+		header.addEventListener( 'click', toggle );
+		const first = document.getElementById( 'first' );
+		const second = document.getElementById( 'second' );
+		first.scrollIntoView = jest.fn();
+		second.scrollIntoView = jest.fn();
+
+		window.hCaptchaSettingsBase.highlightElement( first );
+		jest.advanceTimersByTime( 40 );
+		window.hCaptchaSettingsBase.highlightElement( second );
+		jest.runAllTimers();
+
+		expect( toggle ).toHaveBeenCalledTimes( 1 );
+		expect( first.scrollIntoView ).not.toHaveBeenCalled();
+		expect( second.scrollIntoView ).toHaveBeenCalledTimes( 1 );
 	} );
 
 	test( 'does not click h3 when section header is not closed', () => {
@@ -552,6 +623,18 @@ describe( 'additional settings-base coverage', () => {
 
 		expect( emptyEvent.isDefaultPrevented() ).toBe( false );
 		expect( externalEvent.isDefaultPrevented() ).toBe( false );
+	} );
+
+	test.each( [ 'ctrlKey', 'metaKey', 'shiftKey', 'altKey' ] )( 'leaves %s clicks on a field link to the browser', ( key ) => {
+		bootSettingsBase();
+		document.body.insertAdjacentHTML( 'beforeend', '<input id="modified"><a href="#modified">target</a>' );
+		const event = $.Event( 'click', { [ key ]: true } );
+		const hash = window.location.hash;
+
+		$( 'a[href="#modified"]' ).trigger( event );
+
+		expect( event.isDefaultPrevented() ).toBe( false );
+		expect( window.location.hash ).toBe( hash );
 	} );
 
 	test( 'same-page hash links prevent default, push history, and highlight target', () => {

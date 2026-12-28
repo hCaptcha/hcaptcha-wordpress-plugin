@@ -134,6 +134,24 @@ class SettingsStorageTest extends WPTestCase {
 	}
 
 	/**
+	 * Native plugin notices on subsites must link to the active network settings page.
+	 */
+	public function test_network_plugin_notice(): void {
+		switch_to_blog( self::factory()->blog->create() );
+		try {
+			$url    = hcaptcha()->settings()->tab_url( General::class );
+			$notice = HCaptcha::get_hcaptcha_plugin_notice();
+			$links  = $this->general->add_settings_link( [] );
+
+			self::assertStringContainsString( network_admin_url( 'admin.php?page=hcaptcha' ), $url );
+			self::assertStringContainsString( 'href="' . $url . '"', html_entity_decode( $links['settings'], ENT_QUOTES ) );
+			self::assertStringContainsString( 'href="' . $url . '"', html_entity_decode( $notice['description'], ENT_QUOTES ) );
+		} finally {
+			restore_current_blog();
+		}
+	}
+
+	/**
 	 * Anonymous license checks change only the license in the active network scope.
 	 *
 	 * @param string $stored_license   Previously stored network license.
@@ -193,6 +211,67 @@ class SettingsStorageTest extends WPTestCase {
 		return [
 			'network license promoted'    => [ 'free', 'pro' ],
 			'network Enterprise retained' => [ 'enterprise', 'enterprise' ],
+		];
+	}
+
+	/** WPForms and CF7 migrations must preserve each scope's independent choices. */
+	public function test_migrate_network_forms(): void {
+		$local   = $this->local_settings() + [ 'wpforms_status' => [] ];
+		$network = $this->network_settings() + [
+			'wpforms_status' => [ 'lite', 'pro' ],
+			'cf7_status'     => [ 'form' ],
+		];
+		$this->seed_settings( $local, $network );
+		$this->migrate_forms();
+
+		$local['cf7_status']       = [ 'live' ];
+		$network['wpforms_status'] = [ 'form' ];
+		$network['cf7_status'][]   = 'live';
+		$this->assert_storage( $local, $network );
+	}
+
+	/**
+	 * A subsite that runs its migrations later must not undo the choices of the network administrator.
+	 *
+	 * @param array $wpforms_status Stored WPForms status of the network.
+	 * @param array $expected       Expected WPForms status of the network.
+	 *
+	 * @dataProvider dp_test_migrate_network_forms_from_subsite
+	 */
+	public function test_migrate_network_forms_from_subsite( array $wpforms_status, array $expected ): void {
+		$local   = $this->local_settings();
+		$network = $this->network_settings() + [
+			'wpforms_status' => $wpforms_status,
+			'cf7_status'     => [ 'form' ],
+		];
+		$this->seed_settings( $local, $network );
+		$blog_id = $this->factory()->blog->create();
+
+		switch_to_blog( $blog_id );
+
+		try {
+			$this->migrate_forms();
+			self::assertSame( [ 'live' ], get_option( PluginSettingsBase::OPTION_NAME )['cf7_status'] );
+		} finally {
+			restore_current_blog();
+		}
+
+		$network['wpforms_status'] = $expected;
+		$this->assert_storage( $local, $network );
+	}
+
+	/**
+	 * Data provider for test_migrate_network_forms_from_subsite().
+	 *
+	 * @return array
+	 */
+	public function dp_test_migrate_network_forms_from_subsite(): array {
+		return [
+			'switched off'          => [ [], [] ],
+			'form embed only'       => [ [ 'embed' ], [ 'embed' ] ],
+			'auto-add and embed'    => [ [ 'form', 'embed' ], [ 'form', 'embed' ] ],
+			'status before 3.6.0'   => [ [ 'pro' ], [ 'form' ] ],
+			'statuses before 3.6.0' => [ [ 'lite', 'pro' ], [ 'form' ] ],
 		];
 	}
 
@@ -269,6 +348,92 @@ class SettingsStorageTest extends WPTestCase {
 			$_POST = $post;
 			remove_filter( $hook, [ $anti_spam, 'clear_trusted_address_headers_review_notice' ], 30 );
 		}
+	}
+
+	/**
+	 * Read and update only the current blog when sites have independent settings.
+	 */
+	public function test_switch_blog_settings(): void {
+		delete_site_option( PluginSettingsBase::OPTION_NAME . SettingsBase::NETWORK_WIDE );
+		$blog_id  = $this->factory()->blog->create();
+		$settings = hcaptcha()->settings();
+		switch_to_blog( $blog_id );
+		SettingsStorage::update( [ 'theme' => 'dark' ] );
+		restore_current_blog();
+		self::assertSame( 'light', $settings->get( 'theme' ) );
+
+		switch_to_blog( $blog_id );
+		try {
+			self::assertSame( 'dark', $settings->get( 'theme' ) );
+			self::assertTrue( $settings->update( 'size', 'compact' ) );
+			$saved = get_option( PluginSettingsBase::OPTION_NAME );
+			self::assertSame( 'dark', $saved['theme'] );
+			self::assertSame( 'compact', $saved['size'] );
+		} finally {
+			restore_current_blog();
+		}
+
+		self::assertSame( 'light', $settings->get( 'theme' ) );
+	}
+
+	/**
+	 * A local write after switching blogs must survive a subsequent single-field update.
+	 */
+	public function test_update_preserves_changes_made_after_switching_blogs(): void {
+		delete_site_option( PluginSettingsBase::OPTION_NAME . SettingsBase::NETWORK_WIDE );
+		$blog_id  = $this->factory()->blog->create();
+		$settings = hcaptcha()->settings();
+		$original = SettingsStorage::get();
+
+		switch_to_blog( $blog_id );
+		try {
+			SettingsStorage::update( [ 'theme' => 'dark' ] );
+			self::assertSame( 'dark', SettingsStorage::get()['theme'] );
+			self::assertTrue( $settings->update( 'size', 'compact' ) );
+
+			$saved = get_option( PluginSettingsBase::OPTION_NAME );
+			self::assertSame( 'compact', $saved['size'] );
+			self::assertSame( 'dark', $saved['theme'] );
+			self::assertSame( 'dark', $settings->get_theme() );
+		} finally {
+			restore_current_blog();
+		}
+
+		self::assertSame( $original, SettingsStorage::get() );
+		self::assertSame( 'light', $settings->get_theme() );
+	}
+
+	/**
+	 * A value set for the request must survive switching between sites, and a saved value must not.
+	 */
+	public function test_switch_blog_keeps_values_of_the_request(): void {
+		delete_site_option( PluginSettingsBase::OPTION_NAME . SettingsBase::NETWORK_WIDE );
+
+		$blog_id  = $this->factory()->blog->create();
+		$settings = hcaptcha()->settings();
+
+		self::assertFalse( $settings->is_on( 'recaptcha_compat_off' ) );
+		self::assertSame( 'light', $settings->get( 'theme' ) );
+
+		// Wordfence and Essential Blocks integrations do so on every request.
+		$settings->set( 'recaptcha_compat_off', [ 'on' ] );
+
+		// The saved value replaces the value of the request.
+		$settings->set( 'theme', 'dark' );
+		$settings->update( 'theme', 'auto' );
+
+		switch_to_blog( $blog_id );
+
+		$other_compat = $settings->is_on( 'recaptcha_compat_off' );
+		$other_theme  = $settings->get( 'theme' );
+
+		restore_current_blog();
+
+		self::assertTrue( $other_compat );
+		self::assertNotSame( 'auto', $other_theme );
+		self::assertTrue( $settings->is_on( 'recaptcha_compat_off' ) );
+		self::assertSame( 'auto', $settings->get( 'theme' ) );
+		self::assertNotSame( [ 'on' ], SettingsStorage::get( false )['recaptcha_compat_off'] ?? [] );
 	}
 
 	/**
@@ -557,6 +722,19 @@ class SettingsStorageTest extends WPTestCase {
 		}
 
 		$this->assert_storage( $local, $network );
+	}
+
+	/**
+	 * Run the WPForms and CF7 migrations on the current site.
+	 */
+	private function migrate_forms(): void {
+		$subject = new Migrations();
+
+		foreach ( [ 'migrate_360', 'migrate_4_6_0' ] as $method ) {
+			$migration = new ReflectionMethod( $subject, $method );
+			$migration->setAccessible( true );
+			self::assertTrue( $migration->invoke( $subject ) );
+		}
 	}
 
 	/**

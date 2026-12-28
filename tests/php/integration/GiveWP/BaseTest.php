@@ -94,7 +94,7 @@ class BaseTest extends HCaptchaPluginWPTestCase {
 
 		self::assertSame(
 			10,
-			has_action( 'give_donation_form_user_info', [ $subject, 'add_captcha' ] )
+			has_action( 'give_donation_form_before_submit', [ $subject, 'add_captcha' ] )
 		);
 		self::assertSame(
 			10,
@@ -776,7 +776,8 @@ class BaseTest extends HCaptchaPluginWPTestCase {
 		self::assertStringContainsString( 'give-form', $html );
 		self::assertStringContainsString( 'name="give-form-id"', $html );
 		self::assertStringContainsString( 'name="hcaptcha_give_wp_form_nonce"', $html );
-		self::assertSame( 10, has_action( 'give_donation_form_user_info', [ $subject, 'add_captcha' ] ) );
+		self::assertSame( 1, substr_count( $html, 'name="hcaptcha_give_wp_form_nonce"' ) );
+		self::assertSame( 10, has_action( 'give_donation_form_before_submit', [ $subject, 'add_captcha' ] ) );
 	}
 
 	/**

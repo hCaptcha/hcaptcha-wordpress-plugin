@@ -130,8 +130,12 @@ class MECDetector extends AbstractDetector {
 		$results     = [];
 		$fes_enabled = ! empty( $settings[ $provider['prefix'] . 'fes' ] );
 
-		if ( ! empty( $settings[ $provider['prefix'] . 'booking' ] ) ) {
-			$notes = 'MEC Pro booking uses ' . $provider['name'] . '. The hCaptcha booking integration suppresses MEC CAPTCHA on this form.';
+		if ( ( $settings['booking_status'] ?? true ) && ! empty( $settings[ $provider['prefix'] . 'booking' ] ) ) {
+			$notes = sprintf(
+				/* translators: %s: CAPTCHA provider name. */
+				__( 'MEC Pro booking uses %s. The hCaptcha booking integration suppresses MEC CAPTCHA on this form.', 'hcaptcha-for-forms-and-more' ),
+				$provider['name']
+			);
 
 			$results[] = $this->build_result(
 				$provider['provider'],
@@ -146,7 +150,11 @@ class MECDetector extends AbstractDetector {
 				$provider['provider'],
 				'mec_fes',
 				DetectionResult::CONFIDENCE_HIGH,
-				'MEC Frontend Event Submission uses ' . $provider['name'] . '. The hCaptcha event submission integration suppresses MEC CAPTCHA on this form.'
+				sprintf(
+					/* translators: %s: CAPTCHA provider name. */
+					__( 'MEC Frontend Event Submission uses %s. The hCaptcha event submission integration suppresses MEC CAPTCHA on this form.', 'hcaptcha-for-forms-and-more' ),
+					$provider['name']
+				)
 			);
 		}
 

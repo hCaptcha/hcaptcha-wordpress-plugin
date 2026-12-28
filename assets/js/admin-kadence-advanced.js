@@ -8,45 +8,41 @@
 document.addEventListener( 'DOMContentLoaded', function() {
 	const panelClass = 'components-panel__body';
 
-	const observeEditor = ( mutationList ) => {
-		for ( const mutation of mutationList ) {
-			[ ...mutation.addedNodes ].map( ( node ) => {
-				if ( ! ( node.classList !== undefined && node.classList.contains( panelClass ) ) ) {
-					return node;
-				}
+	const editor = document.getElementById( 'editor' );
 
-				updatePanel( node );
-
-				return node;
-			} );
-		}
-	};
-
-	function updatePanel( panel ) {
-		const config = {
-			childList: true,
-			subtree: true,
-		};
-		const observer = new MutationObserver( observePanel );
-
-		observer.observe( panel, config );
-
-		updateInputs( panel );
+	if ( ! editor ) {
+		return;
 	}
 
-	const observePanel = ( mutationList ) => {
-		for ( const mutation of mutationList ) {
-			[ ...mutation.addedNodes ].map( ( node ) => {
-				if ( ! ( node.hasOwnProperty( 'querySelector' ) && node.querySelector( 'button' ) ) ) {
-					return node;
-				}
+	const panels = new WeakSet();
 
-				updateInputs( node.closest( '.' + panelClass ) );
-
-				return node;
-			} );
+	function updatePanel( panel ) {
+		if ( panels.has( panel ) ) {
+			return;
 		}
-	};
+
+		panels.add( panel );
+		panel.addEventListener( 'change', ( event ) => {
+			if ( event.target.matches( 'select' ) ) {
+				updateInputs( panel );
+			}
+		} );
+
+		// React can replace the controls without replacing the panel.
+		const observer = new MutationObserver( ( mutations ) => {
+			const controls = 'select, option, input, button';
+			const changed = mutations.some( ( mutation ) => [ ...mutation.addedNodes ].some(
+				( node ) => node instanceof Element && ( node.matches( controls ) || node.querySelector( controls ) ),
+			) );
+
+			if ( changed ) {
+				updateInputs( panel );
+			}
+		} );
+
+		observer.observe( panel, { childList: true, subtree: true } );
+		updateInputs( panel );
+	}
 
 	function updateInputs( panel ) {
 		const select = panel.querySelector( 'select' );
@@ -106,11 +102,21 @@ document.addEventListener( 'DOMContentLoaded', function() {
 		} );
 	}
 
-	const config = {
-		childList: true,
-		subtree: true,
-	};
-	const observer = new MutationObserver( observeEditor );
+	const observeEditor = ( mutations ) => {
+		for ( const mutation of mutations ) {
+			for ( const node of mutation.addedNodes ) {
+				if ( ! ( node instanceof Element ) ) {
+					continue;
+				}
 
-	observer.observe( document.getElementById( 'editor' ), config );
+				if ( node.classList.contains( panelClass ) ) {
+					updatePanel( node );
+				}
+				node.querySelectorAll( '.' + panelClass ).forEach( updatePanel );
+			}
+		}
+	};
+
+	editor.querySelectorAll( '.' + panelClass ).forEach( updatePanel );
+	new MutationObserver( observeEditor ).observe( editor, { childList: true, subtree: true } );
 } );

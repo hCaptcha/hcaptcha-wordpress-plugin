@@ -68,7 +68,6 @@ class Form {
 		add_filter( 'render_block', [ $this, 'add_hcaptcha' ], 10, 3 );
 		add_filter( 'render_block_data', [ $this, 'disable_native_recaptcha_block' ] );
 		add_action( 'wp_head', [ $this, 'print_inline_styles' ] );
-		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
 		add_filter( 'script_loader_tag', [ $this, 'add_type_module' ], 10, 3 );
 	}
 
@@ -125,14 +124,17 @@ class Form {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function add_hcaptcha( $block_content, array $block, WP_Block $instance ): string {
-		if ( 'essential-blocks/form' !== $block['blockName'] ) {
-			return (string) $block_content;
+		$block_content = (string) $block_content;
+		$search        = '<div class="eb-form-submit';
+
+		if ( 'essential-blocks/form' !== $block['blockName'] || false === strpos( $block_content, $search ) ) {
+			return $block_content;
 		}
 
-		$form_id = $this->get_form_id_from_block_content( (string) $block_content );
+		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
 
-		$search = '<div class="eb-form-submit';
-		$args   = [
+		$form_id = $this->get_form_id_from_block_content( $block_content );
+		$args    = [
 			'action' => self::ACTION,
 			'name'   => self::NONCE,
 			'id'     => [
@@ -173,8 +175,8 @@ class Form {
 	 * @return void
 	 */
 	public function verify(): void {
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing
-		$form_data_str = isset( $_POST['form_data'] ) ? sanitize_text_field( wp_unslash( $_POST['form_data'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Decode first, then sanitize each selected field.
+		$form_data_str = isset( $_POST['form_data'] ) && is_string( $_POST['form_data'] ) ? wp_unslash( $_POST['form_data'] ) : '';
 		$form_data     = Utils::json_decode_arr( $form_data_str );
 
 		$error_message = API::verify( $this->get_entry( $form_data, $this->get_form_id() ) );
@@ -268,7 +270,8 @@ class Form {
 	 * @return string
 	 */
 	private function get_form_id(): string {
-		return (string) Request::filter_input( INPUT_POST, 'form_id' );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Match the key used by Essential Blocks before form verification.
+		return sanitize_key( $_POST['form_id'] ?? '' );
 	}
 
 	/**
@@ -315,6 +318,20 @@ class Form {
 	.wp-block-essential-blocks-form .h-captcha {
 		margin: 15px 0 0 0;
 	}
+
+	/* Inline forms reserve half the row for fields and half for Submit. */
+	.wp-block-essential-blocks-form .eb-form.form-layout-inline:has(> .h-captcha[data-size]:not([data-size="invisible"])) {
+		flex-wrap: wrap;
+	}
+
+	.wp-block-essential-blocks-form .eb-form.form-layout-inline > .h-captcha {
+		flex-shrink: 0;
+	}
+
+	.wp-block-essential-blocks-form .eb-form.form-layout-inline > .eb-form-fields,
+	.wp-block-essential-blocks-form .eb-form.form-layout-inline > .eb-form-submit {
+		flex-grow: 1;
+	}
 ';
 
 		HCaptcha::css_display( $css );
@@ -331,7 +348,7 @@ class Form {
 		wp_enqueue_script(
 			self::HANDLE,
 			HCAPTCHA_URL . "/assets/js/hcaptcha-essential-blocks$min.js",
-			[],
+			[ 'wp-hooks' ],
 			HCAPTCHA_VERSION,
 			true
 		);

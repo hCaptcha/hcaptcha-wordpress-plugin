@@ -46,9 +46,9 @@ class JobOpeningsDetector extends AbstractDetector {
 	 * @return DetectionResult[]
 	 */
 	public function detect(): array {
-		$selected = get_option( 'awsm_jobs_enable_captcha', null );
+		if ( function_exists( 'awsm_jobs_is_new_captcha_enabled' ) && awsm_jobs_is_new_captcha_enabled() ) {
+			$selected = get_option( 'awsm_jobs_enable_captcha', 'none' );
 
-		if ( null !== $selected && false !== $selected ) {
 			if ( ! in_array( $selected, [ 'recaptcha', 'turnstile' ], true ) ) {
 				return [];
 			}

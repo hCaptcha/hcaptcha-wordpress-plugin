@@ -78,15 +78,17 @@ class OrderWithdrawal {
 	/**
 	 * Start buffering before rendering the review form.
 	 *
-	 * @param string $template_name Template name.
-	 * @param string $template_path Template path.
-	 * @param string $located       Located path.
-	 * @param array  $args          Template args.
+	 * @param string|mixed $template_name Template name.
+	 * @param string       $template_path Template path.
+	 * @param string       $located       Located path.
+	 * @param array        $args          Template args.
 	 *
 	 * @return void
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function before_template_part( string $template_name, string $template_path, string $located, array $args ): void {
+	public function before_template_part( $template_name, string $template_path, string $located, array $args ): void {
+		$template_name = is_scalar( $template_name ) ? (string) $template_name : '';
+
 		if ( ! $this->is_review_template( $template_name, $args ) ) {
 			return;
 		}
@@ -97,15 +99,17 @@ class OrderWithdrawal {
 	/**
 	 * Add hCaptcha above the withdrawal action buttons.
 	 *
-	 * @param string $template_name Template name.
-	 * @param string $template_path Template path.
-	 * @param string $located       Located path.
-	 * @param array  $args          Template args.
+	 * @param string|mixed $template_name Template name.
+	 * @param string       $template_path Template path.
+	 * @param string       $located       Located path.
+	 * @param array        $args          Template args.
 	 *
 	 * @return void
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function after_template_part( string $template_name, string $template_path, string $located, array $args ): void {
+	public function after_template_part( $template_name, string $template_path, string $located, array $args ): void {
+		$template_name = is_scalar( $template_name ) ? (string) $template_name : '';
+
 		if ( ! $this->is_review_template( $template_name, $args ) ) {
 			return;
 		}
@@ -117,12 +121,10 @@ class OrderWithdrawal {
 			'id'     => $this->get_expected_id(),
 		];
 
-		$search  = '~<p\b(?=[^>]*\bclass=["\'][^"\']*\bwoocommerce-order-withdrawal-content__actions\b[^"\']*["\'])[^>]*>~i';
-		$updated = preg_replace( $search, HCaptcha::form( $args ) . "\n" . '$0', $output, 1 );
-		$output  = is_string( $updated ) ? $updated : $output;
+		$search = '~<p\b(?=[^>]*\bclass=["\'][^"\']*\bwoocommerce-order-withdrawal-content__actions\b[^"\']*["\'])[^>]*>~i';
 
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
-		echo $output;
+		echo HCaptcha::insert_before( $search, HCaptcha::form( $args ) . "\n", $output, 1 );
 	}
 
 	/**

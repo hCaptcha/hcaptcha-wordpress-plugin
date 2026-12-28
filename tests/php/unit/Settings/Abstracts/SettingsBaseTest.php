@@ -602,7 +602,9 @@ class SettingsBaseTest extends HCaptchaTestCase {
 
 		$this->set_protected_property( $subject, 'parent_slug', $parent_slug );
 
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
 		WP_Mock::passthruFunction( 'admin_url' );
+		WP_Mock::passthruFunction( 'esc_url' );
 
 		$expected = [
 			'settings' =>
@@ -793,6 +795,23 @@ class SettingsBaseTest extends HCaptchaTestCase {
 	}
 
 	/**
+	 * Each page nested under a WordPress menu needs its own label.
+	 */
+	public function test_nested_page_uses_page_title(): void {
+		$subject = Mockery::mock( SettingsBase::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+		$subject->shouldReceive( 'page_title' )->andReturn( 'Integrations' );
+		$subject->shouldReceive( 'option_page' )->andReturn( 'hcaptcha-integrations' );
+		$subject->shouldReceive( 'get_settings_capability' )->andReturn( 'manage_options' );
+		$this->set_protected_property( $subject, 'parent_slug', 'tools.php' );
+
+		WP_Mock::userFunction( 'add_submenu_page' )->once()
+			->with( 'tools.php', 'Integrations', 'Integrations', 'manage_options', 'hcaptcha-integrations', [ $subject, 'settings_base_page' ] );
+
+		$subject->add_settings_page();
+	}
+
+	/**
 	 * Data provider for test_add_settings_page().
 	 *
 	 * @return array
@@ -803,6 +822,25 @@ class SettingsBaseTest extends HCaptchaTestCase {
 			'Network main menu page' => [ true, 'manage_network_options' ],
 			'Submenu page'           => [ false, 'manage_options' ],
 		];
+	}
+
+	/**
+	 * Tabbed top-level settings have one shared callback.
+	 *
+	 * @throws ReflectionException ReflectionException.
+	 */
+	public function test_add_settings_page_top_level_tabs(): void {
+		$subject = Mockery::mock( SettingsBase::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+		$subject->shouldReceive( 'is_main_menu_page' )->andReturn( true );
+		$subject->shouldReceive( 'page_title', 'menu_title', 'option_page', 'icon_url' )->andReturn( 'hcaptcha' );
+		$subject->shouldReceive( 'get_settings_capability' )->andReturn( 'manage_options' );
+		$this->set_protected_property( $subject, 'admin_mode', SettingsBase::MODE_TABS );
+		$this->set_protected_property( $subject, 'tabs', [ $subject ] );
+		WP_Mock::userFunction( 'add_menu_page' )->once();
+		WP_Mock::userFunction( 'add_submenu_page' )->never();
+
+		$subject->add_settings_page();
 	}
 
 	/**
@@ -819,6 +857,7 @@ class SettingsBaseTest extends HCaptchaTestCase {
 
 		$subject = Mockery::mock( SettingsBase::class )->makePartial();
 		$subject->shouldAllowMockingProtectedMethods();
+		$this->set_protected_property( $subject, 'admin_mode', SettingsBase::MODE_TABS );
 		$subject->shouldReceive( 'get_active_tab' )->andReturn( $subject );
 		$subject->shouldReceive( 'page_title' )->andReturn( $page_title );
 		$subject->shouldReceive( 'menu_title' )->andReturn( $menu_title );
@@ -1175,7 +1214,7 @@ class SettingsBaseTest extends HCaptchaTestCase {
 		$subject->shouldReceive( 'is_main_menu_page' )->once()->andReturn( $is_main_page );
 		$subject->shouldReceive( 'get_active_tab' )->andReturn( $tab );
 		$subject->shouldReceive( 'is_options_screen' )
-			->with( [ 'options', $tab_option_page ] )->andReturn( $is_options_screen );
+			->with( [ $tab_option_page ] )->andReturn( $is_options_screen );
 
 		$times = ( $is_main_page && $is_options_screen ) ? 1 : 0;
 
@@ -1445,6 +1484,25 @@ class SettingsBaseTest extends HCaptchaTestCase {
 				false,
 				'General',
 				true,
+			],
+			'Other page, shared tab'  => [
+				false,
+				'forms',
+				[],
+				true,
+				'Forms',
+				false,
+			],
+			'Other page, stale tab'   => [
+				false,
+				null,
+				[
+					'page' => 'own-option-page',
+					'tab'  => 'forms',
+				],
+				true,
+				'Forms',
+				false,
 			],
 			'Proper input, tab'       => [
 				true,
@@ -2951,9 +3009,11 @@ class SettingsBaseTest extends HCaptchaTestCase {
 		$subject->shouldAllowMockingProtectedMethods();
 		$subject->shouldReceive( 'form_fields' )->andReturn( $form_fields );
 		$subject->shouldReceive( 'option_name' )->andReturn( $option_name );
+		$subject->shouldReceive( 'is_form_submission' )->andReturn( true );
 
 		WP_Mock::userFunction( 'is_multisite' )->with()->andReturn( false );
 		WP_Mock::userFunction( 'current_user_can' )->with( 'manage_network_options' )->andReturn( true );
+		WP_Mock::userFunction( 'current_user_can' )->with( 'unfiltered_html' )->andReturn( true );
 
 		$network_wide    = $value['_network_wide'] ?? [];
 		$get_site_option = $network_wide ? $old_value : [];
@@ -2996,13 +3056,12 @@ class SettingsBaseTest extends HCaptchaTestCase {
 				'old_value'   => [ 'value' ],
 				'expected'    => [ 'value' ],
 			],
-			'value changed' => [
+			'unknown field ignored' => [
 				'form_fields' => [],
 				'value'       => [ 'a' => 'value' ],
 				'old_value'   => [ 'b' => 'old_value' ],
 				'expected'    => [
 					'b'             => 'old_value',
-					'a'             => 'value',
 					'_network_wide' => [],
 				],
 			],
@@ -3143,7 +3202,6 @@ class SettingsBaseTest extends HCaptchaTestCase {
 				'old_value'   => [ 'some_checkbox' => '0' ],
 				'expected'    => [
 					'some_checkbox' => '0',
-					'another_value' => '1',
 					'_network_wide' => [],
 				],
 			],
@@ -3164,7 +3222,6 @@ class SettingsBaseTest extends HCaptchaTestCase {
 				'old_value'   => [ 'some_checkbox' => '0' ],
 				'expected'    => [
 					'some_checkbox' => [],
-					'another_value' => '1',
 					'_network_wide' => [],
 				],
 			],
@@ -3185,7 +3242,6 @@ class SettingsBaseTest extends HCaptchaTestCase {
 				'old_value'   => [ 'some_multiple' => [ 'US', 'DE' ] ],
 				'expected'    => [
 					'some_multiple' => [],
-					'another_value' => '1',
 					'_network_wide' => [],
 				],
 			],
@@ -3207,7 +3263,7 @@ class SettingsBaseTest extends HCaptchaTestCase {
 				'expected'    => [ '_network_wide' => [] ],
 			],
 			'table changed' => [
-				'form_fields' => [],
+				'form_fields' => [ 'bel' => [ 'type' => 'text' ] ],
 				'value'       => [
 					'bel' => [ 'Б' => 'B1' ],
 				],
@@ -3222,7 +3278,7 @@ class SettingsBaseTest extends HCaptchaTestCase {
 				],
 			],
 			'table and network wide changed with explicit value' => [
-				'form_fields' => [],
+				'form_fields' => [ 'bel' => [ 'type' => 'text' ] ],
 				'value'       => [
 					'bel'           => [ 'Б' => 'B1' ],
 					'_network_wide' => [ 'on' ],
@@ -3238,7 +3294,10 @@ class SettingsBaseTest extends HCaptchaTestCase {
 				],
 			],
 			'table and network wide changed on general tab' => [
-				'form_fields' => [],
+				'form_fields' => [
+					'bel'      => [ 'type' => 'text' ],
+					'site_key' => [ 'type' => 'text' ],
+				],
 				'value'       => [
 					'bel'           => [ 'Б' => 'B1' ],
 					'_network_wide' => [ 'on' ],
@@ -3257,6 +3316,7 @@ class SettingsBaseTest extends HCaptchaTestCase {
 			],
 			'network wide changed on advanced tab' => [
 				'form_fields' => [
+					'bel' => [ 'type' => 'text' ],
 					SettingsBase::NETWORK_WIDE => [
 						'type' => 'checkbox',
 						'disabled' => false,
@@ -3294,13 +3354,14 @@ class SettingsBaseTest extends HCaptchaTestCase {
 		$option_name  = 'hcaptcha_settings';
 		$netwide_name = '_network_wide';
 
-		$get_network_wide = [];
+		$get_network_wide = $value[ $netwide_name ] ?? [];
 
 		$subject = Mockery::mock( SettingsBase::class )->makePartial();
 
 		$subject->shouldAllowMockingProtectedMethods();
 		$subject->shouldReceive( 'form_fields' )->andReturn( $form_fields );
 		$subject->shouldReceive( 'option_name' )->andReturn( $option_name );
+		$subject->shouldReceive( 'is_form_submission' )->andReturn( true );
 		$subject->shouldReceive( 'get_network_wide' )->andReturn( $get_network_wide );
 
 		WP_Mock::userFunction( 'is_multisite' )->with()->andReturn( true );
@@ -3438,7 +3499,7 @@ class SettingsBaseTest extends HCaptchaTestCase {
 		return [
 			'Current screen not set'        => [ null, false ],
 			'Wrong screen'                  => [ (object) [ 'id' => 'something' ], false ],
-			'Options screen'                => [ (object) [ 'id' => 'options' ], true ],
+			'Options screen'                => [ (object) [ 'id' => 'options' ], false ],
 			'Plugin screen'                 => [ (object) [ 'id' => 'settings_page_hcaptcha' ], true ],
 			'Plugin screen, main menu page' => [ (object) [ 'id' => 'toplevel_page_hcaptcha' ], true ],
 		];
@@ -3476,9 +3537,45 @@ class SettingsBaseTest extends HCaptchaTestCase {
 		return [
 			'Current screen not set'        => [ null, false ],
 			'Wrong screen'                  => [ (object) [ 'id' => 'something-network' ], false ],
-			'Options screen'                => [ (object) [ 'id' => 'options-network' ], true ],
+			'Options screen'                => [ (object) [ 'id' => 'options-network' ], false ],
 			'Plugin screen'                 => [ (object) [ 'id' => 'settings_page_hcaptcha-network' ], true ],
 			'Plugin screen, main menu page' => [ (object) [ 'id' => 'toplevel_page_hcaptcha-network' ], true ],
+		];
+	}
+
+	/**
+	 * Test is_options_screen() with an additional screen id.
+	 *
+	 * @param string  $screen_id    Current admin screen id.
+	 * @param boolean $network_wide Network-wide mode.
+	 *
+	 * @dataProvider dp_test_is_options_screen_with_additional_id
+	 */
+	public function test_is_options_screen_with_additional_id( string $screen_id, bool $network_wide ): void {
+		$subject = Mockery::mock( SettingsBase::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+
+		$subject->shouldReceive( 'is_network_wide' )->andReturn( $network_wide );
+		$subject->shouldReceive( 'option_page' )->andReturn( 'hcaptcha' );
+
+		WP_Mock::userFunction( 'get_current_screen' )->with()->andReturn( (object) [ 'id' => $screen_id ] );
+		WP_Mock::userFunction( 'is_multisite' )->with()->andReturn( true );
+
+		self::assertTrue( $subject->is_options_screen( 'options' ) );
+		self::assertTrue( $subject->is_options_screen( [ 'something', 'options' ] ) );
+		self::assertFalse( $subject->is_options_screen( 'something' ) );
+		self::assertFalse( $subject->is_options_screen() );
+	}
+
+	/**
+	 * Data provider for test_is_options_screen_with_additional_id().
+	 *
+	 * @return array
+	 */
+	public function dp_test_is_options_screen_with_additional_id(): array {
+		return [
+			'Site settings'    => [ 'options', false ],
+			'Network settings' => [ 'options-network', true ],
 		];
 	}
 

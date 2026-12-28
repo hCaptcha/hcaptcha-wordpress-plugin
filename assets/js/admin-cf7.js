@@ -1,4 +1,4 @@
-/* global jQuery, hCaptcha, HCaptchaCF7Object */
+/* global jQuery, HCaptchaCF7Object */
 
 /**
  * @param HCaptchaCF7Object.ajaxUrl
@@ -34,13 +34,6 @@ const cf7 = window.hCaptchaCF7 || ( function( document, window, $ ) {
 				};
 			};
 
-			const minifyHTML = ( html ) => {
-				return html
-					.replace( /\s+/g, ' ' ) // Replace multiple spaces with a single space
-					.replace( />\s+</g, '><' ) // Remove spaces between tags
-					.replace( /<!--.*?-->/g, '' ); // Remove comments
-			};
-
 			const observerCallback = ( mutationsList ) => {
 				mutationsList.forEach( ( mutation ) => {
 					if (
@@ -56,7 +49,8 @@ const cf7 = window.hCaptchaCF7 || ( function( document, window, $ ) {
 			};
 
 			const onFormChange = () => {
-				const newContent = minifyHTML( $form.val() );
+				// CF7 turns single and double line breaks into different markup.
+				const newContent = $form.val();
 
 				if ( newContent === content ) {
 					return;
@@ -68,7 +62,7 @@ const cf7 = window.hCaptchaCF7 || ( function( document, window, $ ) {
 					action: HCaptchaCF7Object.updateFormAction,
 					nonce: HCaptchaCF7Object.updateFormNonce,
 					shortcode: $shortcode.val(),
-					form: $form.val(),
+					form: newContent,
 				};
 
 				if ( ajaxRequest ) {
@@ -84,14 +78,14 @@ const cf7 = window.hCaptchaCF7 || ( function( document, window, $ ) {
 							return;
 						}
 
+						// The custom element queues its own binding when the SDK is ready.
 						$live.html( response.data );
-						hCaptcha.bindEvents();
 					} );
 			};
 
 			const $shortcode = $( '#wpcf7-shortcode' );
 			const $form = $( '#wpcf7-form' );
-			let content = minifyHTML( $form.val() );
+			let content = $form.val();
 			const $live = $( '#form-live' );
 			let ajaxRequest;
 

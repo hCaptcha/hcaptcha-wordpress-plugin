@@ -18,8 +18,32 @@ wp.hooks.addFilter(
 );
 
 ( function( $ ) {
+	const requests = new WeakMap();
+	let clickedForm;
+
+	// UAEL starts its request in the button's click handler, before the event bubbles.
+	document.addEventListener( 'click', ( event ) => {
+		const button = event.target.closest?.( '.uael-login-form-submit, .uael-register-submit' );
+		if ( ! button ) {
+			return;
+		}
+
+		clickedForm = button.closest( '.uael-login-form, .uael-registration-form' );
+		clickedForm?.querySelector( '.hcaptcha-uael-error' )?.remove();
+		window.setTimeout( () => {
+			clickedForm = null;
+		}, 0 );
+	}, true );
+
+	function getForm( action ) {
+		const selector = action === 'uael_login_form_submit' ? '.uael-login-form' : '.uael-registration-form';
+		const forms = document.querySelectorAll( selector );
+
+		return clickedForm?.matches( selector ) ? clickedForm : forms.length === 1 && forms[ 0 ];
+	}
+
 	// noinspection JSCheckFunctionSignatures
-	$.ajaxPrefilter( function( options ) {
+	$.ajaxPrefilter( function( options, original, xhr ) {
 		const data = options.data ?? '';
 
 		if ( typeof data !== 'string' ) {
@@ -29,24 +53,18 @@ wp.hooks.addFilter(
 		const params = new URLSearchParams( data );
 		const action = params.get( 'action' );
 
-		if ( ! action ) {
+		if ( action !== 'uael_login_form_submit' && action !== 'uael_register_user' ) {
 			return;
 		}
 
-		let $node;
-
-		switch ( action ) {
-			case 'uael_login_form_submit':
-				$node = $( '.uael-login-form' );
-
-				break;
-			case 'uael_register_user':
-				$node = $( '.uael-registration-form' );
-				break;
-
-			default:
-				return;
+		const form = getForm( action );
+		if ( ! form ) {
+			return;
 		}
+		if ( xhr ) {
+			requests.set( xhr, form );
+		}
+		const $node = $( form );
 
 		helper.addHCaptchaData(
 			options,
@@ -71,9 +89,16 @@ wp.hooks.addFilter(
 			return;
 		}
 
-		window.hCaptchaBindEvents();
+		const form = requests.get( xhr ) || getForm( action );
+		const widget = form && form.querySelector( 'h-captcha' );
+		if ( ! widget?.isConnected ) {
+			return;
+		}
 
-		const response = JSON.parse( xhr.responseText );
+		form.querySelector( '.hcaptcha-uael-error' )?.remove();
+		window.hCaptchaBindEvents( widget );
+
+		const response = xhr.responseJSON ?? JSON.parse( xhr.responseText );
 
 		if ( response?.success ) {
 			return;
@@ -91,11 +116,9 @@ wp.hooks.addFilter(
 			return;
 		}
 
-		$( 'h-captcha' )
-			.after(
-				'<span class="uael-register-field-message"><span class="uael-loginform-error">' +
-				hCaptchaError +
-				'</span></span>',
-			);
+		$( widget ).after(
+			$( '<span class="uael-register-field-message hcaptcha-uael-error">' )
+				.append( $( '<span class="uael-loginform-error">' ).text( hCaptchaError ) ),
+		);
 	} );
 }( jQuery ) );

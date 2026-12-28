@@ -58,6 +58,11 @@ const defaultOnboardingObject = {
 	},
 	i18n: {
 		done: 'Done',
+		unsavedChanges: 'You have unsaved changes.',
+		goToSave: 'Go to Save settings',
+		discardChanges: 'Leave without saving',
+		cancel: 'Cancel',
+		finishError: 'Could not finish setup. Please try again.',
 		choiceTitle: 'How would you like to continue?',
 		choiceBody: 'Your keys are configured and verified. We can now apply the recommended setup automatically, or you can continue step by step.',
 		choiceAutoBody: 'Automatic setup will enable Force, Honeypot, and minimum submit time, apply available reCAPTCHA migrations, and save your settings.',
@@ -83,21 +88,21 @@ let locationHref = 'http://localhost/';
 
 function getGeneralDom() {
 	return `
-		<div class="hcaptcha-section-antispam"></div>
-		<table>
-			<tbody>
-				<tr><td><input id="site_key" type="text" value="site-key" /></td></tr>
-				<tr><td><input id="secret_key" type="text" value="secret-key" /></td></tr>
-				<tr><td><select name="hcaptcha_settings[mode]"><option value="live" selected>Live</option></select></td></tr>
-				<tr><td><button id="check_config" type="button">Check Config</button></td></tr>
-				<tr><td><input id="force_1" type="checkbox" name="hcaptcha_settings[force][]" value="on" /></td></tr>
-				<tr><td><input id="honeypot_1" type="checkbox" name="hcaptcha_settings[honeypot][]" value="on" /></td></tr>
-				<tr><td><input id="set_min_submit_time_1" type="checkbox" name="hcaptcha_settings[set_min_submit_time][]" value="on" /></td></tr>
-				<tr><td><input id="antispam_1" type="checkbox" name="hcaptcha_settings[antispam][]" value="on" /></td></tr>
-				<tr><td><select name="hcaptcha_settings[antispam_provider]"><option value="none">None</option><option value="akismet" selected>Akismet</option></select></td></tr>
-			</tbody>
-		</table>
 		<form id="hcaptcha-options">
+			<div class="hcaptcha-section-antispam"></div>
+			<table>
+				<tbody>
+					<tr><td><input id="site_key" type="text" value="site-key" /></td></tr>
+					<tr><td><input id="secret_key" type="text" value="secret-key" /></td></tr>
+					<tr><td><select name="hcaptcha_settings[mode]"><option value="live" selected>Live</option></select></td></tr>
+					<tr><td><button id="check_config" type="button">Check Config</button></td></tr>
+					<tr><td><input id="force_1" type="checkbox" name="hcaptcha_settings[force][]" value="on" /></td></tr>
+					<tr><td><input id="honeypot_1" type="checkbox" name="hcaptcha_settings[honeypot][]" value="on" /></td></tr>
+					<tr><td><input id="set_min_submit_time_1" type="checkbox" name="hcaptcha_settings[set_min_submit_time][]" value="on" /></td></tr>
+					<tr><td><input id="antispam_1" type="checkbox" name="hcaptcha_settings[antispam][]" value="on" /></td></tr>
+					<tr><td><select name="hcaptcha_settings[antispam_provider]"><option value="none">None</option><option value="akismet" selected>Akismet</option></select></td></tr>
+				</tbody>
+			</table>
 			<input type="hidden" name="_wp_http_referer" value="https://test.test/wp-admin/admin.php?page=hcaptcha" />
 			<input id="submit" type="submit" value="Save settings" />
 		</form>
@@ -124,7 +129,7 @@ function getAntiSpamDom() {
 	return `
 		<form id="hcaptcha-options">
 			<h3 class="hcaptcha-section-bot-detection">Bot Detection</h3>
-			<table><tbody><tr><td><input id="honeypot_1" type="checkbox" /></td></tr></tbody></table>
+			<table><tbody><tr><td><input id="honeypot_1" type="checkbox" name="hcaptcha_settings[honeypot][]" value="on" /></td></tr></tbody></table>
 			<input id="submit" type="submit" value="Save settings" />
 		</form>
 	`;
@@ -443,12 +448,72 @@ describe( 'onboarding.js', () => {
 	// ─── panel navigation: click ──────────────────────────────────────────────
 
 	test( 'clicking a general-page step in the panel navigates to the general URL', () => {
-		bootOnboarding();
+		bootOnboarding( { page: 'integrations', currentStep: 'step 8' }, getIntegrationsDom() );
 		$( '.hcap-onb-list li[data-step="2"]' ).trigger( 'click' );
 
 		expect( locationHref ).toContain( 'onboarding_step=2' );
 		expect( locationHref ).toContain( 'hcaptcha_onboarding_nonce=step_nonce' );
 		expect( locationHref ).toContain( 'page=hcaptcha' );
+	} );
+
+	test.each( [
+		[ 'general', 4, 5, getGeneralDom, '#force_1', 'click' ],
+		[ 'antispam', 6, 7, getAntiSpamDom, '#honeypot_1', 'Enter' ],
+		[ 'integrations', 8, 9, getIntegrationsDom, '#integration-enabled', 'click' ],
+		[ 'integrations', 8, 9, getIntegrationsDom, '#integration-enabled', 'Enter' ],
+		[ 'integrations', 9, 8, getIntegrationsDom, '#integration-enabled', ' ' ],
+	] )( '%s keeps edits when going from step %i to %i', ( page, from, to, dom, selector, key ) => {
+		const cfg = bootOnboarding( { page, currentStep: 'step ' + from }, dom() );
+		$( selector ).prop( 'checked', true );
+		const event = key === 'click' ? 'click' : $.Event( 'keydown', { key } );
+		$( '.hcap-onb-list li[data-step="' + to + '"]' ).trigger( event );
+		expect( locationHref ).toBe( 'http://localhost/' );
+		expect( cfg.currentStep ).toBe( 'step ' + to );
+		expect( postSpy ).toHaveBeenCalledWith( cfg.ajaxUrl, expect.objectContaining( { value: cfg.currentStep } ) );
+		expect( $( '.hcap-onb-step.current' ).data( 'step' ) ).toBe( to );
+		expect( $( selector ).prop( 'checked' ) ).toBe( true );
+		expect( $( '.hcap-onb-unsaved' ) ).toHaveLength( 0 );
+	} );
+
+	test.each( [
+		[ 'general', 4, 5, 6, getGeneralDom, '#force_1' ],
+		[ 'antispam', 6, 7, 8, getAntiSpamDom, '#honeypot_1' ],
+		[ 'integrations', 8, 9, 2, getIntegrationsDom, '#integration-enabled' ],
+	] )( '%s offers the local save step before leaving with changes', ( page, from, save, to, dom, selector ) => {
+		const cfg = bootOnboarding( { page, currentStep: 'step ' + from }, dom() );
+		$( selector ).prop( 'checked', true );
+		$( '.hcap-onb-list li[data-step="' + to + '"]' ).trigger( $.Event( 'keydown', { key: 'Enter' } ) );
+		expect( locationHref ).toBe( 'http://localhost/' );
+		expect( postSpy ).not.toHaveBeenCalled();
+		expect( $( '.hcap-onb-unsaved' ).text() ).toContain( cfg.i18n.unsavedChanges );
+		$( '.hcap-onb-go-save' ).trigger( 'click' );
+		expect( cfg.currentStep ).toBe( 'step ' + save );
+		expect( $( selector ).prop( 'checked' ) ).toBe( true );
+		expect( $( '.hcap-onb-unsaved' ) ).toHaveLength( 0 );
+		expect( locationHref ).toBe( 'http://localhost/' );
+	} );
+
+	test( 'only explicit discard leaves a changed page, and reverting edits removes the prompt', () => {
+		const cfg = bootOnboarding( { page: 'integrations', currentStep: 'step 8' }, getIntegrationsDom() );
+		const $destination = $( '.hcap-onb-step[data-step="6"]' );
+		$( '#integration-enabled' ).prop( 'checked', true );
+		$destination.trigger( 'click' );
+		$( '.hcap-onb-cancel' ).trigger( 'click' );
+		expect( $( '.hcap-onb-unsaved' ) ).toHaveLength( 0 );
+		expect( cfg.currentStep ).toBe( 'step 8' );
+		expect( locationHref ).toBe( 'http://localhost/' );
+		$destination.trigger( 'click' );
+		$( '.hcap-onb-discard' ).trigger( 'click' );
+		expect( locationHref ).toContain( 'page=hcaptcha-antispampage' );
+		expect( locationHref ).toContain( 'onboarding_step=6' );
+		expect( locationHref ).toContain( 'hcaptcha_onboarding_nonce=step_nonce' );
+		expect( postSpy ).not.toHaveBeenCalled();
+
+		locationHref = 'http://localhost/';
+		$( '#integration-enabled' ).prop( 'checked', false );
+		$destination.trigger( 'click' );
+		expect( locationHref ).toContain( 'onboarding_step=6' );
+		expect( $( '.hcap-onb-unsaved' ) ).toHaveLength( 0 );
 	} );
 
 	test( 'clicking an integrations-page step in the panel navigates to the integrations URL', () => {
@@ -489,7 +554,7 @@ describe( 'onboarding.js', () => {
 	// ─── panel navigation: keydown ────────────────────────────────────────────
 
 	test( 'keydown Enter on panel step item navigates', () => {
-		bootOnboarding();
+		bootOnboarding( { page: 'antispam', currentStep: 'step 6' }, getAntiSpamDom() );
 		$( '.hcap-onb-list li[data-step="2"]' ).trigger( $.Event( 'keydown', { key: 'Enter' } ) );
 
 		expect( locationHref ).toContain( 'onboarding_step=2' );
@@ -504,7 +569,7 @@ describe( 'onboarding.js', () => {
 	} );
 
 	test( 'keydown Space on panel step item navigates', () => {
-		bootOnboarding();
+		bootOnboarding( { page: 'antispam', currentStep: 'step 6' }, getAntiSpamDom() );
 		$( '.hcap-onb-list li[data-step="2"]' ).trigger( $.Event( 'keydown', { key: ' ' } ) );
 
 		expect( locationHref ).toContain( 'onboarding_step=2' );
@@ -512,7 +577,7 @@ describe( 'onboarding.js', () => {
 	} );
 
 	test( 'keydown Spacebar on panel step item navigates', () => {
-		bootOnboarding();
+		bootOnboarding( { page: 'antispam', currentStep: 'step 6' }, getAntiSpamDom() );
 		$( '.hcap-onb-list li[data-step="2"]' ).trigger( $.Event( 'keydown', { key: 'Spacebar' } ) );
 
 		expect( locationHref ).toContain( 'onboarding_step=2' );
@@ -727,29 +792,103 @@ describe( 'onboarding.js', () => {
 
 	// ─── step 9 done → congrats modal ─────────────────────────────────────────
 
-	test( 'done button on step 9 (integrations) shows congrats modal', () => {
-		bootOnboarding( { page: 'integrations', currentStep: 'step 9' }, getIntegrationsDom() );
-		document.getElementById( 'hcaptcha-options' ).submit = jest.fn();
-		jest.runAllTimers();
-
+	test( 'step 9 saves first and only completes when the submitted selection is persisted', () => {
+		const cfg = { page: 'integrations', currentStep: 'step 9' };
+		bootOnboarding( cfg, getIntegrationsDom() );
+		const form = document.getElementById( 'hcaptcha-options' );
+		form.submit = jest.fn();
+		$( '#integration-enabled' ).prop( 'checked', true );
 		$( '.hcap-onb-done' ).trigger( 'click' );
+		expect( form.submit ).toHaveBeenCalledTimes( 1 );
+		expect( postSpy ).not.toHaveBeenCalled();
+		expect( document.body.textContent ).not.toContain( 'Congrats' );
+		window.history.replaceState( {}, '', '/?settings-updated=true' );
+		try {
+			const reloaded = bootOnboarding( cfg, getIntegrationsDom().replace( 'id="integration-enabled"', 'id="integration-enabled" checked' ) );
+			expect( document.body.textContent ).toContain( 'Congrats — setup complete!' );
+			expect( postSpy ).toHaveBeenCalledTimes( 1 );
+			expect( postSpy ).toHaveBeenCalledWith( reloaded.ajaxUrl, expect.objectContaining( { value: 'completed' } ) );
+			expect( sessionStorage.getItem( 'hcapOnbIntegrations' ) ).toBeNull();
+		} finally {
+			window.history.replaceState( {}, '', '/' );
+		}
+	} );
 
-		expect( document.body.textContent ).toContain( 'Congrats — setup complete!' );
+	test.each( [ 'Close', 'Escape' ] )( '%s dismisses congratulations without a review or another save', ( action ) => {
+		sessionStorage.setItem( 'hcapOnbIntegrations', '' );
+		window.history.replaceState( {}, '', '/?settings-updated=true' );
+		try {
+			bootOnboarding( { page: 'integrations', currentStep: 'step 9' }, getIntegrationsDom() );
+			const form = document.getElementById( 'hcaptcha-options' );
+			form.submit = jest.fn();
+			const close = $( '.hcap-onb-modal button' );
+			expect( close.text() ).toBe( 'Close' );
+			expect( document.activeElement ).toBe( close[ 0 ] );
+			if ( action === 'Escape' ) {
+				close.trigger( $.Event( 'keydown', { key: 'Escape' } ) );
+			} else {
+				close.trigger( 'click' );
+			}
+			expect( $( '.hcap-onb-modal, .hcap-onb-modal-overlay' ) ).toHaveLength( 0 );
+			expect( form.submit ).not.toHaveBeenCalled();
+			expect( postSpy ).toHaveBeenCalledTimes( 1 );
+		} finally {
+			window.history.replaceState( {}, '', '/' );
+		}
+	} );
 
-		// Dismiss via overlay and submit the Integration settings.
-		$( '.hcap-onb-modal-overlay' ).trigger( 'click' );
-		jest.runAllTimers();
+	test( 'a stale automatic setup flag cannot complete manual Integrations before saving', () => {
+		sessionStorage.setItem( 'hcapOnbAutoSetup', '1' );
+		bootOnboarding( { page: 'integrations', currentStep: 'step 9' }, getIntegrationsDom() );
+		expect( postSpy ).not.toHaveBeenCalled();
+		expect( sessionStorage.getItem( 'hcapOnbAutoSetup' ) ).toBeNull();
+		expect( $( '.hcap-onb-done' ) ).toHaveLength( 1 );
+	} );
 
-		expect( $( '.hcap-onb-modal-overlay' ).length ).toBe( 0 );
-		expect( document.getElementById( 'hcaptcha-options' ).submit ).toHaveBeenCalledTimes( 1 );
+	test.each( [ 'storage', 'network' ] )( 'step 9 stays available after a %s failure while marking completion', ( failure ) => {
+		sessionStorage.setItem( 'hcapOnbIntegrations', '' );
+		window.history.replaceState( {}, '', '/?settings-updated=true' );
+		try {
+			const response = $.Deferred();
+			postSpy.mockReturnValueOnce( response );
+			const cfg = bootOnboarding( { page: 'integrations', currentStep: 'step 9' }, getIntegrationsDom() );
+			if ( failure === 'storage' ) {
+				response.resolve( { success: false } );
+			} else {
+				response.reject();
+			}
+			expect( $( '.hcap-onb-modal' ) ).toHaveLength( 0 );
+			expect( $( '.hcap-onb-done' ) ).toHaveLength( 1 );
+			expect( document.body.textContent ).toContain( cfg.i18n.finishError );
+			expect( postSpy ).toHaveBeenCalledTimes( 1 );
+			const form = document.getElementById( 'hcaptcha-options' );
+			form.submit = jest.fn();
+			$( '.hcap-onb-done' ).trigger( 'click' );
+			expect( form.submit ).toHaveBeenCalledTimes( 1 );
+			expect( postSpy ).toHaveBeenCalledTimes( 1 );
+		} finally {
+			window.history.replaceState( {}, '', '/' );
+		}
+	} );
+
+	test.each( [
+		[ 'a missing form', '' ],
+		[ 'a settings error', '<div class="settings-error notice-error"></div>' + getIntegrationsDom() ],
+	] )( '%s blocks completion even when the selection is empty', ( reason, dom ) => {
+		sessionStorage.setItem( 'hcapOnbIntegrations', '' );
+		window.history.replaceState( {}, '', '/?settings-updated=true' );
+		try {
+			bootOnboarding( { page: 'integrations', currentStep: 'step 9' }, dom );
+			expect( postSpy ).not.toHaveBeenCalled();
+			expect( $( '.hcap-onb-modal' ) ).toHaveLength( 0 );
+		} finally {
+			window.history.replaceState( {}, '', '/' );
+		}
 	} );
 
 	test( 'congrats modal rate button click schedules a dismiss via setTimeout', () => {
-		bootOnboarding( { page: 'integrations', currentStep: 'step 9' }, getIntegrationsDom() );
-		document.getElementById( 'hcaptcha-options' ).submit = jest.fn();
-		jest.runAllTimers();
-
-		$( '.hcap-onb-done' ).trigger( 'click' );
+		sessionStorage.setItem( 'hcapOnbAutoSetup', '1' );
+		bootOnboarding( { page: 'general', currentStep: 'step 9' } );
 
 		expect( $( '.hcap-onb-modal' ).length ).toBe( 1 );
 
@@ -759,15 +898,12 @@ describe( 'onboarding.js', () => {
 		expect( $( '.hcap-onb-modal' ).length ).toBe( 0 );
 	} );
 
-	// ─── congrats modal: no onDismiss callback ────────────────────────────────
-
-	test( 'congrats overlay dismiss when no onDismiss callback (autoSetup path)', () => {
+	test( 'clicking the overlay dismisses the automatic setup congratulations', () => {
 		sessionStorage.setItem( 'hcapOnbAutoSetup', '1' );
-		bootOnboarding( { page: 'integrations', currentStep: 'step 9' }, getIntegrationsDom() );
+		bootOnboarding( { page: 'general', currentStep: 'step 9' } );
 
 		expect( document.body.textContent ).toContain( 'Congrats — setup complete!' );
 
-		// Dismissing without a callback should not throw.
 		expect( () => $( '.hcap-onb-modal-overlay' ).trigger( 'click' ) ).not.toThrow();
 		expect( $( '.hcap-onb-modal-overlay' ).length ).toBe( 0 );
 	} );
@@ -802,25 +938,16 @@ describe( 'onboarding.js', () => {
 
 	// ─── form submit: step 9 integrations ────────────────────────────────────
 
-	test( 'form submit on step 9 (integrations, first time) prevents default and shows congrats, then resubmits form', () => {
-		bootOnboarding( { page: 'integrations', currentStep: 'step 9' }, getIntegrationsDom() );
-
-		const form = document.getElementById( 'hcaptcha-options' );
-		const submitSpy = jest.fn();
-
-		form.submit = submitSpy;
-
-		const e = $.Event( 'submit' );
-
-		$( '#hcaptcha-options' ).trigger( e );
-
-		expect( document.body.textContent ).toContain( 'Congrats — setup complete!' );
-
-		// Dismiss the congrats modal → triggers the resubmitting.
-		$( '.hcap-onb-modal-overlay' ).trigger( 'click' );
-		jest.runAllTimers();
-
-		expect( submitSpy ).toHaveBeenCalledTimes( 1 );
+	test( 'does not congratulate when the saved form is missing a selected integration', () => {
+		sessionStorage.setItem( 'hcapOnbIntegrations', 'expected' );
+		window.history.replaceState( {}, '', '/?settings-updated=true' );
+		try {
+			bootOnboarding( { page: 'integrations', currentStep: 'step 9' }, getIntegrationsDom() );
+			expect( document.body.textContent ).not.toContain( 'Congrats' );
+			expect( postSpy ).not.toHaveBeenCalled();
+		} finally {
+			window.history.replaceState( {}, '', '/' );
+		}
 	} );
 
 	test( 'form submit on step 9 (integrations, second time) allows normal submit', () => {
@@ -830,9 +957,8 @@ describe( 'onboarding.js', () => {
 
 		form.submit = jest.fn();
 
-		// First submit: preventDefault → congrats → dismiss → resubmit (sets hcapOnbSubmitting=true).
+		// The first submission records the selection before calling the native submit method.
 		$( '#hcaptcha-options' ).trigger( 'submit' );
-		$( '.hcap-onb-modal-overlay' ).trigger( 'click' );
 		jest.runAllTimers();
 
 		// Second submit: hcapOnbSubmitting is true → just return, no new congrats modal.
@@ -983,6 +1109,32 @@ describe( 'onboarding.js', () => {
 		expect( sessionStorage.getItem( 'hcapOnbGoIntegrations' ) ).toBeNull();
 	} );
 
+	test.each( [
+		[ 'general', 'step 6', 'page=hcaptcha-antispampage' ],
+		[ 'antispam', 'step 8', 'page=hcaptcha-integrations' ],
+	] )( 'resumes %s when browser storage is blocked', ( page, currentStep, destination ) => {
+		const blocked = jest.spyOn( Storage.prototype, 'getItem' ).mockImplementation( () => {
+			throw new Error( 'Storage unavailable' );
+		} );
+
+		try {
+			bootOnboarding( { page, currentStep } );
+			expect( locationHref ).toContain( destination );
+		} finally {
+			blocked.mockRestore();
+		}
+	} );
+
+	test( 'a successful WordPress save can resume without a stored flag', () => {
+		window.history.replaceState( {}, '', '/?settings-updated=true' );
+		try {
+			bootOnboarding( { page: 'general', currentStep: 'step 6' } );
+			expect( locationHref ).toContain( 'page=hcaptcha-antispampage' );
+		} finally {
+			window.history.replaceState( {}, '', '/' );
+		}
+	} );
+
 	test( 'init does not redirect when goIntegrations flag is absent at step 8', () => {
 		bootOnboarding( { page: 'antispam', currentStep: 'step 8' } );
 
@@ -1063,11 +1215,7 @@ describe( 'onboarding.js', () => {
 	} );
 
 	test( 'congrats modal setTimeout focus catch does not propagate', () => {
-		bootOnboarding( { page: 'integrations', currentStep: 'step 8' }, getIntegrationsDom() );
-		jest.runAllTimers();
-
-		$( '.hcap-onb-done' ).trigger( 'click' );
-
+		sessionStorage.setItem( 'hcapOnbAutoSetup', '1' );
 		const origTrigger = $.fn.trigger;
 
 		jest.spyOn( $.fn, 'trigger' ).mockImplementation( function( event ) {
@@ -1077,8 +1225,13 @@ describe( 'onboarding.js', () => {
 			return origTrigger.apply( this, arguments );
 		} );
 
-		expect( () => jest.runOnlyPendingTimers() ).not.toThrow();
-		$.fn.trigger.mockRestore();
+		try {
+			expect( () => bootOnboarding( { page: 'general', currentStep: 'step 9' } ) ).not.toThrow();
+			expect( $.fn.trigger ).toHaveBeenCalledWith( 'focus' );
+			expect( $( '.hcap-onb-modal button' ).text() ).toBe( 'Close' );
+		} finally {
+			$.fn.trigger.mockRestore();
+		}
 	} );
 
 	// ─── scrollIntoView catch ─────────────────────────────────────────────────
@@ -1118,8 +1271,10 @@ describe( 'onboarding.js', () => {
 
 	test( 'panel navigation builds URLs without empty params', () => {
 		bootOnboarding( {
+			page: 'integrations',
+			currentStep: 'step 8',
 			stepNonce: '',
-		} );
+		}, getIntegrationsDom() );
 
 		$( '.hcap-onb-list li[data-step="2"]' ).trigger( 'click' );
 
@@ -1142,7 +1297,7 @@ describe( 'onboarding.js', () => {
 		delete window.hCaptchaOnboarding.setLocationHref;
 
 		expect( () => {
-			$( '.hcap-onb-list li[data-step="2"]' ).trigger( 'click' );
+			$( '.hcap-onb-list li[data-step="6"]' ).trigger( 'click' );
 		} ).not.toThrow();
 	} );
 

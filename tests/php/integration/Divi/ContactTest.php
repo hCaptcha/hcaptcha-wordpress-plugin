@@ -707,4 +707,27 @@ class ContactTest extends HCaptchaPluginWPTestCase {
 			'nonconditional address blocked'    => [ 'off', true ],
 		];
 	}
+
+	/** Match the submitted selector only for the corresponding stored email field. */
+	public function test_shortcode_email_selector(): void {
+		$subject = new Contact();
+		$this->set_protected_property( $subject, 'shortcode_content', '[et_pb_contact_field field_type="email" field_id="address" /]' );
+		$_POST['et_pb_contact_email_fields_0'] = wp_slash(
+			wp_json_encode(
+				[
+					[
+						'field_id'      => 'contact_mail',
+						'original_id'   => 'address',
+						'field_type'    => 'email',
+						'field_label'   => 'Email',
+						'required_mark' => 'required',
+					],
+				]
+			)
+		);
+		$_POST['contact_mail']                 = 'native@example.com';
+		$_POST['et_pb_contact_address_0']      = 'other@example.com';
+
+		self::assertSame( [ 'native@example.com' ], $this->set_method_accessibility( $subject, 'get_shortcode_emails' )->invoke( $subject ) );
+	}
 }

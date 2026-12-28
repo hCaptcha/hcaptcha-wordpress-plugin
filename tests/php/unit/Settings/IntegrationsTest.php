@@ -391,7 +391,12 @@ class IntegrationsTest extends HCaptchaTestCase {
 
 		WP_Mock::userFunction( 'hcaptcha' )->andReturn( $main );
 		WP_Mock::passthruFunction( 'register_setting' );
-		WP_Mock::passthruFunction( 'add_settings_field' );
+		$titles = [];
+		WP_Mock::userFunction( 'add_settings_field' )->andReturnUsing(
+			static function ( $key, $title ) use ( &$titles ): void {
+				$titles[ $key ] = $title;
+			}
+		);
 		WP_Mock::passthruFunction( 'sanitize_file_name' );
 
 		FunctionMocker::replace(
@@ -411,7 +416,7 @@ class IntegrationsTest extends HCaptchaTestCase {
 
 		self::assertArrayNotHasKey( 'show_antispam_coverage', $form_fields );
 
-		foreach ( $form_fields as $form_field ) {
+		foreach ( $form_fields as $key => $form_field ) {
 			if ( Integrations::SECTION_HEADER === ( $form_field['section'] ?? '' ) ) {
 				continue;
 			}
@@ -420,7 +425,9 @@ class IntegrationsTest extends HCaptchaTestCase {
 				? Integrations::SECTION_DISABLED
 				: Integrations::SECTION_ENABLED;
 
-			self::assertTrue( (bool) preg_match( '<img src="' . $plugin_url . '/assets/images/.+?" alt=".+?">', $form_field['label'] ) );
+			self::assertStringNotContainsString( '<img', $form_field['label'] );
+			self::assertStringContainsString( '<img src="' . $plugin_url . '/assets/images/', $titles[ $key ] );
+			self::assertStringContainsString( 'data-label="' . $form_field['label'] . '"', $titles[ $key ] );
 			self::assertArrayHasKey( 'class', $form_field );
 			self::assertSame( $section, $form_field['section'] );
 		}
@@ -1621,13 +1628,22 @@ class IntegrationsTest extends HCaptchaTestCase {
 		$network_wide = $is_multisite && $is_network_wide;
 
 		WP_Mock::userFunction( 'is_multisite' )->with()->once()->andReturn( $is_multisite );
-		WP_Mock::userFunction( 'deactivate_plugins' )->with( $plugins, true, $network_wide )->once();
+		WP_Mock::userFunction( 'is_plugin_active_for_network' )->andReturn( $network_wide );
+		WP_Mock::userFunction( 'is_plugin_active' )->andReturn( true, true, false, false );
+		WP_Mock::userFunction( 'deactivate_plugins' )->with( $plugins, false, $network_wide )->once()->andReturnUsing(
+			static function () {
+				echo 'Output of a deactivation hook.';
+			}
+		);
+		WP_Mock::expectFilterAdded( 'wp_redirect', '__return_false' );
 		WP_Mock::userFunction( 'wp_send_json_success' )->with(
 			[
 				'message' => $deactivation_message,
 				'stati'   => $stati,
 			]
 		)->once();
+
+		$this->expectOutputString( '' );
 
 		$subject->process_plugins( $activate, $plugins, $plugin_name );
 	}
@@ -1691,9 +1707,9 @@ class IntegrationsTest extends HCaptchaTestCase {
 		$default_theme      = 'twentytwentyfour';
 		$success_arr        = [
 			'message'      =>
-				'Avada theme is activated. Also, dependent ' .
+				'Avada theme is activated. The dependent plugins ' .
 				implode( ', ', $plugin_names ) .
-				' plugins are activated. Old Theme Addon plugin is deactivated.',
+				' are also activated. Old Theme Addon plugin is deactivated.',
 			'stati'        => $stati,
 			'themes'       => $themes,
 			'defaultTheme' => $default_theme,
@@ -1717,7 +1733,8 @@ class IntegrationsTest extends HCaptchaTestCase {
 			->once()->andReturn( true );
 		$subject->shouldReceive( 'plugin_names_from_trees' )->with()->andReturn( $plugin_names );
 		$subject->shouldReceive( 'activate_theme' )->with( $theme )->once()->andReturn( null );
-		$subject->shouldReceive( 'deactivate_plugins' )->with( $deactivate_plugins )->once();
+		WP_Mock::userFunction( 'is_wp_error' )->with( true )->andReturn( false );
+		$subject->shouldReceive( 'deactivate_plugins' )->with( $deactivate_plugins )->once()->andReturn( $deactivate_plugins );
 		$subject->shouldReceive( 'get_plugins_deactivated_message' )
 			->with( $deactivate_plugins )->once()->andReturn( 'Old Theme Addon plugin is deactivated.' );
 		$subject->shouldReceive( 'get_activation_stati' )->with()->once()->andReturn( $stati );
@@ -1728,6 +1745,84 @@ class IntegrationsTest extends HCaptchaTestCase {
 		WP_Mock::userFunction( 'wp_send_json_success' )->with( $success_arr )->once();
 
 		$subject->$method( $theme, $deactivate_plugins );
+	}
+
+	/**
+	 * Preview only the Companion edition that theme activation will select.
+	 *
+	 * @throws ReflectionException ReflectionException.
+	 */
+	public function test_blocksy_activation_plan(): void {
+		$pro     = 'blocksy-companion-pro/blocksy-companion.php';
+		$free    = 'blocksy-companion/blocksy-companion.php';
+		$plugins = [
+			$pro  => [ 'Name' => 'Companion Pro' ],
+			$free => [ 'Name' => 'Companion' ],
+		];
+		$main    = Mockery::mock( Main::class )->makePartial();
+		$active  = false;
+		$main->shouldReceive( 'is_plugin_active' )->with( $pro )->andReturnUsing(
+			static function () use ( &$active ) {
+				return $active;
+			}
+		);
+		$main->shouldReceive( 'is_plugin_active' )->with( $free )->andReturn( false );
+		WP_Mock::userFunction( 'hcaptcha' )->andReturn( $main );
+
+		$subject = Mockery::mock( Integrations::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+		$this->set_protected_property( $subject, 'entity', 'theme' );
+		$this->set_protected_property( $subject, 'plugins', $plugins );
+
+		$subject->shouldReceive( 'get_plugin_data' )->andReturn( [] );
+		$plan = $subject->build_activation_plan( 'blocksy_status', 'blocksy' );
+
+		self::assertSame( [ $pro ], array_column( $plan['items'], 'plugin' ) );
+
+		$active = true;
+
+		self::assertSame( [], $subject->build_activation_plan( 'blocksy_status', 'blocksy' )['items'] );
+	}
+
+	/**
+	 * Child themes inherit Companion activation from the Blocksy template.
+	 *
+	 * @throws ReflectionException ReflectionException.
+	 */
+	public function test_activate_theme_dependencies_for_child(): void {
+		$theme = Mockery::mock( 'WP_Theme' );
+		$theme->shouldReceive( 'get_stylesheet' )->andReturn( 'blocksy-child' );
+		$theme->shouldReceive( 'get_template' )->andReturn( 'blocksy' );
+		$theme->shouldReceive( 'get' )->with( 'Name' )->andReturn( 'Blocksy Child' );
+		$subject = Mockery::mock( Integrations::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+		$this->set_protected_property( $subject, 'themes', [ 'blocksy-child' => $theme ] );
+		WP_Mock::userFunction( 'validate_theme_requirements' )->with( 'blocksy-child' )->andReturn( true );
+		$subject->shouldReceive( 'get_plugin_activation_error' )->andReturnNull();
+		$subject->shouldReceive( 'activate_plugins' )->once()->with(
+			[ 'blocksy-companion-pro/blocksy-companion.php', 'blocksy-companion/blocksy-companion.php' ],
+			false
+		)->andReturn( true );
+		WP_Mock::userFunction( 'is_wp_error' )->andReturn( false );
+
+		self::assertNull( $subject->activate_theme_dependencies( 'blocksy-child' ) );
+	}
+
+	/**
+	 * An incompatible theme cannot leave newly activated companion plugins.
+	 *
+	 * @throws ReflectionException ReflectionException.
+	 */
+	public function test_process_theme_incompatible(): void {
+		$error   = Mockery::mock( 'overload:WP_Error' );
+		$subject = Mockery::mock( Integrations::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+		$this->set_protected_property( $subject, 'themes', [ 'blocksy' => Mockery::mock( 'WP_Theme' ) ] );
+		$subject->shouldReceive( 'activate_plugins' )->never();
+		WP_Mock::userFunction( 'validate_theme_requirements' )->with( 'blocksy' )->andReturn( $error );
+		WP_Mock::userFunction( 'is_wp_error' )->with( $error )->andReturn( true );
+
+		self::assertSame( $error, $subject->activate_theme_dependencies( 'blocksy' ) );
 	}
 
 	/**
@@ -2037,6 +2132,19 @@ class IntegrationsTest extends HCaptchaTestCase {
 		WP_Mock::userFunction( 'wp_send_json_error' )->with( $error_arr )->once();
 
 		$subject->$method( $theme );
+	}
+
+	/**
+	 * Falling back to the free edition must still require ACF Pro.
+	 */
+	public function test_acf_extended_dependencies(): void {
+		$subject = Mockery::mock( Integrations::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+		$manager = $subject->get_dependency_manager();
+
+		foreach ( [ 'acf-extended-pro', 'acf-extended' ] as $edition ) {
+			self::assertSame( [ 'advanced-custom-fields-pro/acf.php' ], $manager->get_additional_dependencies( $edition . '/acf-extended.php' ) );
+		}
 	}
 
 	/**
@@ -2858,6 +2966,10 @@ class IntegrationsTest extends HCaptchaTestCase {
 		$expected = array_values( $expected );
 
 		self::assertSame( $expected, $subject->plugin_names_from_tree( $plugin_trees ) );
+
+		unset( $plugin_trees['result'] );
+		$plugin_trees['children'][0]['result'] = $wp_error;
+		self::assertSame( [ 'WooCommerce' ], $subject->plugin_names_from_tree( $plugin_trees ) );
 	}
 
 	/**
@@ -3573,8 +3685,8 @@ class IntegrationsTest extends HCaptchaTestCase {
 				],
 			],
 		];
-		$expected    = 'Checkout PayPal buttons use WooCommerce Checkout hCaptcha. Enable ' .
-			'<a href="#woocommerce_status_2">WooCommerce Checkout</a> to protect them.';
+		$expected    = 'PayPal buttons on the checkout page have their own hCaptcha. If you enable ' .
+			'<a href="#woocommerce_status_2">WooCommerce Checkout</a>, the buttons share the checkout widget.';
 
 		WP_Mock::passthruFunction( 'esc_attr' );
 		WP_Mock::passthruFunction( 'esc_html__' );

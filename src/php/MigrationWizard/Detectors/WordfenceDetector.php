@@ -88,9 +88,9 @@ class WordfenceDetector extends AbstractDetector {
 
 		$enabled = ! empty( $settings['enable-auth-captcha'] );
 		$status  = $enabled
-			? esc_html__( 'Wordfence reCAPTCHA is enabled with keys configured.', 'hcaptcha-for-forms-and-more' )
-			: esc_html__( 'Wordfence reCAPTCHA keys are configured but CAPTCHA may not be enabled.', 'hcaptcha-for-forms-and-more' );
-		$notes   = esc_html__( 'Applying this migration enables the Login Form option for WP Core and Wordfence in hCaptcha Integrations.', 'hcaptcha-for-forms-and-more' );
+			? __( 'Wordfence reCAPTCHA is enabled with keys configured.', 'hcaptcha-for-forms-and-more' )
+			: __( 'Wordfence reCAPTCHA keys are configured but CAPTCHA may not be enabled.', 'hcaptcha-for-forms-and-more' );
+		$notes   = __( 'Applying this migration enables the Login Form option for WP Core and Wordfence in hCaptcha Integrations.', 'hcaptcha-for-forms-and-more' );
 
 		return [
 			$this->build_result(

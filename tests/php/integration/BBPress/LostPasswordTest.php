@@ -130,6 +130,8 @@ class LostPasswordTest extends HCaptchaPluginWPTestCase {
 	 * @return void
 	 */
 	public function test_add_captcha(): void {
+		$this->open_page_with_references();
+
 		$tag  = 'bbp-lost-pass';
 		$attr = [];
 		$m    = [];
@@ -372,5 +374,40 @@ HTML;
 			10,
 			6
 		);
+	}
+
+	/**
+	 * Another plugin can run the recovery hook without an error object.
+	 *
+	 * @return void
+	 */
+	public function test_recovery_without_errors(): void {
+		new LostPassword();
+
+		do_action( 'lostpassword_post' );
+
+		self::assertSame( 1, did_action( 'lostpassword_post' ) );
+	}
+
+	/**
+	 * Recovery must also check widgets rendered without automatic registration.
+	 */
+	public function test_unregistered_recovery(): void {
+		$subject = new LostPassword();
+		$errors  = new \WP_Error();
+
+		$GLOBALS['pagenow'] = 'wp-login.php'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		$_GET['action']     = 'lostpassword';
+
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+			[
+				'source'  => [ static::$plugin ],
+				'form_id' => 'lost_password',
+			]
+		);
+
+		$subject->verify( $errors );
+
+		self::assertTrue( $errors->has_errors() );
 	}
 }

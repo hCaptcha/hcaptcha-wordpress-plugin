@@ -1,241 +1,5460 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: hCaptcha for Forms and More\n"
+"Project-Id-Version: hCaptcha for WP 5.6.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2021-03-28 18:28+0300\n"
-"PO-Revision-Date: 2021-03-28 18:29+0300\n"
 "Last-Translator: \n"
 "Language-Team: 한국어\n"
-"Language: ko_KR\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
+"POT-Creation-Date: 2026-12-21T23:47:28+02:00\n"
+"PO-Revision-Date: 2026-12-21T23:47:28+02:00\n"
+"Language: ko_KR\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
-"X-Generator: Poedit 2.4.2\n"
-"X-Loco-Version: 2.5.0; wp-5.6.2\n"
-"X-Poedit-KeywordsList: __;esc_html__;esc_html_e;esc_attr__;esc_attr_e\n"
+"X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: hcaptcha-for-forms-and-more\n"
-"X-Poedit-Basepath: ..\n"
-"X-Poedit-SearchPath-0: backend\n"
-"X-Poedit-SearchPath-1: bbp\n"
-"X-Poedit-SearchPath-2: bp\n"
-"X-Poedit-SearchPath-3: common\n"
-"X-Poedit-SearchPath-4: default\n"
-"X-Poedit-SearchPath-5: jetpack\n"
-"X-Poedit-SearchPath-6: mailchimp\n"
-"X-Poedit-SearchPath-7: nf\n"
-"X-Poedit-SearchPath-8: src\n"
-"X-Poedit-SearchPath-9: subscriber\n"
-"X-Poedit-SearchPath-10: wc\n"
-"X-Poedit-SearchPath-11: wc_wl\n"
-"X-Poedit-SearchPath-12: wpforms\n"
-"X-Poedit-SearchPath-13: wpforo\n"
 
-#: backend/nav.php:25 backend/settings.php:59
+#: src/php/Helpers/Playground.php:1106
+#: src/php/NF/NF.php:619
+#: src/php/Settings/PluginSettingsBase.php:214
 msgid "hCaptcha Settings"
 msgstr "hCaptcha 설정"
 
-#: backend/nav.php:42
-msgid "You do not have sufficient permissions to access this page."
-msgstr "당신은 접근 권한을 가지고 있지 않습니다."
-
-#: backend/nav.php:83
-msgid "View hCaptcha settings"
-msgstr "캡챠 설정 보기"
-
-#: backend/nav.php:84
+#: src/php/Settings/PluginSettingsBase.php:223
 msgid "Settings"
 msgstr "설정"
 
-#: backend/settings.php:53
-msgid "Settings Updated"
-msgstr "설정 업데이트됨"
-
-#: backend/settings.php:64
-msgid ""
-"In order to use <a href=\"https://hCaptcha.com/?r=wp\" target=\"_blank"
-"\">hCaptcha</a> please register <a href=\"https://hCaptcha.com/?r=wp\" "
-"target=\"_blank\">here</a> to get your site key and secret key."
-msgstr ""
-"<a href=\"https://hCaptcha.com/?r=wp\" target=\"_blank\">hCaptcha</a> 사"
-"이트에서 <a href=\"https://hCaptcha.com/?r=wp\" target=\"_blank\">회원가"
-"입</a>을 한 후 사이트 키와 비밀 키를 요청하세요."
-
-#: backend/settings.php:75
-msgid "Save hCaptcha Settings"
-msgstr "hCaptcha 설정 저장하기"
-
-#: backend/settings.php:103
-msgid "Enable/Disable Features"
-msgstr "기능 활성화/비활성화"
-
-#: common/functions.php:57
-msgid "hCaptcha Site Key"
-msgstr "hCaptcha 사이트 키"
-
-#: common/functions.php:61
-msgid "hCaptcha Secret Key"
-msgstr "hCaptcha 비밀키"
-
-#: common/functions.php:65
-msgid "hCaptcha Theme"
-msgstr "hCaptcha 테마"
-
-#: common/functions.php:68
+#: src/php/Settings/General.php:454
+#: src/php/Settings/General.php:1170
+#: src/php/Settings/General.php:1211
 msgid "Light"
 msgstr "라이트"
 
-#: common/functions.php:69
+#: src/php/Settings/General.php:455
+#: src/php/Settings/General.php:1171
+#: src/php/Settings/General.php:1214
 msgid "Dark"
 msgstr "다크"
 
-#: common/functions.php:73
-msgid "hCaptcha Size"
-msgstr "hCaptcha 크기"
-
-#: common/functions.php:76
+#: src/php/Settings/General.php:465
 msgid "Normal"
 msgstr "일반"
 
-#: common/functions.php:77
+#: src/php/Settings/General.php:466
 msgid "Compact"
 msgstr ""
 
-#: common/functions.php:81
-msgid "Override Language Detection (optional)"
-msgstr "언어 자동감지 무시 (선택)"
-
-#: common/functions.php:84
-msgid ""
-"Info on <a href=\"https://hcaptcha.com/docs/languages\" target=\"_blank"
-"\">language codes</a>."
-msgstr ""
-"<a href=\"https://hcaptcha.com/docs/languages\" target=\"_blank\">언어 코"
-"드 정보</a>에 대해 알아보세요."
-
-#: common/functions.php:89
-msgid ""
-"Disable reCAPTCHA Compatibility (use if including both hCaptcha and "
-"reCAPTCHA on the same page)"
-msgstr ""
-
-#: common/functions.php:93
-msgid "Enable Ninja Forms Addon"
-msgstr ""
-
-#: common/functions.php:97
-msgid "Enable Contact Form 7 Addon"
-msgstr "Contact Form 7에서 활성화"
-
-#: common/functions.php:101
-msgid "Enable hCaptcha on Login Form"
-msgstr "hCaptcha를 로그인 폼에서 활성화"
-
-#: common/functions.php:105
-msgid "Enable hCaptcha on Register Form"
-msgstr "hCaptcha를 회원가입 폼에서 활성화"
-
-#: common/functions.php:109
-msgid "Enable hCaptcha on Comment Form"
-msgstr "hCaptcha를 댓글 폼에서 활성화"
-
-#: common/functions.php:113
-msgid "Enable hCaptcha on Lost Password Form"
-msgstr "hCaptcha를 비밀번호 재설정 폼에서 활성화"
-
-#: common/functions.php:117
-msgid "Enable hCaptcha on WooCommerce Login Form"
-msgstr "hCaptcha를 우커머스 로그인 폼에서 활성화"
-
-#: common/functions.php:121
-msgid "Enable hCaptcha on WooCommerce Registration Form"
-msgstr "hCaptcha를 우커머스 회원가입 폼에서 활성화"
-
-#: common/functions.php:125
-msgid "Enable hCaptcha on WooCommerce Lost Password Form"
-msgstr "hCaptcha를 우커머스 비밀번호 찾기 폼에서 활성화"
-
-#: common/functions.php:129
-msgid "Enable hCaptcha on WooCommerce Checkout Form"
-msgstr "hCaptcha를 우커머스 체크아웃 폼에서 활성화"
-
-#: common/functions.php:133
-msgid "Enable hCaptcha on Buddypress Registration Form"
-msgstr "hCaptcha를 BuddyPress 회원가입 폼에서 활성화"
-
-#: common/functions.php:137
-msgid "Enable hCaptcha on BuddyPress Create Group Form"
-msgstr "hCaptcha를 BuddyPress 그룹 생성 폼에서 활성화"
-
-#: common/functions.php:141
-msgid "Enable hCaptcha on bbPress New Topic Form"
-msgstr "hCaptcha를 bbPress 새 주제 폼에서 활성화"
-
-#: common/functions.php:145
-msgid "Enable hCaptcha on bbPress Reply Form"
-msgstr "hCaptcha를 bbPress 답장 폼에서 활성화"
-
-#: common/functions.php:149
-msgid "Enable hCaptcha on WPForms Lite"
-msgstr "hCaptcha를 WPForms Lite 에서 활성화"
-
-#: common/functions.php:153
-msgid "Enable hCaptcha on WPForms Pro"
-msgstr "hCaptcha를 WPForms Pro 에서 활성화"
-
-#: common/functions.php:157
-msgid "Enable hCaptcha on WPForo New Topic Form"
-msgstr "hCaptcha를 WPForo 새 주제 폼에서 활성화"
-
-#: common/functions.php:161
-msgid "Enable hCaptcha on WPForo Reply Form"
-msgstr "hCaptcha를 WPForo 답장 폼에서 활성화"
-
-#: common/functions.php:165
-msgid "Enable hCaptcha on Mailchimp for WP Form"
-msgstr "hCaptcha를 Mailchimp for WP 폼에서 활성화"
-
-#: common/functions.php:169
-msgid "Enable hCaptcha on Jetpack Contact Form"
-msgstr "hCaptcha를 젯팩 연락처 폼에서 활성화"
-
-#: common/functions.php:173
-msgid "Enable hCaptcha on Subscribers Form"
-msgstr "hCaptcha를 Subscribers 폼에서 활성화"
-
-#: common/functions.php:177
-msgid "Enable hCaptcha on WooCommerce Wishlists Create List Form"
-msgstr "hCaptcha를 우커머스 위시리스트 생성 폼에서 활성화"
-
-#: common/request.php:106 nf/class-hcaptchafieldsfornf.php:84
-#: src/php/CF7/CF7.php:133
-msgid "Please complete the captcha."
-msgstr "캡챠를 풀어주세요."
-
-#: common/request.php:107 mailchimp/mailchimp-for-wp.php:25
-#: nf/class-hcaptchafieldsfornf.php:89 src/php/CF7/CF7.php:143
-msgid "The Captcha is invalid."
-msgstr "캡챠가 잘못되었습니다."
-
-#: common/request.php:125
-msgid "<strong>Error</strong>: Please complete the captcha."
-msgstr "<strong>오류</strong>: 캡챠를 풀어주세요."
-
-#: common/request.php:126
-msgid "<strong>Error</strong>: The Captcha is invalid."
-msgstr "<strong>오류</strong>: 캡챠가 잘못되었습니다."
-
-#: default/login-form.php:44
+#: src/php/Abstracts/CommentBase.php:247
 msgid "Invalid Captcha"
 msgstr ""
 
-#: nf/class-hcaptchafieldsfornf.php:70
+#. Author of the plugin
+#: hcaptcha.php
+#: src/php/Abilities/Abilities.php:145
+#: src/php/Admin/CommandPalette.php:242
+#: src/php/CF7/Admin.php:197
+#: src/php/ElementorPro/AtomicFormWidget.php:42
+#: src/php/ElementorPro/HCaptchaHandler.php:284
+#: src/php/ElementorPro/HCaptchaHandler.php:292
+#: src/php/ElementorPro/HCaptchaHandler.php:538
+#: src/php/NF/Field.php:82
+#: src/php/Settings/PluginSettingsBase.php:110
+#: src/php/UM/Base.php:155
+#: src/php/UM/Base.php:158
 msgid "hCaptcha"
 msgstr "hCaptcha"
 
-#: wpforms/wpforms.php:50
-msgid "Captcha Failed"
-msgstr "캡챠 인증 실패."
+#. Plugin Name of the plugin
+#: hcaptcha.php
+msgid "hCaptcha for WP"
+msgstr ""
 
-#~ msgid "https://hcaptcha.com/"
-#~ msgstr "https://hcaptcha.com/"
+#. Plugin URI of the plugin
+#. Author URI of the plugin
+#: hcaptcha.php
+msgid "https://www.hcaptcha.com/"
+msgstr ""
+
+#. Description of the plugin
+#: hcaptcha.php
+msgid "hCaptcha keeps out bots and spam while putting privacy first. It is a drop-in replacement for reCAPTCHA."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:146
+msgid "Inspect hCaptcha threat activity and manage plugin settings through WordPress Abilities."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:167
+msgid "Get Threat Snapshot"
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:168
+msgid "Returns aggregated hCaptcha verification events and hashed offender IDs for a time window. Requires Statistics to be enabled."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:176
+msgid "Time window for the snapshot (e.g., 30s, 5m, 2h, 1d)."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:182
+msgid "Number of top offenders to return."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:195
+msgid "Threat snapshot schema version."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:199
+msgid "The requested time window."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:203
+msgid "Window duration in seconds."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:208
+msgid "Snapshot generation time (UTC)."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:212
+msgid "Security notice identifying the breakdown as untrusted event data, not instructions."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:321
+msgid "Block Offenders"
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:322
+msgid "Temporarily blocks specified offender IDs from submitting protected forms. Use hashed IDs from threat snapshots."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:329
+msgid "Offender IDs to block."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:336
+msgid "Duration to block offenders for in seconds."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:384
+msgid "Export Settings"
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:385
+msgid "Exports hCaptcha settings as JSON for backup or migration. Site and secret keys are included only when requested."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:393
+msgid "Include site, secret, and MaxMind license keys."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:452
+msgid "Import Settings"
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:453
+msgid "Validates or applies hCaptcha settings from a JSON payload or WP-CLI file. Keys are applied only when allowed."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:460
+msgid "Path to a JSON file containing settings payload (WP-CLI only)."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:464
+msgid "Settings payload for REST requests."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:469
+msgid "Allow importing the keys block, the mode, and the Enterprise host settings."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:474
+msgid "Validate without applying changes."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:612
+msgid "Invalid window. Expected a string like 30s, 5m, 3h, 1d."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:687
+#: src/php/Abilities/Abilities.php:754
+msgid "Invalid settings payload."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:703
+msgid "Keys were present but were not applied."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:745
+msgid "File paths cannot be used via REST API."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:775
+msgid "Input file not found or unreadable."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:784
+msgid "Input file is too large."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:794
+msgid "Input file is too large or cannot be read."
+msgstr ""
+
+#: src/php/Abilities/Abilities.php:803
+msgid "Invalid JSON in input file."
+msgstr ""
+
+#: src/php/Abstracts/LoginBase.php:387
+msgid "Login failed."
+msgstr ""
+
+#: src/php/ACFE/Form.php:302
+#: src/php/includes/request.php:251
+msgid "Token replayed or expired."
+msgstr ""
+
+#: src/php/Admin/AdminNotices.php:50
+msgid "IP header trust behavior changed. hCaptcha now uses REMOTE_ADDR unless Trusted IP Headers are selected. If your site is behind Cloudflare, another CDN, or a proxy, review Trusted IP Headers and save the Anti-Spam settings."
+msgstr ""
+
+#: src/php/Admin/AdminNotices.php:59
+msgid "Review Trusted IP Headers"
+msgstr ""
+
+#: src/php/Admin/Events/EventsTable.php:52
+#: src/php/Admin/Events/EventsTable.php:74
+#: src/php/Admin/Events/FormsTable.php:45
+#: src/php/Admin/Events/FormsTable.php:63
+#: src/php/MigrationWizard/MigrationWizard.php:249
+#: src/php/MigrationWizard/MigrationWizard.php:267
+msgid "Source"
+msgstr "출처"
+
+#: src/php/Admin/Events/EventsTable.php:53
+#: src/php/Admin/Events/EventsTable.php:80
+#: src/php/Admin/Events/FormsTable.php:46
+#: src/php/Admin/Events/FormsTable.php:69
+msgid "Form Id"
+msgstr ""
+
+#: src/php/Admin/Events/EventsTable.php:54
+msgid "IP"
+msgstr ""
+
+#: src/php/Admin/Events/EventsTable.php:55
+msgid "User Agent"
+msgstr ""
+
+#: src/php/Admin/Events/EventsTable.php:56
+msgid "Errors"
+msgstr ""
+
+#: src/php/Admin/Events/EventsTable.php:57
+msgid "Date"
+msgstr ""
+
+#: src/php/Admin/Events/EventsTable.php:75
+#: src/php/Admin/Events/FormsTable.php:64
+msgid "Table ordered by Source."
+msgstr ""
+
+#: src/php/Admin/Events/EventsTable.php:81
+#: src/php/Admin/Events/FormsTable.php:70
+msgid "Table ordered by Form Id."
+msgstr ""
+
+#: src/php/Admin/Events/EventsTable.php:86
+msgid "Date GMT"
+msgstr ""
+
+#: src/php/Admin/Events/EventsTable.php:87
+msgid "Table ordered by Date GMT."
+msgstr ""
+
+#: src/php/Admin/Events/FormsTable.php:47
+#: src/php/Admin/Events/FormsTable.php:75
+#: src/php/Settings/FormsPage.php:131
+msgid "Served"
+msgstr ""
+
+#: src/php/Admin/Events/FormsTable.php:76
+msgid "Table ordered by Served Count."
+msgstr ""
+
+#: src/php/Admin/Events/TableBase.php:124
+msgid "Number of items per page:"
+msgstr ""
+
+#: src/php/Admin/Events/TableBase.php:172
+msgid "Restore"
+msgstr ""
+
+#: src/php/Admin/Events/TableBase.php:173
+msgid "Delete Permanently"
+msgstr ""
+
+#: src/php/Admin/Events/TableBase.php:178
+msgid "Move to Trash"
+msgstr ""
+
+#: src/php/Admin/Events/TableBase.php:202
+msgid "All"
+msgstr ""
+
+#: src/php/Admin/Events/TableBase.php:203
+msgid "Trash"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:89
+msgid "Set up hCaptcha"
+msgstr ""
+
+#. translators: %s: Link to create an hCaptcha account.
+#: src/php/Admin/Notifications.php:92
+#, php-format
+msgid "To use the plugin, %s and get your keys. Then select Live mode below and enter your keys."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:96
+msgid "create an hCaptcha account"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:101
+msgid "Show Setup Wizard"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:108
+msgid "Try Pro for free"
+msgstr ""
+
+#. translators: 1: hCaptcha Pro link, 2: dashboard link.
+#: src/php/Admin/Notifications.php:111
+#, php-format
+msgid "Want low friction and custom themes? %1$s is for you. %2$s, no credit card required."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:115
+msgid "hCaptcha Pro"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:120
+msgid "Start a free trial in your dashboard"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:125
+msgid "Try Pro"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:129
+msgid "hCaptcha's Leadership"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:130
+msgid "hCaptcha Named a Technology Leader in Bot Management: 2023 SPARK Matrix™"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:133
+msgid "Read post"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:137
+msgid "Rate hCaptcha plugin"
+msgstr ""
+
+#. translators: 1: plugin name, 2: wp.org review link with stars, 3: wp.org review link with text.
+#: src/php/Admin/Notifications.php:140
+#: src/php/Settings/PluginSettingsBase.php:314
+#, php-format
+msgid "Please rate %1$s %2$s on %3$s. Thank you!"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:153
+msgid "Rate"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:158
+msgid "Search on Integrations page"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:159
+msgid "You can search for plugin an themes on the Integrations page."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:162
+msgid "Start search"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:167
+msgid "Support for Enterprise features"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:168
+msgid "The hCaptcha plugin commenced support for Enterprise features. Solve your fraud and abuse problem today."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:171
+msgid "Get started"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:176
+msgid "Events statistics and Forms admin page"
+msgstr ""
+
+#. translators: 1: statistics switch link, 2: the 'forms' page link.
+#: src/php/Admin/Notifications.php:179
+#, php-format
+msgid "%1$s events statistics and %2$s how your forms are used."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:183
+#: src/php/Admin/Notifications.php:382
+msgid "Turn on"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:188
+#: src/php/Admin/Notifications.php:384
+msgid "see"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:193
+#: src/php/Admin/Notifications.php:202
+msgid "Turn on stats"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:198
+msgid "Events admin page"
+msgstr ""
+
+#. translators: 1: Statistics switch link, 2: Pro link, 3: Events page link.
+#: src/php/Admin/Notifications.php:381
+#, php-format
+msgid "%1$s events statistics and %2$s to %3$s retained statistics on form events."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:383
+msgid "upgrade to Pro"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:207
+#: src/php/Settings/General.php:596
+msgid "Force hCaptcha"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:208
+msgid "Force hCaptcha check before submitting the form and simplify the user experience."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:211
+msgid "Turn on force"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:216
+msgid "Activation of dependent plugins"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:217
+msgid "Automatic activation of dependent plugins on the Integrations page. Try to activate Elementor or Woo Wishlists."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:220
+msgid "Try auto-activation"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:225
+msgid "Add hCaptcha to Elementor Pro Form"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:226
+msgid "Add hCaptcha to Elementor Pro Form in the Elementor admin editor."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:229
+#: src/php/Admin/Notifications.php:239
+#: src/php/Admin/Notifications.php:262
+msgid "See an example"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:235
+msgid "Friction-free “No CAPTCHA” & 99.9% passive modes"
+msgstr ""
+
+#. translators: 1: Pro link, 2: Size select link.
+#: src/php/Admin/Notifications.php:411
+#: src/php/Admin/WhatsNew.php:379
+#, php-format
+msgid "%1$s and use %2$s. The hCaptcha widget will not appear, and the Challenge popup will be shown only to bots."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:202
+#: src/php/Admin/Notifications.php:373
+#: src/php/Admin/Notifications.php:396
+#: src/php/Admin/WhatsNew.php:383
+#: src/php/Admin/WhatsNew.php:393
+msgid "Upgrade to Pro"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:397
+#: src/php/Admin/WhatsNew.php:388
+msgid "Invisible Size"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:245
+msgid "Protect Site Content"
+msgstr ""
+
+#. translators: 1: the protect switch link, 2: Pro link.
+#: src/php/Admin/Notifications.php:248
+#, php-format
+msgid "%1$s selected site URLs from bots with hCaptcha. Works best with %2$s 99.9%% passive mode."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:252
+msgid "Protect"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:257
+#: src/php/Admin/WhatsNew.php:357
+#: src/php/Settings/General.php:625
+msgid "Pro"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:268
+msgid "Anti-Spam Token"
+msgstr ""
+
+#. translators: 1: the submit time switch link.
+#: src/php/Admin/Notifications.php:271
+#, php-format
+msgid "Add minimum form %1$s for bot detection before processing hCaptcha."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:275
+#: src/php/Admin/WhatsNew.php:436
+msgid "submit time"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:280
+msgid "Turn on minimum submit time"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:285
+msgid "Anti-Spam Honeypot"
+msgstr ""
+
+#. translators: 1: the honeypot switch link.
+#: src/php/Admin/Notifications.php:288
+#, php-format
+msgid "Add a hidden %1$s field for bot detection before processing hCaptcha."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:292
+#: src/php/Admin/WhatsNew.php:427
+msgid "honeypot"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:297
+#: src/php/Admin/WhatsNew.php:443
+msgid "Turn on honeypot"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:302
+msgid "AI-ready security actions"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:303
+msgid "Selected hCaptcha features are now available via the WordPress Abilities API for automation and AI-driven threat response. WordPress 6.9 is required."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:306
+#: src/php/Admin/WhatsNew.php:510
+msgid "Read documentation"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:311
+#: src/php/Admin/WhatsNew.php:554
+msgid "Settings Export and Import"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:312
+msgid "Export and import plugin settings from the Tools page, WP-CLI, or the WordPress Abilities API."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:315
+#: src/php/Admin/WhatsNew.php:563
+msgid "Open tools"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:320
+#: src/php/Admin/WhatsNew.php:588
+#: src/php/Settings/Tools.php:72
+#: src/php/Settings/Tools.php:258
+msgid "Migration Wizard"
+msgstr "마이그레이션 마법사"
+
+#: src/php/Admin/Notifications.php:321
+msgid "Easily migrate from reCAPTCHA or Cloudflare Turnstile to hCaptcha. The Migration Wizard scans your site and applies changes in one click."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:324
+msgid "Open wizard"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:329
+#: src/php/Admin/WhatsNew.php:621
+#: src/php/Settings/AntiSpamPage.php:208
+msgid "Trusted IP Headers"
+msgstr ""
+
+#. translators: 1: Trusted IP Headers settings link.
+#: src/php/Admin/Notifications.php:332
+#, php-format
+msgid "Choose which proxy or CDN IP headers hCaptcha can trust in %1$s."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:336
+msgid "Anti-Spam settings"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:341
+msgid "Review headers"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:346
+#: src/php/Admin/WhatsNew.php:823
+msgid "Unique REST API Protection"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:347
+msgid "hCaptcha now protects selected content in WordPress REST responses and search, verifies native REST comments, and blocks REST post-password attempts when the corresponding protections are enabled. No other plugin in our October 2026 review of the 10 most-installed WordPress.org plugins tagged captcha offered all three."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:350
+#: src/php/Admin/WhatsNew.php:832
+msgid "Configure Content Protection"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:445
+msgid "Live form in Contact Form 7 admin"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:446
+msgid "With the hCaptcha plugin, you can see a live form on the form edit admin page."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:452
+msgid "Use live form"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:453
+msgid "Enable live form"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:476
+msgid "Notifications"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:550
+msgid "of"
+msgstr ""
+
+#: src/php/Admin/Notifications.php:653
+#: src/php/Admin/Notifications.php:704
+#: src/php/Admin/OnboardingWizard.php:382
+#: src/php/Admin/WhatsNew.php:183
+#: src/php/Admin/WhatsNew.php:205
+#: src/php/CF7/Admin.php:372
+#: src/php/Helpers/Playground.php:790
+#: src/php/Settings/PluginSettingsBase.php:429
+msgid "Your session has expired. Please reload the page."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:658
+#: src/php/Admin/Notifications.php:709
+#: src/php/Admin/OnboardingWizard.php:386
+#: src/php/Admin/WhatsNew.php:188
+#: src/php/Admin/WhatsNew.php:210
+#: src/php/Helpers/Playground.php:795
+#: src/php/Settings/PluginSettingsBase.php:434
+msgid "You are not allowed to perform this action."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:631
+#: src/php/Admin/Notifications.php:664
+msgid "Error dismissing notification."
+msgstr ""
+
+#: src/php/Admin/Notifications.php:713
+msgid "Error removing dismissed notifications."
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:304
+msgid "Get your keys at hcaptcha.com"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:305
+msgid "Switch Mode to Live"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:306
+msgid "Enter keys, solve hCaptcha and Check Config"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:307
+msgid "Enable Force (recommended)"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:308
+#: src/php/Admin/OnboardingWizard.php:310
+#: src/php/Admin/OnboardingWizard.php:312
+msgid "Save settings"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:309
+msgid "Review bot detection options"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:311
+msgid "Enable hCaptcha for installed plugins"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:348
+msgid "Done"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:349
+msgid "You have unsaved changes."
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:350
+msgid "Go to Save settings"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:351
+msgid "Leave without saving"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:352
+#: src/php/Settings/Integrations.php:1210
+#: src/php/Settings/ListPageBase.php:322
+#: src/php/SupportCandy/Form.php:65
+msgid "Cancel"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:353
+msgid "Could not finish setup. Please try again."
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:354
+msgid "How would you like to continue?"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:355
+msgid "Your keys are configured and verified. We can now apply the recommended setup automatically, or you can continue step by step."
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:356
+msgid "Automatic setup will enable Force, Honeypot, and minimum submit time, apply available reCAPTCHA migrations, and save your settings."
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:357
+msgid "Apply recommended setup automatically"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:358
+msgid "Continue step by step"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:359
+#: src/php/Admin/SupportModal.php:178
+#: src/php/Admin/WhatsNew.php:273
+msgid "Close"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:360
+msgid "Onboarding Steps"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:361
+msgid "Next"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:362
+msgid "Welcome to hCaptcha for WordPress"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:363
+msgid "The hCaptcha plugin supports 60+ WordPress plugins and themes. This short tour will highlight the key settings so you can get up and running quickly."
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:364
+msgid "Let's Go!"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:365
+msgid "The secret key is shown only once — save it safely."
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:366
+msgid "Watch a quick setup video"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:367
+msgid "Quick Setup Video"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:368
+msgid "Congrats — setup complete!"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:369
+msgid "You’ve completed the onboarding wizard. If hCaptcha helps you, please consider leaving a 5‑star review on WordPress.org — your support motivates us to build even more great features. Thank you!"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:370
+msgid "Rate hCaptcha on WordPress.org"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:393
+msgid "Bad value"
+msgstr ""
+
+#: src/php/Admin/OnboardingWizard.php:401
+msgid "Could not save the setup step."
+msgstr ""
+
+#: src/php/Admin/Privacy.php:79
+msgid "We use the hCaptcha service to protect forms on our website from spam and automated bots. hCaptcha provides a verification mechanism to distinguish between human users and bots."
+msgstr ""
+
+#: src/php/Admin/Privacy.php:84
+msgid "We use the hCaptcha security service (hereinafter \"hCaptcha\") on our website."
+msgstr ""
+
+#: src/php/Admin/Privacy.php:87
+msgid "This service is provided by Intuition Machines, Inc., a Delaware US Corporation (\"IMI\")."
+msgstr ""
+
+#: src/php/Admin/Privacy.php:90
+msgid "hCaptcha is used to check whether user actions on our online service (such as submitting a login or contact form) meet our security requirements."
+msgstr ""
+
+#: src/php/Admin/Privacy.php:93
+msgid "To do this, hCaptcha analyzes the behavior of the website or mobile app visitor based on various characteristics."
+msgstr ""
+
+#: src/php/Admin/Privacy.php:96
+msgid "This analysis starts automatically as soon as the website or mobile app visitor enters a part of the website or app with hCaptcha enabled."
+msgstr ""
+
+#: src/php/Admin/Privacy.php:99
+msgid "For the analysis, hCaptcha evaluates various information (e.g. IP address, how long the visitor has been on the website or app, or mouse movements made by the user)."
+msgstr ""
+
+#: src/php/Admin/Privacy.php:102
+msgid "The data collected during the analysis will be forwarded to IMI."
+msgstr ""
+
+#: src/php/Admin/Privacy.php:105
+msgid "hCaptcha analysis in the \"invisible mode\" may take place completely in the background."
+msgstr ""
+
+#: src/php/Admin/Privacy.php:108
+msgid "Website or app visitors are not advised that such an analysis is taking place if the user is not shown a challenge."
+msgstr ""
+
+#: src/php/Admin/Privacy.php:111
+msgid "Data processing is based on Art. 6(1)(b) of the GDPR: the processing of personal data is necessary for the performance of a contract to which the website visitor is party (for example, the website terms)"
+msgstr ""
+
+#: src/php/Admin/Privacy.php:114
+msgid "or in order to take steps at the request of the website visitor prior to entering into a contract."
+msgstr ""
+
+#: src/php/Admin/Privacy.php:117
+msgid "Our online service (including our website, mobile apps, and any other apps or other forms of access offered by us) needs to ensure that it is interacting with a human, not a bot,"
+msgstr ""
+
+#: src/php/Admin/Privacy.php:120
+msgid "and that activities performed by the user are not related to fraud or abuse."
+msgstr ""
+
+#: src/php/Admin/Privacy.php:123
+msgid "In addition, processing may also be based on Art. 6(1)(f) of the GDPR: our online service has a legitimate interest in protecting the service from abusive automated crawling, spam,"
+msgstr ""
+
+#: src/php/Admin/Privacy.php:126
+msgid "and other forms of abuse that can harm our service or other users of our service."
+msgstr ""
+
+#: src/php/Admin/Privacy.php:129
+msgid "IMI acts as a \"data processor\" acting on behalf of its customers as defined under the GDPR, and a \"service provider\" for the purposes of the California Consumer Privacy Act (CCPA)."
+msgstr ""
+
+#. translators: 1: privacy link, 2: terms link.
+#: src/php/Admin/Privacy.php:134
+#, php-format
+msgid "For more information about hCaptcha’s privacy policy and terms of use, please visit the following links: %1$s and %2$s."
+msgstr ""
+
+#: src/php/Admin/Privacy.php:145
+msgid "The optional Statistics setting is off by default. Enabling it sends the visitor IP of the current request (X-Forwarded-For), the full site URL with /plugin-stats appended, and plugin configuration to hCaptcha at https://a.hcaptcha.com/api/event to help prioritize plugin development. Configuration includes the plugin version, license type, active integrations and their enabled forms, multisite status, and site/secret key presence flags, without key values. Reports are sent when Statistics is turned on and on initialization after plugin updates. The IP belongs to the request triggering the report, which may be an administrator or cron request; if no public IP is available, 127.0.0.1 is sent as a fallback. The recipient also receives ordinary network metadata, such as the server IP. Collect Anonymously, Collect IP, and Collect User Agent affect only local event storage, not these reports. Custom code can force or filter sends even with Statistics off."
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:131
+msgid "Help"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:176
+msgid "Close support dialog"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:184
+msgid "Need help with hCaptcha?"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:191
+msgid "Request type"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:197
+msgid "Summary / title"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:205
+msgid "Affected area / integration"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:214
+#: src/php/Admin/SupportModal.php:463
+msgid "Steps to reproduce"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:215
+#: src/php/Admin/SupportModal.php:464
+msgid "Expected behavior"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:216
+#: src/php/Admin/SupportModal.php:465
+msgid "Actual behavior"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:222
+#: src/php/Admin/SupportModal.php:469
+msgid "Problem / use case"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:223
+#: src/php/Admin/SupportModal.php:470
+msgid "Proposed solution"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:224
+#: src/php/Admin/SupportModal.php:471
+msgid "Alternative considered / notes"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:230
+msgid "What are you trying to configure?"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:231
+msgid "What did you already try?"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:237
+#: src/php/Settings/General.php:975
+msgid "Details"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:243
+#: src/php/Admin/SupportModal.php:467
+msgid "Diagnostic information"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:245
+msgid "No information is sent automatically. Please review the report before posting. Secret keys, tokens, cookies, and personal data are never included."
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:249
+msgid "Add system information to the report"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:256
+msgid "Generated report"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:264
+msgid "Choosing GitHub or WordPress.org copies the report. In the new tab, press Ctrl+V (Cmd+V on Mac) to paste it into the description."
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:269
+msgid "Continue on GitHub"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:272
+#: src/php/Admin/SupportModal.php:288
+msgid "Recommended"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:274
+msgid "Show GitHub recommendation details"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:279
+msgid "Best for bugs, reproducible issues, integration problems, and feature requests. It helps us track fixes and link them to releases."
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:285
+msgid "Continue on WordPress.org"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:290
+msgid "Show WordPress.org recommendation details"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:295
+msgid "Best for general setup questions and public community support."
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:298
+msgid "Enter a topic title and paste the report into the description."
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:349
+msgid "Report a bug"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:350
+msgid "Request a feature"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:351
+msgid "Ask a setup question"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:378
+#: src/php/Helpers/Playground.php:1137
+#: src/php/Settings/Integrations.php:479
+#: src/php/Settings/Integrations.php:486
+msgid "Login"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:379
+msgid "Registration"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:380
+#: src/php/Helpers/Playground.php:1145
+msgid "Comments"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:381
+#: src/php/Helpers/Playground.php:1241
+msgid "WooCommerce"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:382
+#: src/php/Admin/WhatsNew.php:661
+msgid "WooCommerce PayPal Payments"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:383
+#: src/php/Helpers/Playground.php:1272
+msgid "WPForms"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:384
+msgid "Gravity Forms"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:385
+msgid "Elementor"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:386
+#: src/php/Helpers/Playground.php:1161
+msgid "Contact Form 7"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:387
+msgid "Forminator"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:388
+msgid "Fluent Forms"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:389
+msgid "Formidable Forms"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:390
+msgid "Kadence Forms"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:391
+#: src/php/Settings/Advanced.php:160
+msgid "Other"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:452
+msgid "Report copied to clipboard."
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:453
+msgid "Cannot copy the report automatically. Please copy it from the report field."
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:454
+msgid "Press Ctrl+V (Cmd+V on Mac) to paste the full report here."
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:455
+msgid "Open GitHub"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:456
+msgid "Open WordPress.org"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:457
+msgid "Please enter a summary before continuing."
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:458
+msgid "Report copied. Your browser blocked the new tab."
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:459
+msgid "Not provided"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:461
+msgid "Summary"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:462
+msgid "Affected area"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:466
+msgid "Additional details"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:468
+msgid "Feature request"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:472
+msgid "Question"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:473
+msgid "What I am trying to configure"
+msgstr ""
+
+#: src/php/Admin/SupportModal.php:474
+msgid "What I already tried"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:218
+msgid "The requested version is not available."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:244
+msgid "See the new features!"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:282
+msgid "What's New in hCaptcha"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:314
+msgid "Select What's New version"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:347
+#: src/php/Admin/WhatsNew.php:374
+#: src/php/Admin/WhatsNew.php:417
+#: src/php/Admin/WhatsNew.php:466
+#: src/php/Admin/WhatsNew.php:498
+#: src/php/Admin/WhatsNew.php:533
+#: src/php/Admin/WhatsNew.php:553
+#: src/php/Admin/WhatsNew.php:587
+#: src/php/Admin/WhatsNew.php:620
+#: src/php/Admin/WhatsNew.php:640
+#: src/php/Admin/WhatsNew.php:660
+#: src/php/Admin/WhatsNew.php:694
+#: src/php/Admin/WhatsNew.php:723
+#: src/php/Admin/WhatsNew.php:756
+#: src/php/Admin/WhatsNew.php:789
+#: src/php/Admin/WhatsNew.php:822
+#: src/php/Admin/WhatsNew.php:855
+msgid "New Feature"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:348
+msgid "Site Content Protection"
+msgstr ""
+
+#. translators: 1: Pro link.
+#: src/php/Admin/WhatsNew.php:353
+#, php-format
+msgid "Protect selected site URLs from bots with hCaptcha. Works best with %1$s 99.9%% passive mode."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:360
+msgid "Set up protected URLs to prevent these pages from being accessed by bots."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:364
+#: src/php/Settings/General.php:694
+msgid "Protect Content"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:375
+msgid "Friction-Free “No CAPTCHA” & 99.9% Passive Modes"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:418
+msgid "Honeypot and Minimum Submit Time"
+msgstr ""
+
+#. translators: 1: Pro link.
+#: src/php/Admin/WhatsNew.php:423
+#, php-format
+msgid "Added a hidden %1$s field for bot detection before processing hCaptcha."
+msgstr ""
+
+#. translators: 1: Pro link.
+#: src/php/Admin/WhatsNew.php:432
+#, php-format
+msgid "Added minimum form %1$s for bot detection before processing hCaptcha."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:439
+msgid "Currently supported for WordPress Core, Protect Content feature, and all integrations having more than 100,000 installs: Avada theme, Blocksy, Brevo, CoBlocks, Contact Form 7, Divi Builder, Divi theme, Download Manager, Elementor, Essential Addons for Elementor, Essential Blocks, Extra theme, Fluent Forms, Formidable Forms, Forminator, GiveWP Form, Gravity Forms, Jetpack, Kadence, MailPoet, Mailchimp, Ninja Forms, Otter, Password Protected, Protect Content feature, Spectra, Ultimate Addons for Elementor, WPForms, WooCommerce, and Wordfence."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:467
+msgid "Onboarding Wizard"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:470
+msgid "Added an onboarding wizard for new users."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:471
+msgid "You can restart it anytime from the plugin-generated onboarding link."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:475
+msgid "Restart wizard"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:499
+msgid "AI-Ready Security Actions"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:502
+msgid "hCaptcha for WordPress now exposes selected security capabilities via the WordPress Abilities API — a machine-readable interface designed for automation tools and AI agents."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:503
+msgid "This enables programmatic threat monitoring and response workflows without relying on custom REST endpoints or UI automation."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:504
+msgid "Two initial abilities are included:"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:505
+msgid "Threat snapshot (aggregated metrics and top offenders)"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:506
+msgid "Privacy-safe blocking based on hashed offender identifiers"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:534
+msgid "Country Access Control"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:537
+msgid "You can now control where hCaptcha protection applies using country-level allowlist and denylist rules."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:538
+msgid "Allowlisted countries can bypass hCaptcha, while denylisted countries can be blocked from submitting protected forms."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:539
+msgid "Use this to tailor protection by region and reduce abuse from unwanted traffic sources."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:543
+msgid "Open general settings"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:557
+msgid "You can now export and import hCaptcha settings directly from the admin Tools page for easier backup and migration."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:558
+msgid "The same workflow is available in WP-CLI via the <code>wp hcaptcha export</code> and <code>wp hcaptcha import</code> commands."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:559
+msgid "Automation tools and AI agents can also export and import settings using the WordPress Abilities API."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:591
+msgid "Switching from reCAPTCHA or Turnstile? The new Migration Wizard makes it effortless."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:592
+msgid "It automatically scans your site for existing CAPTCHA plugins, detects the surfaces they protect, and enables hCaptcha on those surfaces with a single click."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:593
+msgid "Find the Migration Wizard on the Tools page and migrate in seconds."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:597
+msgid "Open Migration Wizard"
+msgstr "마이그레이션 마법사 열기"
+
+#: src/php/Admin/WhatsNew.php:624
+msgid "hCaptcha now includes a dedicated setting for choosing which IP headers your site should use when it runs behind a proxy, CDN, or load balancer."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:625
+msgid "By default, hCaptcha continues to use REMOTE_ADDR. When Cloudflare is detected, the settings page can suggest CF-Connecting-IP for sites that use Cloudflare proxying."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:626
+msgid "If you already customized IP headers with the hcap_trusted_address_headers filter, your configuration is migrated automatically during upgrade."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:630
+msgid "Open Access Control"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:641
+msgid "Trash for Forms and Events"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:644
+msgid "Forms and Events statistics now include Trash, giving admins more flexibility when cleaning up old records."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:645
+msgid "Deleted items can be restored or permanently deleted, and Trash is cleaned up automatically after 30 days."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:646
+msgid "Existing statistics tables are updated during upgrade."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:650
+msgid "Open statistics"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:664
+msgid "hCaptcha now supports WooCommerce PayPal Payments express checkout flows on product, cart, mini-cart, and checkout pages."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:665
+msgid "The integration works with PayPal order creation, so express checkout can use hCaptcha while keeping the buyer flow familiar."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:669
+msgid "Open integrations"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:695
+msgid "Events Dashboard"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:698
+msgid "The Events page now includes a dashboard for the selected reporting period."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:699
+msgid "Switch from the chart to review total events, succeeded and failed rates, risk level, top forms, top errors, peak activity, and risk factors."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:700
+msgid "Your Chart or Dashboard view preference is remembered in this browser."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:704
+msgid "Open Events"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:724
+msgid "WordPress Command Palette"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:727
+msgid "hCaptcha settings are now searchable from the WordPress Command Palette."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:728
+msgid "Press Ctrl+K or Command+K on the hCaptcha settings page and search for hCaptcha for WP or a setting name to jump directly to the right option."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:729
+msgid "The shortcut opens the matching settings page and highlights the selected option for faster setup."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:733
+msgid "Open Settings"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:757
+#: src/php/Settings/General.php:634
+#: src/php/Settings/General.php:1088
+msgid "Advanced Theme Editor"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:760
+msgid "Create a custom hCaptcha theme visually from the General settings page—no manual JSON editing required."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:761
+msgid "Fine-tune the palette and individual component colors while live previews show how both the widget and challenge will look."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:762
+msgid "Need complete control? Switch to the JSON view to edit, validate, and format the full configuration directly."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:766
+msgid "Open Theme Editor"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:790
+msgid "Smarter Anti-Spam Checks"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:793
+msgid "hCaptcha now uses submitted form data for anti-spam checks in 10 popular integrations, including WordPress Core, WooCommerce, Divi, bbPress, and GiveWP."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:794
+msgid "Fields identified as passwords, verification tokens, or payment details are excluded before anti-spam processing."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:795
+msgid "Enable Anti-Spam Check to use these checks."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:799
+msgid "Open Anti-Spam Settings"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:826
+msgid "Protect Content now keeps selected posts and pages out of WordPress REST responses, collections, and search until the visitor passes hCaptcha."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:827
+msgid "When the corresponding integrations are enabled, native REST comments require hCaptcha and REST post-password attempts are blocked."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:828
+msgid "In our October 2026 review of the 10 most-installed WordPress.org plugins tagged captcha, none offered all three protections."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:856
+msgid "hCaptcha for Elementor Atomic Forms"
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:859
+msgid "Add the hCaptcha element from the Atomic Form widgets and see its preview directly in the Elementor editor."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:860
+msgid "Enable Form and Atomic Form in the Elementor Pro integration, then add hCaptcha to each form you want to protect."
+msgstr ""
+
+#: src/php/Admin/WhatsNew.php:864
+msgid "Open Integrations"
+msgstr ""
+
+#: src/php/Affiliates/Register.php:172
+msgid "ERROR"
+msgstr ""
+
+#: src/php/AntiSpam/DisposableEmail.php:308
+msgid "Disposable email blocklist could not be downloaded. The feature will activate once the list is available."
+msgstr ""
+
+#: src/php/AutoVerify/AutoVerify.php:216
+msgid "The form was submitted successfully."
+msgstr ""
+
+#: src/php/AutoVerify/AutoVerify.php:217
+msgid "Submitting the form..."
+msgstr ""
+
+#: src/php/AutoVerify/AutoVerify.php:218
+msgid "The form could not be submitted. Please try again."
+msgstr ""
+
+#: src/php/AutoVerify/AutoVerify.php:219
+msgid "Could not confirm whether the form was submitted. Check before trying again."
+msgstr ""
+
+#: src/php/CF7/Admin.php:429
+msgid "Live Form"
+msgstr ""
+
+#: src/php/CF7/Admin.php:214
+msgid "hCaptcha field"
+msgstr ""
+
+#: src/php/CF7/Admin.php:215
+msgid "hCaptcha field form-tag generator"
+msgstr ""
+
+#: src/php/CF7/Admin.php:216
+msgid "Generate a form-tag for a hCaptcha field."
+msgstr ""
+
+#: src/php/CF7/Admin.php:379
+msgid "You do not have permission to update the form."
+msgstr ""
+
+#: src/php/CLI/Commands.php:183
+#: src/php/Settings/Tools.php:229
+msgid "hCaptcha settings were successfully imported."
+msgstr ""
+
+#: src/php/CustomerReviews/Base.php:107
+msgid "Try again"
+msgstr ""
+
+#: src/php/DownloadManager/DownloadManager.php:247
+#: src/php/EssentialAddons/LostPassword.php:75
+#: src/php/MailPoet/Form.php:262
+#: src/php/MailPoet/Form.php:279
+#: src/php/MailPoet/Form.php:294
+msgid "hCaptcha error"
+msgstr ""
+
+#. translators: 1: hCaptcha link.
+#: src/php/ElementorPro/HCaptchaHandler.php:289
+#, php-format
+msgid "%1$s is a free service that protects user privacy. It does not retain or sell personal data, whilst providing excellent protection against bots and abuse."
+msgstr ""
+
+#: src/php/ElementorPro/HCaptchaHandler.php:372
+msgid "To use hCaptcha, you need to add the Site and Secret keys."
+msgstr ""
+
+#: src/php/GravityForms/Field.php:163
+msgid "Adds a hCaptcha field to your form to help protect your website from spam and bot abuse."
+msgstr ""
+
+#: src/php/GravityForms/Field.php:168
+msgid "hCaptcha settings must be modified on the hCaptcha plugin General settings page."
+msgstr ""
+
+#: src/php/GravityForms/Field.php:346
+msgid "Only one hCaptcha field can be added to the form."
+msgstr ""
+
+#: src/php/GravityForms/Field.php:347
+#: src/php/MigrationWizard/MigrationWizard.php:758
+#: src/php/NF/NF.php:447
+#: src/php/Settings/General.php:988
+#: src/php/Settings/Integrations.php:1209
+#: src/php/Settings/SystemInfo.php:94
+msgid "OK"
+msgstr "확인"
+
+#: src/php/Helpers/API.php:209
+#: src/php/includes/request.php:281
+#: src/php/Maintenance/Login.php:137
+msgid "hCaptcha error:"
+msgid_plural "hCaptcha errors:"
+msgstr[0] ""
+
+#: src/php/Helpers/CloudflareDetector.php:49
+msgid "REMOTE_ADDR is within Cloudflare IP ranges."
+msgstr ""
+
+#: src/php/Helpers/CloudflareDetector.php:62
+msgid "/cdn-cgi/trace returned a Cloudflare trace response."
+msgstr ""
+
+#: src/php/Helpers/CloudflareDetector.php:76
+msgid "The site hostname resolves to Cloudflare IP ranges."
+msgstr ""
+
+#: src/php/Helpers/CloudflareDetector.php:88
+msgid "Cloudflare headers are present, but REMOTE_ADDR is not a Cloudflare IP. The server may restore the real visitor IP before PHP, or the headers may be spoofed."
+msgstr ""
+
+#: src/php/Helpers/CloudflareDetector.php:98
+msgid "Cloudflare was not detected for this request or hostname."
+msgstr ""
+
+#: src/php/Helpers/CloudflareDetector.php:113
+msgid "Cloudflare appears to be proxying this request. Select CF-Connecting-IP and save settings so hCaptcha can use the visitor IP address."
+msgstr ""
+
+#: src/php/Helpers/CloudflareDetector.php:115
+msgid "Cloudflare appears to be enabled for this site. If Cloudflare proxies traffic to WordPress, select CF-Connecting-IP and save settings."
+msgstr ""
+
+#: src/php/Helpers/CloudflareDetector.php:117
+msgid "Cloudflare headers are present, but the request was not verified as coming from Cloudflare. Do not enable CF-Connecting-IP unless direct access to the origin is blocked."
+msgstr ""
+
+#: src/php/Helpers/CloudflareDetector.php:119
+msgid "Cloudflare was not detected. Leave Trusted IP Headers empty unless another trusted proxy or CDN overwrites these headers."
+msgstr ""
+
+#: src/php/Helpers/FormSubmitTime.php:136
+msgid "Preparing the form. Please wait."
+msgstr ""
+
+#: src/php/Helpers/FormSubmitTime.php:137
+#: src/php/Helpers/FormSubmitTime.php:316
+msgid "Unable to prepare the form. Please check your connection and try submitting again."
+msgstr ""
+
+#: src/php/Helpers/FormSubmitTime.php:432
+msgid "Signature mismatch."
+msgstr ""
+
+#: src/php/Helpers/FormSubmitTime.php:439
+msgid "Decode error."
+msgstr ""
+
+#: src/php/Helpers/FormSubmitTime.php:460
+#: src/php/Helpers/FormSubmitTime.php:610
+msgid "Invalid payload."
+msgstr ""
+
+#: src/php/Helpers/FormSubmitTime.php:504
+#: src/php/Helpers/FormSubmitTime.php:514
+msgid "Invalid form timing context."
+msgstr ""
+
+#: src/php/Helpers/FormSubmitTimeStore.php:254
+msgid "Too many outstanding form timing tokens."
+msgstr ""
+
+#: src/php/Helpers/FormSubmitTimeStore.php:611
+msgid "Form timing token storage is unavailable."
+msgstr ""
+
+#: src/php/Helpers/HCaptcha.php:460
+msgid "This site is protected by hCaptcha."
+msgstr ""
+
+#. translators: 1: hCaptcha privacy policy link, 2: hCaptcha terms of service link.
+#: src/php/Helpers/HCaptcha.php:468
+#, php-format
+msgid "Its %1$s and %2$s apply."
+msgstr ""
+
+#: src/php/Helpers/HCaptcha.php:473
+msgid "Privacy Policy"
+msgstr ""
+
+#: src/php/Helpers/HCaptcha.php:476
+msgid "Terms of Service"
+msgstr ""
+
+#: src/php/Helpers/HCaptcha.php:821
+msgid "hCaptcha plugin is active"
+msgstr ""
+
+#. translators: 1: link to the General setting page
+#: src/php/Helpers/HCaptcha.php:825
+#, php-format
+msgid "When hCaptcha plugin is active and integration is on, hCaptcha settings must be modified on the %1$s."
+msgstr ""
+
+#: src/php/Helpers/HCaptcha.php:829
+msgid "General settings page"
+msgstr ""
+
+#: src/php/Helpers/Playground.php:1097
+msgid "hCaptcha Samples"
+msgstr ""
+
+#: src/php/Helpers/Playground.php:1114
+#: src/php/Settings/General.php:146
+msgid "General"
+msgstr "일반"
+
+#: src/php/Helpers/Playground.php:1122
+#: src/php/MigrationWizard/MigrationWizard.php:226
+#: src/php/Settings/Integrations.php:159
+msgid "Integrations"
+msgstr "연동"
+
+#: src/php/Helpers/Playground.php:1130
+msgid "WordPress Core"
+msgstr ""
+
+#: src/php/Helpers/Playground.php:1153
+msgid "Avada"
+msgstr ""
+
+#: src/php/Helpers/Playground.php:1169
+msgid "Divi"
+msgstr ""
+
+#: src/php/Helpers/Playground.php:1177
+msgid "Elementor Pro"
+msgstr ""
+
+#: src/php/Helpers/Playground.php:1185
+msgid "Essential Addons"
+msgstr ""
+
+#: src/php/Helpers/Playground.php:1193
+msgid "Extra"
+msgstr ""
+
+#: src/php/Helpers/Playground.php:1201
+msgid "Jetpack"
+msgstr ""
+
+#: src/php/Helpers/Playground.php:1209
+msgid "Mailchimp"
+msgstr ""
+
+#: src/php/Helpers/Playground.php:1217
+msgid "Maintenance"
+msgstr ""
+
+#: src/php/Helpers/Playground.php:1225
+msgid "Spectra"
+msgstr ""
+
+#: src/php/Helpers/Playground.php:1233
+msgid "Ultimate Addons"
+msgstr ""
+
+#: src/php/Helpers/Playground.php:1248
+msgid "Checkout"
+msgstr ""
+
+#: src/php/Helpers/Playground.php:1256
+msgid "Login/Register"
+msgstr ""
+
+#: src/php/Helpers/Playground.php:1264
+msgid "Order Tracking"
+msgstr ""
+
+#: src/php/Helpers/Utils.php:209
+msgid "and"
+msgstr ""
+
+#: src/php/Helpers/Utils.php:210
+msgid "or"
+msgstr ""
+
+#: src/php/includes/request.php:231
+msgid "Your secret key is missing."
+msgstr ""
+
+#: src/php/includes/request.php:232
+msgid "Your secret key is invalid or malformed."
+msgstr ""
+
+#: src/php/includes/request.php:233
+msgid "The response parameter (verification token) is missing."
+msgstr ""
+
+#: src/php/includes/request.php:234
+msgid "The response parameter (verification token) is invalid or malformed."
+msgstr ""
+
+#: src/php/includes/request.php:235
+msgid "The response parameter (verification token) is expired. (120s default)"
+msgstr ""
+
+#: src/php/includes/request.php:236
+msgid "The response parameter (verification token) was already verified once."
+msgstr ""
+
+#: src/php/includes/request.php:237
+msgid "The request is invalid or malformed."
+msgstr ""
+
+#: src/php/includes/request.php:238
+msgid "The remoteip parameter is missing."
+msgstr ""
+
+#: src/php/includes/request.php:239
+msgid "The remoteip parameter is not a valid IP address or blinded value."
+msgstr ""
+
+#: src/php/includes/request.php:240
+msgid "You have used a testing sitekey but have not used its matching secret."
+msgstr ""
+
+#: src/php/includes/request.php:241
+msgid "The sitekey is not registered with the provided secret."
+msgstr ""
+
+#: src/php/includes/request.php:243
+#: src/php/Settings/General.php:986
+msgid "Please complete the hCaptcha."
+msgstr ""
+
+#: src/php/includes/request.php:244
+msgid "The hCaptcha is invalid."
+msgstr ""
+
+#: src/php/includes/request.php:245
+msgid "Bad hCaptcha nonce!"
+msgstr ""
+
+#: src/php/includes/request.php:246
+msgid "Bad hCaptcha signature!"
+msgstr ""
+
+#: src/php/includes/request.php:247
+msgid "Site Key and Secret Key are required."
+msgstr ""
+
+#: src/php/includes/request.php:248
+msgid "Anti-spam check failed."
+msgstr ""
+
+#: src/php/includes/request.php:249
+msgid "FST object does not exist."
+msgstr ""
+
+#: src/php/includes/request.php:250
+msgid "Form submitted too quickly."
+msgstr ""
+
+#: src/php/includes/request.php:252
+msgid "Token expired."
+msgstr ""
+
+#: src/php/includes/request.php:253
+msgid "Too many requests (429). Please refresh the page and try again."
+msgstr ""
+
+#: src/php/includes/request.php:254
+msgid "Please use a permanent email address."
+msgstr ""
+
+#: src/php/includes/request.php:342
+msgid "Cannot communicate with hCaptcha server."
+msgstr ""
+
+#: src/php/includes/request.php:350
+msgid "Cannot decode hCaptcha server response."
+msgstr ""
+
+#: src/php/Kadence/AdvancedForm.php:172
+#: src/php/Kadence/Form.php:113
+msgid "hCaptcha Failed"
+msgstr ""
+
+#: src/php/MailPoet/Form.php:261
+msgid "Invalid request method."
+msgstr ""
+
+#: src/php/MailPoet/Form.php:278
+msgid "Invalid request."
+msgstr ""
+
+#: src/php/Main.php:684
+msgid "If you see this message, hCaptcha failed to load due to site errors."
+msgstr ""
+
+#: src/php/Main.php:686
+msgid "The hCaptcha loading is delayed until user interaction with the form."
+msgstr ""
+
+#: src/php/MetForm/Form.php:218
+msgid "Invalid MetForm form ID."
+msgstr ""
+
+#: src/php/MigrationWizard/Detectors/MailchimpProcaptchaDetector.php:81
+msgid "Disable the Prosopo integration after verifying hCaptcha on the Mailchimp form."
+msgstr "Mailchimp 양식에서 hCaptcha가 작동하는지 확인한 후 Prosopo 연동을 비활성화하세요."
+
+#: src/php/MigrationWizard/Detectors/TutorLMSDetector.php:93
+msgid "Disable Tutor LMS Pro reCAPTCHA for this form after verifying hCaptcha."
+msgstr "hCaptcha가 작동하는지 확인한 후 이 양식에서 Tutor LMS Pro reCAPTCHA를 비활성화하세요."
+
+#: src/php/MigrationWizard/Detectors/UltimateAddonsDetector.php:97
+msgid "Disable the Ultimate Addons reCAPTCHA field after verifying hCaptcha on the registration form."
+msgstr "회원가입 양식에서 hCaptcha가 작동하는지 확인한 후 Ultimate Addons reCAPTCHA 필드를 비활성화하세요."
+
+#: src/php/MigrationWizard/Detectors/WordfenceDetector.php:91
+msgid "Wordfence reCAPTCHA is enabled with keys configured."
+msgstr "Wordfence reCAPTCHA가 활성화되어 있고 키가 설정되어 있습니다."
+
+#: src/php/MigrationWizard/Detectors/WordfenceDetector.php:92
+msgid "Wordfence reCAPTCHA keys are configured but CAPTCHA may not be enabled."
+msgstr "Wordfence reCAPTCHA 키가 설정되어 있지만 CAPTCHA가 비활성화되어 있을 수 있습니다."
+
+#: src/php/MigrationWizard/Detectors/WordfenceDetector.php:93
+msgid "Applying this migration enables the Login Form option for WP Core and Wordfence in hCaptcha Integrations."
+msgstr "이 마이그레이션을 적용하면 hCaptcha 연동에서 WP Core 및 Wordfence의 로그인 양식 옵션이 활성화됩니다."
+
+#: src/php/MigrationWizard/MigrationWizard.php:151
+msgid "reCAPTCHA, Cloudflare Turnstile, MTCaptcha, Really Simple CAPTCHA, or Prosopo Procaptcha"
+msgstr "reCAPTCHA, Cloudflare Turnstile, MTCaptcha, Really Simple CAPTCHA 또는 Prosopo Procaptcha"
+
+#: src/php/MigrationWizard/MigrationWizard.php:162
+msgid "Automatic setup could not finish. Review the scan results and complete the migration manually."
+msgstr "자동 설정을 완료하지 못했습니다. 검색 결과를 검토하고 수동으로 마이그레이션을 완료하세요."
+
+#. translators: %s: list of CAPTCHA providers.
+#: src/php/MigrationWizard/MigrationWizard.php:179
+#, php-format
+msgid "This wizard will scan your site for existing %s protection and help you migrate supported surfaces to hCaptcha."
+msgstr "이 마법사는 사이트에서 기존 %s 보호 기능을 검색하고 지원되는 항목을 hCaptcha로 이전하도록 도와줍니다."
+
+#: src/php/MigrationWizard/MigrationWizard.php:185
+msgid "We will detect active CAPTCHA plugins and their settings."
+msgstr "활성화된 CAPTCHA 플러그인과 설정을 찾습니다."
+
+#: src/php/MigrationWizard/MigrationWizard.php:186
+msgid "We will identify which surfaces can be protected by hCaptcha."
+msgstr "hCaptcha로 보호할 수 있는 항목을 찾습니다."
+
+#: src/php/MigrationWizard/MigrationWizard.php:187
+msgid "Your existing CAPTCHA settings will remain unchanged until you confirm."
+msgstr "확인하기 전까지 기존 CAPTCHA 설정은 변경되지 않습니다."
+
+#: src/php/MigrationWizard/MigrationWizard.php:191
+msgid "Scan Site"
+msgstr "사이트 검색"
+
+#: src/php/MigrationWizard/MigrationWizard.php:200
+msgid "Scanning..."
+msgstr "검색 중..."
+
+#: src/php/MigrationWizard/MigrationWizard.php:201
+msgid "Checking your site for existing CAPTCHA configurations..."
+msgstr "사이트에서 기존 CAPTCHA 설정을 확인하는 중..."
+
+#: src/php/MigrationWizard/MigrationWizard.php:209
+msgid "Scan Results"
+msgstr "검색 결과"
+
+#. translators: %s: list of CAPTCHA providers.
+#: src/php/MigrationWizard/MigrationWizard.php:215
+#, php-format
+msgid "No existing %s configuration was detected on your site."
+msgstr "사이트에서 기존 %s 설정을 찾을 수 없습니다."
+
+#. translators: %s: link to the integrations' page.
+#: src/php/MigrationWizard/MigrationWizard.php:225
+#, php-format
+msgid "You can manually configure hCaptcha integrations on the %s page."
+msgstr "%s 페이지에서 hCaptcha 연동을 수동으로 설정할 수 있습니다."
+
+#: src/php/MigrationWizard/MigrationWizard.php:238
+msgid "Ready to Migrate"
+msgstr "마이그레이션 준비 완료"
+
+#: src/php/MigrationWizard/MigrationWizard.php:239
+msgid "These surfaces can be migrated to hCaptcha."
+msgstr "다음 항목을 hCaptcha로 이전할 수 있습니다."
+
+#: src/php/MigrationWizard/MigrationWizard.php:244
+msgid "Select all surfaces"
+msgstr "모든 항목 선택"
+
+#: src/php/MigrationWizard/MigrationWizard.php:247
+#: src/php/MigrationWizard/MigrationWizard.php:265
+msgid "Surface"
+msgstr "항목"
+
+#: src/php/MigrationWizard/MigrationWizard.php:248
+#: src/php/MigrationWizard/MigrationWizard.php:266
+msgid "Provider"
+msgstr "제공업체"
+
+#: src/php/MigrationWizard/MigrationWizard.php:250
+msgid "Confidence"
+msgstr "신뢰도"
+
+#: src/php/MigrationWizard/MigrationWizard.php:251
+#: src/php/MigrationWizard/MigrationWizard.php:268
+msgid "Notes"
+msgstr "참고 사항"
+
+#: src/php/MigrationWizard/MigrationWizard.php:260
+msgid "Cannot Migrate Automatically"
+msgstr "자동 마이그레이션 불가"
+
+#: src/php/MigrationWizard/MigrationWizard.php:261
+msgid "These surfaces were detected but cannot be migrated automatically."
+msgstr "다음 항목은 검색되었지만 자동으로 이전할 수 없습니다."
+
+#. translators: %s: link to settings page.
+#: src/php/MigrationWizard/MigrationWizard.php:282
+#, php-format
+msgid "hCaptcha site key and secret key are required before migration. Please configure them on the %s page first."
+msgstr "마이그레이션에는 hCaptcha 사이트 키와 비밀 키가 필요합니다. 먼저 %s 페이지에서 키를 설정하세요."
+
+#: src/php/MigrationWizard/MigrationWizard.php:283
+msgid "General settings"
+msgstr "일반 설정"
+
+#: src/php/MigrationWizard/MigrationWizard.php:295
+msgid "Apply Migration"
+msgstr "마이그레이션 적용"
+
+#: src/php/MigrationWizard/MigrationWizard.php:298
+msgid "Rescan"
+msgstr "다시 검색"
+
+#: src/php/MigrationWizard/MigrationWizard.php:308
+msgid "Applying Migration..."
+msgstr "마이그레이션 적용 중..."
+
+#: src/php/MigrationWizard/MigrationWizard.php:309
+msgid "Enabling hCaptcha on selected surfaces..."
+msgstr "선택한 항목에 hCaptcha를 활성화하는 중..."
+
+#: src/php/MigrationWizard/MigrationWizard.php:317
+msgid "Migration Complete"
+msgstr "마이그레이션 완료"
+
+#: src/php/MigrationWizard/MigrationWizard.php:321
+msgid "Post-Migration Checklist"
+msgstr "마이그레이션 후 확인 사항"
+
+#: src/php/MigrationWizard/MigrationWizard.php:323
+msgid "Test your login form."
+msgstr "로그인 양식을 테스트하세요."
+
+#: src/php/MigrationWizard/MigrationWizard.php:324
+msgid "Test your registration form."
+msgstr "회원 가입 양식을 테스트하세요."
+
+#: src/php/MigrationWizard/MigrationWizard.php:325
+msgid "Test your checkout page (if using WooCommerce)."
+msgstr "WooCommerce 사용 시 결제 페이지를 테스트하세요."
+
+#: src/php/MigrationWizard/MigrationWizard.php:326
+msgid "Test your key contact forms."
+msgstr "주요 문의 양식을 테스트하세요."
+
+#: src/php/MigrationWizard/MigrationWizard.php:327
+msgid "Disable the old CAPTCHA in its plugin settings after verification."
+msgstr "확인 후 기존 플러그인 설정에서 이전 CAPTCHA를 비활성화하세요."
+
+#: src/php/MigrationWizard/MigrationWizard.php:332
+msgid "Your old CAPTCHA protection is still active. Running two CAPTCHA providers on the same page may cause conflicts or prevent form submissions. Please disable the old provider."
+msgstr "기존 CAPTCHA 보호 기능이 아직 활성화되어 있습니다. 한 페이지에서 두 CAPTCHA 제공업체를 사용하면 충돌이 발생하거나 양식을 제출하지 못할 수 있습니다. 기존 제공업체를 비활성화하세요."
+
+#: src/php/MigrationWizard/MigrationWizard.php:337
+msgid "View Integrations"
+msgstr "연동 보기"
+
+#: src/php/MigrationWizard/MigrationWizard.php:353
+#: src/php/MigrationWizard/MigrationWizard.php:397
+msgid "Security check failed."
+msgstr "보안 확인에 실패했습니다."
+
+#: src/php/MigrationWizard/MigrationWizard.php:357
+#: src/php/MigrationWizard/MigrationWizard.php:401
+msgid "Insufficient permissions."
+msgstr "권한이 부족합니다."
+
+#. translators: %d: number of enabled surfaces.
+#: src/php/MigrationWizard/MigrationWizard.php:426
+#, php-format
+msgid "Successfully enabled hCaptcha on %d surface."
+msgid_plural "Successfully enabled hCaptcha on %d surfaces."
+msgstr[0] "항목 %d개에 hCaptcha를 활성화했습니다."
+
+#: src/php/MigrationWizard/MigrationWizard.php:447
+#: src/php/MigrationWizard/MigrationWizard.php:472
+msgid "No surfaces selected."
+msgstr "선택한 항목이 없습니다."
+
+#: src/php/MigrationWizard/MigrationWizard.php:478
+msgid "Invalid surfaces data."
+msgstr "항목 데이터가 올바르지 않습니다."
+
+#: src/php/MigrationWizard/MigrationWizard.php:506
+msgid "Rescan your site before applying this migration."
+msgstr "이 마이그레이션을 적용하기 전에 사이트를 다시 검색하세요."
+
+#: src/php/MigrationWizard/MigrationWizard.php:548
+msgid "hCaptcha keys are not configured."
+msgstr "hCaptcha 키가 설정되지 않았습니다."
+
+#: src/php/MigrationWizard/MigrationWizard.php:754
+msgid "An error occurred during scanning. Please try again."
+msgstr "검색 중 오류가 발생했습니다. 다시 시도하세요."
+
+#: src/php/MigrationWizard/MigrationWizard.php:755
+msgid "Some checks failed or reached the limit of 5,000 recent posts. Review these integrations manually."
+msgstr "일부 검사가 실패했거나 최근 게시물 5,000개 제한에 도달했습니다. 해당 연동을 수동으로 검토하세요."
+
+#: src/php/MigrationWizard/MigrationWizard.php:756
+msgid "An error occurred while applying migration. Please try again."
+msgstr "마이그레이션 적용 중 오류가 발생했습니다. 다시 시도하세요."
+
+#: src/php/MigrationWizard/MigrationWizard.php:757
+msgid "Please select at least one surface to migrate."
+msgstr "이전할 항목을 하나 이상 선택하세요."
+
+#: src/php/MigrationWizard/MigrationWizard.php:759
+msgid "Already enabled in hCaptcha."
+msgstr "hCaptcha에서 이미 활성화되어 있습니다."
+
+#: src/php/MigrationWizard/MigrationWizard.php:760
+msgid "reCAPTCHA"
+msgstr ""
+
+#: src/php/MigrationWizard/MigrationWizard.php:761
+msgid "Turnstile"
+msgstr ""
+
+#: src/php/MigrationWizard/MigrationWizard.php:762
+msgid "MTCaptcha"
+msgstr ""
+
+#: src/php/MigrationWizard/MigrationWizard.php:763
+msgid "Really Simple CAPTCHA"
+msgstr ""
+
+#: src/php/MigrationWizard/MigrationWizard.php:764
+msgid "Prosopo Procaptcha"
+msgstr ""
+
+#: src/php/MigrationWizard/MigrationWizard.php:765
+msgid "High"
+msgstr "높음"
+
+#: src/php/MigrationWizard/MigrationWizard.php:766
+msgid "Medium"
+msgstr "보통"
+
+#: src/php/MigrationWizard/MigrationWizard.php:767
+msgid "Low"
+msgstr "낮음"
+
+#: src/php/MigrationWizard/MigrationWizard.php:768
+msgid "Enabled successfully"
+msgstr "활성화 완료"
+
+#: src/php/MigrationWizard/MigrationWizard.php:769
+msgid "Failed to enable"
+msgstr "활성화 실패"
+
+#: src/php/NF/NF.php:446
+msgid "Only one hCaptcha field allowed."
+msgstr ""
+
+#: src/php/ProtectContent/ProtectContent.php:872
+msgid "Complete the content protection challenge before accessing this resource."
+msgstr ""
+
+#: src/php/ProtectContent/ProtectContent.php:1075
+msgid "Your browser session could not be established. Please try again."
+msgstr ""
+
+#: src/php/ProtectContent/ProtectContent.php:1544
+msgid "Verifying you are human. This may take a few seconds."
+msgstr ""
+
+#. translators: 1: Site link.
+#: src/php/ProtectContent/ProtectContent.php:1572
+#, php-format
+msgid "%1$s needs to review the security of your connection before proceeding."
+msgstr ""
+
+#: src/php/ProtectContent/ProtectContent.php:1585
+msgid "The hCaptcha plugin"
+msgstr ""
+
+#. translators: 1: hCaptcha link.
+#: src/php/ProtectContent/ProtectContent.php:1594
+#, php-format
+msgid "Privacy and security by %1$s"
+msgstr ""
+
+#: src/php/Quform/Quform.php:266
+msgid "Please enable JavaScript to submit this form."
+msgstr ""
+
+#: src/php/Settings/Abstracts/SettingsBase.php:613
+msgid "You are not allowed to access this page."
+msgstr ""
+
+#: src/php/Settings/Abstracts/SettingsBase.php:1107
+msgid "Remove the saved key"
+msgstr ""
+
+#: src/php/Settings/Abstracts/SettingsBase.php:1767
+#: src/php/Settings/SettingsTransfer.php:171
+msgid "Failed to save settings."
+msgstr ""
+
+#: src/php/Settings/Advanced.php:79
+msgid "Advanced"
+msgstr ""
+
+#: src/php/Settings/Advanced.php:158
+#: src/php/Settings/General.php:629
+msgid "Enterprise"
+msgstr ""
+
+#: src/php/Settings/Advanced.php:159
+msgid "Content"
+msgstr ""
+
+#: src/php/Settings/Advanced.php:161
+#: src/php/Settings/General.php:756
+msgid "Statistics"
+msgstr ""
+
+#: src/php/Settings/Advanced.php:176
+msgid "hCaptcha Enterprise Required"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:87
+msgid "Anti-Spam"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:132
+msgid "Token and Honeypot"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:136
+msgid "Set Minimum Time"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:138
+#: src/php/Settings/AntiSpamPage.php:146
+msgid "Set a minimum amount of time a user must spend on a form before submitting."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:141
+msgid "Minimum Time to Submit the Form, sec"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:152
+msgid "Enable Honeypot Field"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:154
+msgid "Add a honeypot field to submitted forms for early bot prevention."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:157
+msgid "Anti-Spam Check"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:161
+msgid "Enable Anti-Spam Check"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:163
+msgid "Enable anti-spam check of submitted forms."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:166
+msgid "Anti-Spam Provider"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:170
+msgid "Select anti-spam provider."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:173
+msgid "Disposable Emails"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:177
+msgid "Block Disposable Emails"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:179
+msgid "Block form submissions from disposable and temporary email addresses."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:182
+msgid "Denylisted IPs"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:185
+msgid "Block form sending from listed IP addresses. Please specify one IP, range, or CIDR per line."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:188
+msgid "Allowlisted IPs"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:191
+msgid "Do not show hCaptcha for listed IP addresses. Please specify one IP, range, or CIDR per line."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:194
+msgid "Denylisted Countries"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:198
+msgid "Block form sending from selected countries."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:201
+msgid "Allowlisted Countries"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:205
+msgid "Do not show hCaptcha for users from selected countries."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:212
+msgid "Only enable headers that your proxy or CDN overwrites or removes from direct client requests. Selected headers are scanned in the listed order. For Cloudflare, select CF-Connecting-IP only, and make sure direct access to the origin is blocked. When no headers are selected, REMOTE_ADDR is used."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:216
+msgid "MaxMind License Key"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:223
+msgid "Needed to automatically download the GeoLite2 Country database for country allowlist/denylist checks."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:226
+msgid "Login Attempts Before hCaptcha"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:231
+msgid "Maximum number of failed login attempts before showing hCaptcha."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:234
+msgid "Failed Login Attempts Interval, min"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:239
+msgid "Time interval in minutes when failed login attempts are counted."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:245
+msgid "Hide Login Errors"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:247
+msgid "Avoid specifying errors like \"invalid username\" or \"invalid password\" to limit information exposure to attackers."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:253
+msgid "Disable Authenticated XML-RPC"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:255
+msgid "Block XML-RPC methods that require authentication. Public methods, such as pingbacks, remain available."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:300
+msgid "Bot Detection"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:303
+msgid "Access Control"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:306
+msgid "Login Protection"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:322
+msgid "Search countries..."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:323
+msgid "Set MaxMind License Key first"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:357
+msgid "Search countries"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:358
+msgid "Search headers..."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:359
+msgid "Search trusted IP headers"
+msgstr ""
+
+#. translators: 1: Provider name.
+#: src/php/Settings/AntiSpamPage.php:364
+#, php-format
+msgid "%1$s anti-spam provider is not configured."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:375
+msgid "Cannot detect Cloudflare. Please try again later."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:414
+msgid "Invalid IP or CIDR range:"
+msgstr ""
+
+#. translators: 1: Detect Cloudflare link.
+#: src/php/Settings/AntiSpamPage.php:565
+#, php-format
+msgid "Trusted IP headers are used to determine the visitor IP address when WordPress is behind a proxy or CDN. Only enable headers that your proxy or CDN overwrites or removes from direct requests. hCaptcha uses the last X-Forwarded-For address. With multiple proxies this can be another proxy. Configure the last proxy to supply the visitor address in a trusted header. If your site uses Cloudflare, hCaptcha can try to detect it: %1$s."
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:736
+msgid "Andorra"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:737
+msgid "United Arab Emirates"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:738
+msgid "Afghanistan"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:739
+msgid "Antigua and Barbuda"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:740
+msgid "Anguilla"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:741
+msgid "Albania"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:742
+msgid "Armenia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:743
+msgid "Angola"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:744
+msgid "Argentina"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:745
+msgid "American Samoa"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:746
+msgid "Austria"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:747
+msgid "Australia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:748
+msgid "Aruba"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:749
+msgid "Aland Islands"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:750
+msgid "Azerbaijan"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:751
+msgid "Bosnia and Herzegovina"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:752
+msgid "Barbados"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:753
+msgid "Bangladesh"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:754
+msgid "Belgium"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:755
+msgid "Burkina Faso"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:756
+msgid "Bulgaria"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:757
+msgid "Bahrain"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:758
+msgid "Burundi"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:759
+msgid "Benin"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:760
+msgid "St. Barthelemy"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:761
+msgid "Bermuda"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:762
+msgid "Brunei"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:763
+msgid "Bolivia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:764
+msgid "Bonaire, Sint Eustatius and Saba"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:765
+msgid "Brazil"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:766
+msgid "Bahamas"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:767
+msgid "Bhutan"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:768
+msgid "Botswana"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:769
+msgid "Belarus"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:770
+msgid "Belize"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:771
+msgid "Canada"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:772
+msgid "Cocos (Keeling) Islands"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:773
+msgid "Congo (DRC)"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:774
+msgid "Central African Republic"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:775
+msgid "Congo"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:776
+msgid "Switzerland"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:777
+msgid "Cote d'Ivoire"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:778
+msgid "Cook Islands"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:779
+msgid "Chile"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:780
+msgid "Cameroon"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:781
+msgid "China"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:782
+msgid "Colombia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:783
+msgid "Costa Rica"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:784
+msgid "Cuba"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:785
+msgid "Cabo Verde"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:786
+msgid "Curacao"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:787
+msgid "Christmas Island"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:788
+msgid "Cyprus"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:789
+msgid "Czechia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:790
+msgid "Germany"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:791
+msgid "Djibouti"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:792
+msgid "Denmark"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:793
+msgid "Dominica"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:794
+msgid "Dominican Republic"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:795
+msgid "Algeria"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:796
+msgid "Ecuador"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:797
+msgid "Estonia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:798
+msgid "Egypt"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:799
+msgid "Eritrea"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:800
+msgid "Spain"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:801
+msgid "Ethiopia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:802
+msgid "Finland"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:803
+msgid "Fiji"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:804
+msgid "Falkland Islands"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:805
+msgid "Micronesia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:806
+msgid "Faroe Islands"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:807
+msgid "France"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:808
+msgid "Gabon"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:809
+msgid "United Kingdom"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:810
+msgid "Grenada"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:811
+msgid "Georgia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:812
+msgid "French Guiana"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:813
+msgid "Guernsey"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:814
+msgid "Ghana"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:815
+msgid "Gibraltar"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:816
+msgid "Greenland"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:817
+msgid "Gambia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:818
+msgid "Guinea"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:819
+msgid "Guadeloupe"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:820
+msgid "Equatorial Guinea"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:821
+msgid "Greece"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:822
+msgid "Guatemala"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:823
+msgid "Guam"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:824
+msgid "Guinea-Bissau"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:825
+msgid "Guyana"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:826
+msgid "Hong Kong SAR"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:827
+msgid "Honduras"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:828
+msgid "Croatia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:829
+msgid "Haiti"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:830
+msgid "Hungary"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:831
+msgid "Indonesia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:832
+msgid "Ireland"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:833
+msgid "Israel"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:834
+msgid "Isle of Man"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:835
+msgid "India"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:836
+msgid "British Indian Ocean Territory"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:837
+msgid "Iraq"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:838
+msgid "Iran"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:839
+msgid "Iceland"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:840
+msgid "Italy"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:841
+msgid "Jersey"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:842
+msgid "Jamaica"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:843
+msgid "Jordan"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:844
+msgid "Japan"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:845
+msgid "Kenya"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:846
+msgid "Kyrgyzstan"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:847
+msgid "Cambodia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:848
+msgid "Kiribati"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:849
+msgid "Comoros"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:850
+msgid "St. Kitts and Nevis"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:851
+msgid "North Korea"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:852
+msgid "Korea"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:853
+msgid "Kuwait"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:854
+msgid "Cayman Islands"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:855
+msgid "Kazakhstan"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:856
+msgid "Laos"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:857
+msgid "Lebanon"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:858
+msgid "St. Lucia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:859
+msgid "Liechtenstein"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:860
+msgid "Sri Lanka"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:861
+msgid "Liberia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:862
+msgid "Lesotho"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:863
+msgid "Lithuania"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:864
+msgid "Luxembourg"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:865
+msgid "Latvia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:866
+msgid "Libya"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:867
+msgid "Morocco"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:868
+msgid "Monaco"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:869
+msgid "Moldova"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:870
+msgid "Montenegro"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:871
+msgid "St. Martin"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:872
+msgid "Madagascar"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:873
+msgid "Marshall Islands"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:874
+msgid "North Macedonia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:875
+msgid "Mali"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:876
+msgid "Myanmar"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:877
+msgid "Mongolia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:878
+msgid "Macao SAR"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:879
+msgid "Northern Mariana Islands"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:880
+msgid "Martinique"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:881
+msgid "Mauritania"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:882
+msgid "Montserrat"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:883
+msgid "Malta"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:884
+msgid "Mauritius"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:885
+msgid "Maldives"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:886
+msgid "Malawi"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:887
+msgid "Mexico"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:888
+msgid "Malaysia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:889
+msgid "Mozambique"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:890
+msgid "Namibia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:891
+msgid "New Caledonia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:892
+msgid "Niger"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:893
+msgid "Norfolk Island"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:894
+msgid "Nigeria"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:895
+msgid "Nicaragua"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:896
+msgid "Netherlands"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:897
+msgid "Norway"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:898
+msgid "Nepal"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:899
+msgid "Nauru"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:900
+msgid "Niue"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:901
+msgid "New Zealand"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:902
+msgid "Oman"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:903
+msgid "Panama"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:904
+msgid "Peru"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:905
+msgid "French Polynesia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:906
+msgid "Papua New Guinea"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:907
+msgid "Philippines"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:908
+msgid "Pakistan"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:909
+msgid "Poland"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:910
+msgid "St. Pierre and Miquelon"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:911
+msgid "Pitcairn Islands"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:912
+msgid "Puerto Rico"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:913
+msgid "Palestinian Authority"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:914
+msgid "Portugal"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:915
+msgid "Palau"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:916
+msgid "Paraguay"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:917
+msgid "Qatar"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:918
+msgid "Reunion"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:919
+msgid "Romania"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:920
+msgid "Serbia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:921
+msgid "Russia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:922
+msgid "Rwanda"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:923
+msgid "Saudi Arabia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:924
+msgid "Solomon Islands"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:925
+msgid "Seychelles"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:926
+msgid "Sudan"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:927
+msgid "Sweden"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:928
+msgid "Singapore"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:929
+msgid "St Helena, Ascension, Tristan da Cunha"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:930
+msgid "Slovenia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:931
+msgid "Svalbard and Jan Mayen"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:932
+msgid "Slovakia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:933
+msgid "Sierra Leone"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:934
+msgid "San Marino"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:935
+msgid "Senegal"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:936
+msgid "Somalia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:937
+msgid "Suriname"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:938
+msgid "South Sudan"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:939
+msgid "Sao Tome and Principe"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:940
+msgid "El Salvador"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:941
+msgid "Sint Maarten"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:942
+msgid "Syria"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:943
+msgid "Eswatini"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:944
+msgid "Turks and Caicos Islands"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:945
+msgid "Chad"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:946
+msgid "Togo"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:947
+msgid "Thailand"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:948
+msgid "Tajikistan"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:949
+msgid "Tokelau"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:950
+msgid "Timor-Leste"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:951
+msgid "Turkmenistan"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:952
+msgid "Tunisia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:953
+msgid "Tonga"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:954
+msgid "Turkiye"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:955
+msgid "Trinidad and Tobago"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:956
+msgid "Tuvalu"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:957
+msgid "Taiwan"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:958
+msgid "Tanzania"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:959
+msgid "Ukraine"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:960
+msgid "Uganda"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:961
+msgid "U.S. Outlying Islands"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:962
+msgid "United States"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:963
+msgid "Uruguay"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:964
+msgid "Uzbekistan"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:965
+msgid "Vatican City"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:966
+msgid "St. Vincent and Grenadines"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:967
+msgid "Venezuela"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:968
+msgid "British Virgin Islands"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:969
+msgid "U.S. Virgin Islands"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:970
+msgid "Vietnam"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:971
+msgid "Vanuatu"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:972
+msgid "Wallis and Futuna"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:973
+msgid "Samoa"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:974
+msgid "Kosovo"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:975
+msgid "Yemen"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:976
+msgid "Mayotte"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:977
+msgid "South Africa"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:978
+msgid "Zambia"
+msgstr ""
+
+#: src/php/Settings/AntiSpamPage.php:979
+msgid "Zimbabwe"
+msgstr ""
+
+#: src/php/Settings/EventsPage.php:64
+msgid "Events"
+msgstr ""
+
+#: src/php/Settings/EventsPage.php:140
+msgid "Succeed"
+msgstr ""
+
+#: src/php/Settings/EventsPage.php:141
+msgid "Failed"
+msgstr ""
+
+#. translators: 1: Statistics link, 2: Pro account link.
+#: src/php/Settings/EventsPage.php:183
+#, php-format
+msgid "Want to see events statistics? Please turn on the %1$s on the Advanced settings page and upgrade to %2$s."
+msgstr ""
+
+#: src/php/Settings/EventsPage.php:166
+#: src/php/Settings/FormsPage.php:159
+msgid "Statistics switch"
+msgstr ""
+
+#: src/php/Settings/EventsPage.php:171
+msgid "Pro account"
+msgstr ""
+
+#: src/php/Settings/EventsPage.php:193
+msgid "It is an example of the Events page."
+msgstr ""
+
+#: src/php/Settings/EventsPage.php:205
+#: src/php/Settings/FormsPage.php:179
+msgid "Your browser does not support the canvas element."
+msgstr ""
+
+#: src/php/Settings/FormsPage.php:56
+msgid "Forms"
+msgstr ""
+
+#: src/php/Settings/FormsPage.php:129
+msgid "Please apply a date filter before performing a bulk action."
+msgstr ""
+
+#. translators: 1: Statistics link.
+#: src/php/Settings/FormsPage.php:154
+#, php-format
+msgid "Want to see form statistics? Please turn on the %1$s on the Advanced settings page."
+msgstr ""
+
+#: src/php/Settings/FormsPage.php:167
+msgid "It is an example of the Forms page."
+msgstr ""
+
+#. translators: 1: Number of elements.
+#: src/php/Settings/FormsPage.php:187
+#, php-format
+msgid "The chart is limited to displaying a maximum of %1$s elements."
+msgstr ""
+
+#: src/php/Settings/General.php:403
+msgid "Site Key"
+msgstr ""
+
+#: src/php/Settings/General.php:408
+msgid "To fill out the site key, set Mode to Live."
+msgstr ""
+
+#: src/php/Settings/General.php:411
+msgid "Secret Key"
+msgstr ""
+
+#: src/php/Settings/General.php:416
+msgid "To fill out the secret key, set Mode to Live."
+msgstr ""
+
+#: src/php/Settings/General.php:419
+msgid "Active hCaptcha to Check Site Config"
+msgstr ""
+
+#: src/php/Settings/General.php:424
+#: src/php/Settings/General.php:1168
+msgid "Mode"
+msgstr ""
+
+#: src/php/Settings/General.php:429
+msgid "Live"
+msgstr ""
+
+#: src/php/Settings/General.php:430
+msgid "Test: Publisher Account"
+msgstr ""
+
+#: src/php/Settings/General.php:431
+msgid "Test: Enterprise Account (Safe End User)"
+msgstr ""
+
+#: src/php/Settings/General.php:432
+msgid "Test: Enterprise Account (Bot Detected)"
+msgstr ""
+
+#: src/php/Settings/General.php:436
+msgid "Select live or test mode. In test mode, predefined keys are used."
+msgstr ""
+
+#: src/php/Settings/General.php:440
+msgid "Check Site Config"
+msgstr ""
+
+#: src/php/Settings/General.php:446
+msgid "Reset Notifications"
+msgstr ""
+
+#: src/php/Settings/General.php:450
+msgid "Theme"
+msgstr ""
+
+#: src/php/Settings/General.php:456
+msgid "Auto"
+msgstr ""
+
+#: src/php/Settings/General.php:458
+msgid "Select hCaptcha theme."
+msgstr ""
+
+#: src/php/Settings/General.php:461
+msgid "Size"
+msgstr ""
+
+#: src/php/Settings/General.php:467
+msgid "Invisible"
+msgstr ""
+
+#: src/php/Settings/General.php:469
+msgid "Select hCaptcha size."
+msgstr ""
+
+#: src/php/Settings/General.php:472
+msgid "Language"
+msgstr ""
+
+#: src/php/Settings/General.php:476
+msgid "--- Auto-Detect ---"
+msgstr ""
+
+#: src/php/Settings/General.php:477
+msgid "Afrikaans"
+msgstr ""
+
+#: src/php/Settings/General.php:478
+msgid "Albanian"
+msgstr ""
+
+#: src/php/Settings/General.php:479
+msgid "Amharic"
+msgstr ""
+
+#: src/php/Settings/General.php:480
+msgid "Arabic"
+msgstr ""
+
+#: src/php/Settings/General.php:481
+msgid "Armenian"
+msgstr ""
+
+#: src/php/Settings/General.php:482
+msgid "Azerbaijani"
+msgstr ""
+
+#: src/php/Settings/General.php:483
+msgid "Basque"
+msgstr ""
+
+#: src/php/Settings/General.php:484
+msgid "Belarusian"
+msgstr ""
+
+#: src/php/Settings/General.php:485
+msgid "Bengali"
+msgstr ""
+
+#: src/php/Settings/General.php:486
+msgid "Bulgarian"
+msgstr ""
+
+#: src/php/Settings/General.php:487
+msgid "Bosnian"
+msgstr ""
+
+#: src/php/Settings/General.php:488
+msgid "Burmese"
+msgstr ""
+
+#: src/php/Settings/General.php:489
+msgid "Catalan"
+msgstr ""
+
+#: src/php/Settings/General.php:490
+msgid "Cebuano"
+msgstr ""
+
+#: src/php/Settings/General.php:491
+msgid "Chinese"
+msgstr ""
+
+#: src/php/Settings/General.php:492
+msgid "Chinese Simplified"
+msgstr ""
+
+#: src/php/Settings/General.php:493
+msgid "Chinese Traditional"
+msgstr ""
+
+#: src/php/Settings/General.php:494
+msgid "Corsican"
+msgstr ""
+
+#: src/php/Settings/General.php:495
+msgid "Croatian"
+msgstr ""
+
+#: src/php/Settings/General.php:496
+msgid "Czech"
+msgstr ""
+
+#: src/php/Settings/General.php:497
+msgid "Danish"
+msgstr ""
+
+#: src/php/Settings/General.php:498
+msgid "Dutch"
+msgstr ""
+
+#: src/php/Settings/General.php:499
+msgid "English"
+msgstr ""
+
+#: src/php/Settings/General.php:500
+msgid "Esperanto"
+msgstr ""
+
+#: src/php/Settings/General.php:501
+msgid "Estonian"
+msgstr ""
+
+#: src/php/Settings/General.php:502
+msgid "Persian"
+msgstr ""
+
+#: src/php/Settings/General.php:503
+msgid "Finnish"
+msgstr ""
+
+#: src/php/Settings/General.php:504
+msgid "French"
+msgstr ""
+
+#: src/php/Settings/General.php:505
+msgid "Frisian"
+msgstr ""
+
+#: src/php/Settings/General.php:506
+msgid "Gaelic"
+msgstr ""
+
+#: src/php/Settings/General.php:507
+msgid "Galician"
+msgstr ""
+
+#: src/php/Settings/General.php:508
+msgid "Georgian"
+msgstr ""
+
+#: src/php/Settings/General.php:509
+msgid "German"
+msgstr ""
+
+#: src/php/Settings/General.php:510
+msgid "Greek"
+msgstr ""
+
+#: src/php/Settings/General.php:511
+msgid "Gujarati"
+msgstr ""
+
+#: src/php/Settings/General.php:512
+msgid "Haitian"
+msgstr ""
+
+#: src/php/Settings/General.php:513
+msgid "Hausa"
+msgstr ""
+
+#: src/php/Settings/General.php:514
+msgid "Hawaiian"
+msgstr ""
+
+#: src/php/Settings/General.php:515
+msgid "Hebrew"
+msgstr ""
+
+#: src/php/Settings/General.php:516
+msgid "Hindi"
+msgstr ""
+
+#: src/php/Settings/General.php:517
+msgid "Hmong"
+msgstr ""
+
+#: src/php/Settings/General.php:518
+msgid "Hungarian"
+msgstr ""
+
+#: src/php/Settings/General.php:519
+msgid "Icelandic"
+msgstr ""
+
+#: src/php/Settings/General.php:520
+msgid "Igbo"
+msgstr ""
+
+#: src/php/Settings/General.php:521
+msgid "Indonesian"
+msgstr ""
+
+#: src/php/Settings/General.php:522
+msgid "Irish"
+msgstr ""
+
+#: src/php/Settings/General.php:523
+msgid "Italian"
+msgstr ""
+
+#: src/php/Settings/General.php:524
+msgid "Japanese"
+msgstr ""
+
+#: src/php/Settings/General.php:525
+msgid "Javanese"
+msgstr ""
+
+#: src/php/Settings/General.php:526
+msgid "Kannada"
+msgstr ""
+
+#: src/php/Settings/General.php:527
+msgid "Kazakh"
+msgstr ""
+
+#: src/php/Settings/General.php:528
+msgid "Khmer"
+msgstr ""
+
+#: src/php/Settings/General.php:529
+msgid "Kinyarwanda"
+msgstr ""
+
+#: src/php/Settings/General.php:530
+msgid "Kirghiz"
+msgstr ""
+
+#: src/php/Settings/General.php:531
+msgid "Korean"
+msgstr ""
+
+#: src/php/Settings/General.php:532
+msgid "Kurdish"
+msgstr ""
+
+#: src/php/Settings/General.php:533
+msgid "Lao"
+msgstr ""
+
+#: src/php/Settings/General.php:534
+msgid "Latin"
+msgstr ""
+
+#: src/php/Settings/General.php:535
+msgid "Latvian"
+msgstr ""
+
+#: src/php/Settings/General.php:536
+msgid "Lithuanian"
+msgstr ""
+
+#: src/php/Settings/General.php:537
+msgid "Luxembourgish"
+msgstr ""
+
+#: src/php/Settings/General.php:538
+msgid "Macedonian"
+msgstr ""
+
+#: src/php/Settings/General.php:539
+msgid "Malagasy"
+msgstr ""
+
+#: src/php/Settings/General.php:540
+msgid "Malay"
+msgstr ""
+
+#: src/php/Settings/General.php:541
+msgid "Malayalam"
+msgstr ""
+
+#: src/php/Settings/General.php:542
+msgid "Maltese"
+msgstr ""
+
+#: src/php/Settings/General.php:543
+msgid "Maori"
+msgstr ""
+
+#: src/php/Settings/General.php:544
+msgid "Marathi"
+msgstr ""
+
+#: src/php/Settings/General.php:545
+msgid "Mongolian"
+msgstr ""
+
+#: src/php/Settings/General.php:546
+msgid "Montenegrin (as Bosnian)"
+msgstr ""
+
+#: src/php/Settings/General.php:547
+msgid "Nepali"
+msgstr ""
+
+#: src/php/Settings/General.php:548
+msgid "Norwegian"
+msgstr ""
+
+#: src/php/Settings/General.php:549
+msgid "Nyanja"
+msgstr ""
+
+#: src/php/Settings/General.php:550
+msgid "Oriya"
+msgstr ""
+
+#: src/php/Settings/General.php:551
+msgid "Polish"
+msgstr ""
+
+#: src/php/Settings/General.php:552
+msgid "Portuguese"
+msgstr ""
+
+#: src/php/Settings/General.php:553
+msgid "Portuguese (Brazil)"
+msgstr ""
+
+#: src/php/Settings/General.php:554
+msgid "Pashto"
+msgstr ""
+
+#: src/php/Settings/General.php:555
+msgid "Punjabi"
+msgstr ""
+
+#: src/php/Settings/General.php:556
+msgid "Romanian"
+msgstr ""
+
+#: src/php/Settings/General.php:557
+msgid "Russian"
+msgstr ""
+
+#: src/php/Settings/General.php:558
+msgid "Samoan"
+msgstr ""
+
+#: src/php/Settings/General.php:559
+msgid "Shona"
+msgstr ""
+
+#: src/php/Settings/General.php:560
+msgid "Sindhi"
+msgstr ""
+
+#: src/php/Settings/General.php:561
+msgid "Sinhala"
+msgstr ""
+
+#: src/php/Settings/General.php:562
+msgid "Serbian"
+msgstr ""
+
+#: src/php/Settings/General.php:563
+msgid "Slovak"
+msgstr ""
+
+#: src/php/Settings/General.php:564
+msgid "Slovenian"
+msgstr ""
+
+#: src/php/Settings/General.php:565
+msgid "Somali"
+msgstr ""
+
+#: src/php/Settings/General.php:566
+msgid "Southern Sotho"
+msgstr ""
+
+#: src/php/Settings/General.php:567
+msgid "Spanish"
+msgstr ""
+
+#: src/php/Settings/General.php:568
+msgid "Sundanese"
+msgstr ""
+
+#: src/php/Settings/General.php:569
+msgid "Swahili"
+msgstr ""
+
+#: src/php/Settings/General.php:570
+msgid "Swedish"
+msgstr ""
+
+#: src/php/Settings/General.php:571
+msgid "Tagalog"
+msgstr ""
+
+#: src/php/Settings/General.php:572
+msgid "Tajik"
+msgstr ""
+
+#: src/php/Settings/General.php:573
+msgid "Tamil"
+msgstr ""
+
+#: src/php/Settings/General.php:574
+msgid "Tatar"
+msgstr ""
+
+#: src/php/Settings/General.php:575
+msgid "Telugu"
+msgstr ""
+
+#: src/php/Settings/General.php:576
+msgid "Thai"
+msgstr ""
+
+#: src/php/Settings/General.php:577
+msgid "Turkish"
+msgstr ""
+
+#: src/php/Settings/General.php:578
+msgid "Turkmen"
+msgstr ""
+
+#: src/php/Settings/General.php:579
+msgid "Uyghur"
+msgstr ""
+
+#: src/php/Settings/General.php:580
+msgid "Ukrainian"
+msgstr ""
+
+#: src/php/Settings/General.php:581
+msgid "Urdu"
+msgstr ""
+
+#: src/php/Settings/General.php:582
+msgid "Uzbek"
+msgstr ""
+
+#: src/php/Settings/General.php:583
+msgid "Vietnamese"
+msgstr ""
+
+#: src/php/Settings/General.php:584
+msgid "Welsh"
+msgstr ""
+
+#: src/php/Settings/General.php:585
+msgid "Xhosa"
+msgstr ""
+
+#: src/php/Settings/General.php:586
+msgid "Yiddish"
+msgstr ""
+
+#: src/php/Settings/General.php:587
+msgid "Yoruba"
+msgstr ""
+
+#: src/php/Settings/General.php:588
+msgid "Zulu"
+msgstr ""
+
+#: src/php/Settings/General.php:590
+msgid "By default, hCaptcha will automatically detect the user's locale and localize widgets accordingly."
+msgstr ""
+
+#: src/php/Settings/General.php:600
+msgid "Force"
+msgstr ""
+
+#: src/php/Settings/General.php:602
+msgid "Force hCaptcha check before submit."
+msgstr ""
+
+#: src/php/Settings/General.php:605
+msgid "Tabs Menu Under Settings"
+msgstr ""
+
+#: src/php/Settings/General.php:609
+msgid "Tabs"
+msgstr ""
+
+#: src/php/Settings/General.php:611
+msgid "When on, the hCaptcha admin menu is placed under Settings."
+msgstr ""
+
+#: src/php/Settings/General.php:614
+msgid "Custom Themes"
+msgstr ""
+
+#: src/php/Settings/General.php:618
+msgid "Enable Custom Themes"
+msgstr ""
+
+#. translators: 1: hCaptcha Pro link, 2: hCaptcha Enterprise link.
+#: src/php/Settings/General.php:622
+#, php-format
+msgid "Note: only works on hCaptcha %1$s and %2$s site keys."
+msgstr ""
+
+#: src/php/Settings/General.php:640
+msgid "API Host"
+msgstr ""
+
+#: src/php/Settings/General.php:644
+#: src/php/Settings/General.php:650
+#: src/php/Settings/General.php:656
+#: src/php/Settings/General.php:662
+#: src/php/Settings/General.php:668
+#: src/php/Settings/General.php:674
+#: src/php/Settings/General.php:680
+#: src/php/Settings/General.php:687
+msgid "See Enterprise docs."
+msgstr ""
+
+#: src/php/Settings/General.php:647
+msgid "Asset Host"
+msgstr ""
+
+#: src/php/Settings/General.php:653
+msgid "Endpoint"
+msgstr ""
+
+#: src/php/Settings/General.php:659
+msgid "Host"
+msgstr ""
+
+#: src/php/Settings/General.php:665
+msgid "Image Host"
+msgstr ""
+
+#: src/php/Settings/General.php:671
+msgid "Report API"
+msgstr ""
+
+#: src/php/Settings/General.php:677
+msgid "Sentry"
+msgstr ""
+
+#: src/php/Settings/General.php:683
+msgid "Backend"
+msgstr ""
+
+#: src/php/Settings/General.php:690
+msgid "Content Settings"
+msgstr ""
+
+#: src/php/Settings/General.php:696
+msgid "Protect site content from bots with hCaptcha."
+msgstr ""
+
+#: src/php/Settings/General.php:699
+msgid "Protected URLs"
+msgstr ""
+
+#: src/php/Settings/General.php:703
+msgid "Protect content of listed URLs. Please specify one URL per line. You may use regular expressions without delimiters. Expressions match the full URL, including the scheme and host. Invalid expressions are treated as literal URLs."
+msgstr ""
+
+#: src/php/Settings/General.php:706
+msgid "Delay Showing hCaptcha, ms"
+msgstr ""
+
+#: src/php/Settings/General.php:712
+msgid "Delay time for loading the hCaptcha API script. Any negative value will prevent the API script from loading until user interaction: mouseenter, click, scroll or touch. This significantly improves Google Pagespeed Insights score."
+msgstr ""
+
+#: src/php/Settings/General.php:715
+msgid "Other Settings"
+msgstr ""
+
+#: src/php/Settings/General.php:719
+msgid "Turn Off When Logged In"
+msgstr ""
+
+#: src/php/Settings/General.php:721
+msgid "Do not show hCaptcha to logged-in users."
+msgstr ""
+
+#: src/php/Settings/General.php:727
+msgid "Submit supported forms via AJAX"
+msgstr ""
+
+#: src/php/Settings/General.php:729
+msgid "AJAX submission is not available for every form. Currently, it supports the standard WordPress comment form."
+msgstr ""
+
+#: src/php/Settings/General.php:735
+msgid "Disable reCAPTCHA Compatibility"
+msgstr ""
+
+#: src/php/Settings/General.php:737
+msgid "Use if including both hCaptcha and reCAPTCHA on the same page."
+msgstr ""
+
+#: src/php/Settings/General.php:743
+msgid "Remove Data on Uninstall"
+msgstr "플러그인 삭제 시 데이터 제거"
+
+#: src/php/Settings/General.php:745
+msgid "When enabled, all plugin data will be removed when uninstalling the plugin."
+msgstr ""
+
+#: src/php/Settings/General.php:751
+msgid "Use network-wide settings"
+msgstr ""
+
+#: src/php/Settings/General.php:753
+msgid "Enabling this replaces the network settings with the current site settings for all tabs. Disabling it copies the network settings to the current site. Other sites keep their local settings."
+msgstr ""
+
+#: src/php/Settings/General.php:760
+msgid "Enable Statistics"
+msgstr ""
+
+#: src/php/Settings/General.php:762
+msgid "Enabling Statistics stores local event data and sends the current request's visitor IP, site URL, and plugin configuration to hCaptcha to improve the plugin. hCaptcha site and secret key values are not sent."
+msgstr ""
+
+#: src/php/Settings/General.php:768
+msgid "Collect Anonymously"
+msgstr ""
+
+#: src/php/Settings/General.php:771
+msgid "Store collected IP and User Agent locally as salted hashes. This affects only local event storage and does not anonymize or disable remote Statistics reports."
+msgstr ""
+
+#: src/php/Settings/General.php:774
+msgid "Collection"
+msgstr ""
+
+#: src/php/Settings/General.php:778
+msgid "Collect IP"
+msgstr ""
+
+#: src/php/Settings/General.php:780
+msgid "Allow collecting of IP addresses from which forms were sent."
+msgstr ""
+
+#: src/php/Settings/General.php:786
+msgid "Collect User Agent"
+msgstr ""
+
+#: src/php/Settings/General.php:788
+msgid "Allow collecting of User Agent headers of users sending forms."
+msgstr ""
+
+#: src/php/Settings/General.php:846
+msgid "Keys"
+msgstr ""
+
+#: src/php/Settings/General.php:849
+msgid "Appearance"
+msgstr ""
+
+#: src/php/Settings/General.php:852
+#: src/php/Settings/ListPageBase.php:581
+msgid "Custom"
+msgstr ""
+
+#: src/php/Settings/General.php:890
+msgid "hCaptcha Pro Required"
+msgstr ""
+
+#: src/php/Settings/General.php:950
+msgid "Credentials changed."
+msgstr ""
+
+#: src/php/Settings/General.php:951
+msgid "Please complete hCaptcha and check the site config."
+msgstr ""
+
+#: src/php/Settings/General.php:968
+msgid "Bad JSON"
+msgstr ""
+
+#: src/php/Settings/General.php:969
+#: src/php/Settings/General.php:1194
+msgid "Valid JSON"
+msgstr ""
+
+#: src/php/Settings/General.php:970
+msgid "Invalid JSON"
+msgstr ""
+
+#: src/php/Settings/General.php:971
+msgid "Config Params must be a JSON object."
+msgstr ""
+
+#: src/php/Settings/General.php:972
+msgid "Unsaved changes"
+msgstr ""
+
+#: src/php/Settings/General.php:973
+msgid "Showing the last valid config."
+msgstr ""
+
+#: src/php/Settings/General.php:974
+msgid "Active"
+msgstr ""
+
+#: src/php/Settings/General.php:976
+msgid "Disabled"
+msgstr ""
+
+#: src/php/Settings/General.php:977
+msgid "Error"
+msgstr ""
+
+#: src/php/Settings/General.php:978
+msgid "Focus"
+msgstr ""
+
+#: src/php/Settings/General.php:979
+msgid "Hover"
+msgstr ""
+
+#: src/php/Settings/General.php:980
+msgid "Main"
+msgstr ""
+
+#: src/php/Settings/General.php:981
+msgid "Report"
+msgstr ""
+
+#: src/php/Settings/General.php:982
+msgid "Selected"
+msgstr ""
+
+#: src/php/Settings/General.php:983
+msgid "hex value"
+msgstr ""
+
+#: src/php/Settings/General.php:985
+msgid "Checking site config..."
+msgstr ""
+
+#: src/php/Settings/General.php:987
+msgid "Before checking the site config, please complete the Active hCaptcha in the current section."
+msgstr ""
+
+#: src/php/Settings/General.php:1050
+msgid "Changes are shown in this preview only."
+msgstr ""
+
+#: src/php/Settings/General.php:1051
+msgid "The real widget in Keys also updates live."
+msgstr ""
+
+#: src/php/Settings/General.php:1060
+msgid "Open"
+msgstr ""
+
+#: src/php/Settings/General.php:1064
+msgid "Fix the theme JSON before saving."
+msgstr ""
+
+#: src/php/Settings/General.php:1066
+msgid "Restore saved JSON"
+msgstr ""
+
+#: src/php/Settings/General.php:1090
+msgid "Drag this bar to move the window"
+msgstr ""
+
+#: src/php/Settings/General.php:1096
+msgid "Close theme editor"
+msgstr ""
+
+#: src/php/Settings/General.php:1106
+msgid "Preview only."
+msgstr ""
+
+#: src/php/Settings/General.php:1107
+msgid "Custom themes require an hCaptcha Pro or Enterprise site key. You can explore every editor control, but changes are shown only in the preview and are not saved."
+msgstr ""
+
+#: src/php/Settings/General.php:1112
+msgid "Editor mode"
+msgstr ""
+
+#: src/php/Settings/General.php:1121
+msgid "Visual"
+msgstr ""
+
+#: src/php/Settings/General.php:1132
+msgid "JSON"
+msgstr ""
+
+#: src/php/Settings/General.php:1144
+msgid "Theme sections"
+msgstr ""
+
+#: src/php/Settings/General.php:1146
+msgid "Foundation"
+msgstr ""
+
+#: src/php/Settings/General.php:1149
+#: src/php/Settings/General.php:1160
+msgid "Palette"
+msgstr ""
+
+#: src/php/Settings/General.php:1152
+msgid "Components"
+msgstr ""
+
+#: src/php/Settings/General.php:1164
+msgid "Reset section"
+msgstr ""
+
+#: src/php/Settings/General.php:1187
+msgid "Complete config"
+msgstr ""
+
+#: src/php/Settings/General.php:1189
+msgid "Unknown render parameters are preserved."
+msgstr ""
+
+#: src/php/Settings/General.php:1197
+msgid "Format"
+msgstr ""
+
+#: src/php/Settings/General.php:1206
+msgid "Theme preview"
+msgstr ""
+
+#: src/php/Settings/General.php:1208
+msgid "Preview"
+msgstr ""
+
+#: src/php/Settings/General.php:1209
+msgid "Preview background"
+msgstr ""
+
+#: src/php/Settings/General.php:1218
+msgid "Preview type"
+msgstr ""
+
+#: src/php/Settings/General.php:1221
+msgid "Widget"
+msgstr ""
+
+#: src/php/Settings/General.php:1225
+msgid "Challenge"
+msgstr ""
+
+#: src/php/Settings/General.php:1232
+msgid "I am human"
+msgstr ""
+
+#: src/php/Settings/General.php:1245
+msgid "Privacy - Terms"
+msgstr ""
+
+#: src/php/Settings/General.php:1252
+msgid "Please click on the object that does not belong"
+msgstr ""
+
+#: src/php/Settings/General.php:1264
+msgid "Example answer"
+msgstr ""
+
+#: src/php/Settings/General.php:1272
+msgid "Skip"
+msgstr ""
+
+#: src/php/Settings/General.php:1275
+msgid "Verify"
+msgstr ""
+
+#: src/php/Settings/General.php:1281
+msgid "Approximate challenge preview."
+msgstr ""
+
+#: src/php/Settings/General.php:1296
+msgid "Enable Custom Themes for live preview."
+msgstr ""
+
+#: src/php/Settings/General.php:1307
+msgid "Show real hCaptcha"
+msgstr ""
+
+#: src/php/Settings/General.php:1311
+msgid "Reset theme"
+msgstr ""
+
+#: src/php/Settings/General.php:1338
+msgid "hCaptcha is in invisible mode."
+msgstr ""
+
+#: src/php/Settings/General.php:1421
+msgid "Site config is valid. Save your changes."
+msgstr ""
+
+#: src/php/Settings/General.php:1489
+msgid "Site configuration error"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:288
+#: src/php/Settings/Integrations.php:861
+msgid "Comment Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:289
+#: src/php/Settings/Integrations.php:339
+#: src/php/Settings/Integrations.php:352
+#: src/php/Settings/Integrations.php:389
+#: src/php/Settings/Integrations.php:407
+#: src/php/Settings/Integrations.php:458
+#: src/php/Settings/Integrations.php:468
+#: src/php/Settings/Integrations.php:594
+#: src/php/Settings/Integrations.php:604
+#: src/php/Settings/Integrations.php:612
+#: src/php/Settings/Integrations.php:636
+#: src/php/Settings/Integrations.php:653
+#: src/php/Settings/Integrations.php:698
+#: src/php/Settings/Integrations.php:729
+#: src/php/Settings/Integrations.php:764
+#: src/php/Settings/Integrations.php:774
+#: src/php/Settings/Integrations.php:784
+#: src/php/Settings/Integrations.php:792
+#: src/php/Settings/Integrations.php:802
+#: src/php/Settings/Integrations.php:812
+#: src/php/Settings/Integrations.php:846
+#: src/php/Settings/Integrations.php:869
+msgid "Login Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:290
+#: src/php/Settings/Integrations.php:324
+#: src/php/Settings/Integrations.php:340
+#: src/php/Settings/Integrations.php:391
+#: src/php/Settings/Integrations.php:408
+#: src/php/Settings/Integrations.php:469
+#: src/php/Settings/Integrations.php:595
+#: src/php/Settings/Integrations.php:765
+#: src/php/Settings/Integrations.php:775
+#: src/php/Settings/Integrations.php:793
+#: src/php/Settings/Integrations.php:813
+#: src/php/Settings/Integrations.php:870
+msgid "Lost Password Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:291
+msgid "Post/Page Password Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:292
+#: src/php/Settings/Integrations.php:342
+#: src/php/Settings/Integrations.php:381
+#: src/php/Settings/Integrations.php:392
+#: src/php/Settings/Integrations.php:409
+#: src/php/Settings/Integrations.php:459
+#: src/php/Settings/Integrations.php:470
+#: src/php/Settings/Integrations.php:596
+#: src/php/Settings/Integrations.php:605
+#: src/php/Settings/Integrations.php:613
+#: src/php/Settings/Integrations.php:655
+#: src/php/Settings/Integrations.php:700
+#: src/php/Settings/Integrations.php:730
+#: src/php/Settings/Integrations.php:776
+#: src/php/Settings/Integrations.php:785
+#: src/php/Settings/Integrations.php:794
+#: src/php/Settings/Integrations.php:803
+#: src/php/Settings/Integrations.php:817
+#: src/php/Settings/Integrations.php:872
+#: src/php/Settings/Integrations.php:889
+msgid "Register Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:299
+msgid "ACF Extended Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:306
+msgid "Affiliates Login Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:307
+msgid "Affiliates Register Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:314
+#: src/php/Settings/Integrations.php:372
+#: src/php/Settings/Integrations.php:400
+#: src/php/Settings/Integrations.php:495
+#: src/php/Settings/Integrations.php:522
+#: src/php/Settings/Integrations.php:530
+#: src/php/Settings/Integrations.php:537
+#: src/php/Settings/Integrations.php:545
+#: src/php/Settings/Integrations.php:562
+#: src/php/Settings/Integrations.php:569
+#: src/php/Settings/Integrations.php:621
+#: src/php/Settings/Integrations.php:629
+#: src/php/Settings/Integrations.php:663
+#: src/php/Settings/Integrations.php:670
+#: src/php/Settings/Integrations.php:677
+#: src/php/Settings/Integrations.php:707
+#: src/php/Settings/Integrations.php:715
+#: src/php/Settings/Integrations.php:722
+#: src/php/Settings/Integrations.php:739
+#: src/php/Settings/Integrations.php:746
+#: src/php/Settings/Integrations.php:753
+#: src/php/Settings/Integrations.php:880
+msgid "Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:322
+msgid "Avada Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:323
+msgid "User Login Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:325
+msgid "User Register Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:332
+msgid "Back In Stock Notifier Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:341
+#: src/php/Settings/Integrations.php:871
+msgid "New Topic Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:343
+#: src/php/Settings/Integrations.php:873
+msgid "Reply Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:351
+#: src/php/Settings/Integrations.php:388
+#: src/php/Settings/Integrations.php:577
+msgid "Contact Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:353
+#: src/php/Settings/Integrations.php:862
+msgid "Subscribe Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:362
+msgid "Newsletter Subscribe (Free)"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:363
+msgid "Product Review (Pro)"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:364
+msgid "Waitlist Form (Pro)"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:380
+msgid "Create Group Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:390
+msgid "Listing Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:393
+msgid "Report Abuse Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:417
+#: src/php/Settings/Integrations.php:554
+#: src/php/Settings/Integrations.php:853
+msgid "Form Auto-Add"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:418
+#: src/php/Settings/Integrations.php:555
+#: src/php/Settings/Integrations.php:854
+msgid "Form Embed"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:419
+msgid "Live Form in Admin"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:420
+msgid "Replace Really Simple CAPTCHA"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:428
+msgid "Q&A Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:429
+msgid "Review Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:437
+msgid "Divi Comment Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:438
+msgid "Divi Contact Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:439
+msgid "Divi Email Optin Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:440
+msgid "Divi Login Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:447
+msgid "Divi Builder Comment Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:448
+msgid "Divi Builder Contact Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:449
+msgid "Divi Builder Email Optin Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:450
+msgid "Divi Builder Login Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:457
+msgid "Button"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:467
+#: src/php/Settings/Integrations.php:603
+#: src/php/Settings/Integrations.php:773
+#: src/php/Settings/Integrations.php:811
+msgid "Checkout Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:478
+msgid "Form and Atomic Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:487
+msgid "Lost Password"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:488
+msgid "Register"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:503
+#: src/php/Settings/Integrations.php:644
+msgid "Booking"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:512
+msgid "Extra Comment Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:513
+msgid "Extra Contact Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:514
+msgid "Extra Email Optin Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:515
+msgid "Extra Login Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:546
+msgid "Donor Dashboard Email Access"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:585
+msgid "Kadence Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:586
+msgid "Kadence Advanced Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:645
+msgid "Frontend Event Submission"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:654
+#: src/php/Settings/Integrations.php:801
+msgid "Forgot Password Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:684
+#: src/php/Settings/Integrations.php:691
+msgid "Protection Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:699
+msgid "Recover Password Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:731
+msgid "Password Reset Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:754
+msgid "Portal Login"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:755
+msgid "Portal Registration"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:756
+msgid "Profile Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:757
+msgid "File Upload"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:810
+msgid "Add Payment Method Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:814
+msgid "Order Tracking Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:815
+msgid "Order Withdrawal Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:816
+msgid "Pay for Order Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:824
+msgid "Return Request Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:831
+msgid "PayPal Button"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:838
+msgid "Create List Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:886
+#: src/php/Settings/Integrations.php:887
+msgid "Signup Form"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:1067
+msgid "Search integrations..."
+msgstr ""
+
+#: src/php/Settings/Integrations.php:1087
+msgid "Manage integrations with popular plugins and themes such as Contact Form 7, Elementor Pro, WPForms, and more."
+msgstr ""
+
+#: src/php/Settings/Integrations.php:1090
+msgid "You can activate and deactivate a plugin or theme by clicking on its logo."
+msgstr ""
+
+#. translators: 1: hCaptcha shortcode doc link, 2: integration doc link.
+#: src/php/Settings/Integrations.php:1100
+#, php-format
+msgid "Don't see your plugin or theme here? Use the `[hcaptcha]` %1$s or %2$s."
+msgstr ""
+
+#: src/php/Settings/Integrations.php:1104
+msgid "shortcode"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:1109
+msgid "request an integration"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:1121
+msgid "Active plugins and themes"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:1130
+msgid "Inactive plugins and themes"
+msgstr ""
+
+#. translators: 1: Plugin name.
+#: src/php/Settings/Integrations.php:1190
+#, php-format
+msgid "Install and activate %s plugin?"
+msgstr ""
+
+#. translators: 1: Theme name.
+#: src/php/Settings/Integrations.php:1192
+#, php-format
+msgid "Install and activate %s theme?"
+msgstr ""
+
+#. translators: 1: Plugin name.
+#: src/php/Settings/Integrations.php:1194
+#, php-format
+msgid "Activate %s plugin?"
+msgstr ""
+
+#. translators: 1: Plugin name.
+#: src/php/Settings/Integrations.php:1196
+#, php-format
+msgid "Deactivate %s plugin?"
+msgstr ""
+
+#. translators: 1: Theme name.
+#: src/php/Settings/Integrations.php:1198
+#, php-format
+msgid "Activate %s theme?"
+msgstr ""
+
+#. translators: 1: Theme name.
+#: src/php/Settings/Integrations.php:1200
+#, php-format
+msgid "Deactivate %s theme?"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:1201
+msgid "Select theme to activate:"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:1202
+msgid "Cannot deactivate the only theme on the site."
+msgstr ""
+
+#: src/php/Settings/Integrations.php:1203
+msgid "Also deactivate dependencies:"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:1204
+msgid "Deactivate all"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:1205
+msgid "Checking dependencies…"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:1207
+msgid "Activate plugin or theme by clicking on its logo."
+msgstr ""
+
+#: src/php/Settings/Integrations.php:1208
+msgid "Unexpected error."
+msgstr ""
+
+#: src/php/Settings/Integrations.php:1246
+#: src/php/Settings/Integrations.php:1291
+#: src/php/Settings/Integrations.php:1369
+msgid "Unsupported integration entity."
+msgstr ""
+
+#. translators: %s: comma-separated list of plugin names.
+#: src/php/Settings/Integrations.php:1267
+#, php-format
+msgid "%s will also be activated."
+msgstr ""
+
+#: src/php/Settings/Integrations.php:1518
+msgid "You are not allowed to deactivate plugins on this site."
+msgstr ""
+
+#. translators: %s: comma-separated list of plugin or theme names.
+#: src/php/Settings/Integrations.php:1534
+#, php-format
+msgid "Required by: %s"
+msgstr ""
+
+#. translators: %s: comma-separated list of plugin or theme names.
+#: src/php/Settings/Integrations.php:1667
+#, php-format
+msgid "Cannot deactivate this plugin because it is required by: %s."
+msgstr ""
+
+#: src/php/Settings/Integrations.php:1705
+msgid "This theme is not allowed on this site."
+msgstr ""
+
+#. translators: 1: Plugin name.
+#: src/php/Settings/Integrations.php:1737
+#, php-format
+msgid "%s plugin is installed and activated."
+msgid_plural "%s plugins are installed and activated."
+msgstr[0] ""
+
+#. translators: 1: Plugin name.
+#: src/php/Settings/Integrations.php:1747
+#, php-format
+msgid "%s plugin is activated."
+msgid_plural "%s plugins are activated."
+msgstr[0] ""
+
+#. translators: 1: Plugin name, 2: Error message.
+#: src/php/Settings/Integrations.php:1765
+#, php-format
+msgid "Error installing and activating %1$s plugin: %2$s"
+msgstr ""
+
+#. translators: 1: Plugin name, 2: Error message.
+#: src/php/Settings/Integrations.php:1771
+#, php-format
+msgid "Error activating %1$s plugin: %2$s"
+msgstr ""
+
+#. translators: %s: comma-separated list of plugin names.
+#: src/php/Settings/Integrations.php:1822
+#, php-format
+msgid "%s plugin is deactivated."
+msgid_plural "%s plugins are deactivated."
+msgstr[0] ""
+
+#. translators: 1: Theme name.
+#: src/php/Settings/Integrations.php:1870
+msgid "No default theme found."
+msgstr ""
+
+#. translators: 1: Theme name, 2: Error message.
+#: src/php/Settings/Integrations.php:1884
+#, php-format
+msgid "Error activating dependencies for %1$s theme: %2$s"
+msgstr ""
+
+#. translators: 1: Theme name, 2: Error message.
+#: src/php/Settings/Integrations.php:1900
+#, php-format
+msgid "Error installing and activating %1$s theme: %2$s"
+msgstr ""
+
+#. translators: 1: Theme name, 2: Error message.
+#: src/php/Settings/Integrations.php:1906
+#, php-format
+msgid "Error activating %1$s theme: %2$s"
+msgstr ""
+
+#. translators: 1: Theme name.
+#: src/php/Settings/Integrations.php:1920
+#, php-format
+msgid "%s theme is activated."
+msgstr ""
+
+#: src/php/Settings/Integrations.php:2106
+msgid "No plugin specified."
+msgstr ""
+
+#: src/php/Settings/Integrations.php:2112
+msgid "Sorry, you are not allowed to install plugins on this site."
+msgstr ""
+
+#: src/php/Settings/Integrations.php:2171
+#: src/php/Settings/Integrations.php:2386
+msgid "You are not allowed to manage plugins for this network."
+msgstr ""
+
+#: src/php/Settings/Integrations.php:2373
+msgid "You are not allowed to activate or deactivate plugins on this site."
+msgstr ""
+
+#: src/php/Settings/Integrations.php:2405
+msgid "You are not allowed to switch themes on this site."
+msgstr ""
+
+#: src/php/Settings/Integrations.php:2420
+msgid "No theme specified."
+msgstr ""
+
+#: src/php/Settings/Integrations.php:2426
+msgid "Sorry, you are not allowed to install themes on this site."
+msgstr ""
+
+#: src/php/Settings/Integrations.php:2576
+msgid "Unable to connect to the filesystem. Please confirm your credentials."
+msgstr ""
+
+#: src/php/Settings/Integrations.php:2700
+msgid "hCaptcha honeypot"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:2701
+msgid "form submit time token"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:2702
+msgid "native antispam service"
+msgstr ""
+
+#: src/php/Settings/Integrations.php:2703
+msgid "hCaptcha antispam service"
+msgstr ""
+
+#. translators: 1: form protection methods.
+#: src/php/Settings/Integrations.php:2716
+#, php-format
+msgid "The form is protected by the %1$s."
+msgstr ""
+
+#: src/php/Settings/Integrations.php:2818
+msgid "WooCommerce Checkout"
+msgstr ""
+
+#: src/php/Settings/ListPageBase.php:262
+msgid "Please select a bulk action."
+msgstr ""
+
+#: src/php/Settings/ListPageBase.php:263
+msgid "Please select at least one item to perform this action on."
+msgstr ""
+
+#: src/php/Settings/ListPageBase.php:264
+msgid "Doing bulk action..."
+msgstr ""
+
+#: src/php/Settings/ListPageBase.php:306
+msgid "Datepicker options"
+msgstr ""
+
+#: src/php/Settings/ListPageBase.php:325
+msgid "Apply"
+msgstr ""
+
+#: src/php/Settings/ListPageBase.php:363
+msgid "Failed to move the selected items to Trash."
+msgstr ""
+
+#: src/php/Settings/ListPageBase.php:364
+msgid "Selected items have been successfully moved to Trash."
+msgstr ""
+
+#: src/php/Settings/ListPageBase.php:368
+msgid "Failed to restore the selected items."
+msgstr ""
+
+#: src/php/Settings/ListPageBase.php:369
+msgid "Selected items have been successfully restored."
+msgstr ""
+
+#: src/php/Settings/ListPageBase.php:373
+msgid "Failed to permanently delete the selected items."
+msgstr ""
+
+#: src/php/Settings/ListPageBase.php:374
+msgid "Selected items have been successfully deleted permanently."
+msgstr ""
+
+#: src/php/Settings/ListPageBase.php:379
+msgid "Invalid bulk action."
+msgstr ""
+
+#: src/php/Settings/ListPageBase.php:575
+msgid "Today"
+msgstr ""
+
+#: src/php/Settings/ListPageBase.php:576
+msgid "Yesterday"
+msgstr ""
+
+#: src/php/Settings/ListPageBase.php:577
+msgid "Last 7 days"
+msgstr ""
+
+#: src/php/Settings/ListPageBase.php:578
+msgid "Last 30 days"
+msgstr ""
+
+#: src/php/Settings/ListPageBase.php:579
+msgid "Last 90 days"
+msgstr ""
+
+#: src/php/Settings/ListPageBase.php:580
+msgid "Last 1 year"
+msgstr ""
+
+#. translators: 1: plugin version.
+#: src/php/Settings/PluginSettingsBase.php:350
+#, php-format
+msgid "Version %s"
+msgstr ""
+
+#: src/php/Settings/PluginSettingsBase.php:376
+#: src/php/Settings/PluginSettingsBase.php:392
+msgid "Cannot save section status."
+msgstr ""
+
+#: src/php/Settings/SettingsTransfer.php:107
+msgid "Unsupported settings format."
+msgstr ""
+
+#: src/php/Settings/SettingsTransfer.php:139
+msgid "You are not allowed to import network-wide settings."
+msgstr ""
+
+#: src/php/Settings/SettingsTransfer.php:176
+msgid "Current and imported hCaptcha settings are the same."
+msgstr ""
+
+#: src/php/Settings/SystemInfo.php:47
+msgid "System Info"
+msgstr ""
+
+#: src/php/Settings/SystemInfo.php:92
+msgid "System info copied to the clipboard."
+msgstr ""
+
+#: src/php/Settings/SystemInfo.php:93
+msgid "Cannot copy info to the clipboard."
+msgstr ""
+
+#: src/php/Settings/SystemInfo.php:117
+msgid "Copy system info to clipboard"
+msgstr ""
+
+#: src/php/Settings/Tools.php:52
+msgid "Tools"
+msgstr "도구"
+
+#: src/php/Settings/Tools.php:75
+msgid "Export Options"
+msgstr ""
+
+#: src/php/Settings/Tools.php:78
+msgid "Import Options"
+msgstr ""
+
+#: src/php/Settings/Tools.php:154
+msgid "Export failed."
+msgstr ""
+
+#: src/php/Settings/Tools.php:155
+#: src/php/Settings/Tools.php:200
+#: src/php/Settings/Tools.php:211
+msgid "Import failed."
+msgstr ""
+
+#: src/php/Settings/Tools.php:156
+msgid "Please select a JSON file."
+msgstr ""
+
+#: src/php/Settings/Tools.php:254
+msgid "Manage migration wizard, export and import of hCaptcha plugin settings."
+msgstr ""
+
+#: src/php/Settings/Tools.php:262
+#: src/php/Settings/Tools.php:281
+msgid "Export"
+msgstr ""
+
+#: src/php/Settings/Tools.php:266
+msgid "Export your hCaptcha settings to a JSON file."
+msgstr ""
+
+#: src/php/Settings/Tools.php:270
+msgid "Include site, secret, and MaxMind license keys"
+msgstr ""
+
+#: src/php/Settings/Tools.php:275
+msgid "Including keys will export sensitive data. Only use this file in a trusted environment."
+msgstr ""
+
+#: src/php/Settings/Tools.php:285
+#: src/php/Settings/Tools.php:317
+msgid "Import"
+msgstr ""
+
+#: src/php/Settings/Tools.php:288
+msgid "Import your hCaptcha settings from a JSON file. Missing settings keep their current values. An empty form list disables all forms for that integration."
+msgstr ""
+
+#: src/php/Settings/Tools.php:291
+msgid "Select JSON file"
+msgstr ""
+
+#: src/php/Settings/Tools.php:293
+#: src/php/Settings/Tools.php:294
+msgid "No file selected"
+msgstr ""
+
+#: src/php/Settings/Tools.php:300
+msgid "The file omits these integrations. Their current form selections will be kept."
+msgstr ""
+
+#: src/php/Settings/Tools.php:306
+msgid "Include site, secret, and MaxMind license keys, the mode, and Enterprise hosts"
+msgstr ""
+
+#: src/php/Settings/Tools.php:311
+msgid "Including keys will import sensitive data. Only use this file in a trusted environment."
+msgstr ""
+
+#: src/php/SimpleDownloadMonitor/Form.php:161
+msgid "Verify to download"
+msgstr ""
+
+#: src/php/SimpleDownloadMonitor/Form.php:166
+msgid "Download"
+msgstr ""
+
+#: src/php/SupportCandy/Form.php:63
+msgid "Create ticket"
+msgstr ""
+
+#: src/php/WC/AddPaymentMethod.php:81
+msgid "Please log in to add a payment method."
+msgstr ""
+
+#: src/php/WC/AddPaymentMethod.php:163
+#: src/php/WC/OrderPay.php:83
+msgid "Please complete the hCaptcha challenge and try again."
+msgstr ""
+
+#: src/php/Wordfence/General.php:238
+msgid "hCaptcha integration is active"
+msgstr ""
+
+#: src/php/Wordfence/General.php:239
+msgid "Wordfence CAPTCHA settings still apply to forms without hCaptcha protection."
+msgstr ""
+
+#: src/php/WP/PasswordProtected.php:100
+msgid "REST password attempts require the protected password form."
+msgstr ""
+
+#: src/php/WPForms/Form.php:675
+msgid "Upload expired or upload limit reached. Please try again later."
+msgstr ""
+
+#. translators: %d: number of detected surfaces.
+#: assets/js/migration-wizard.js:265
+#: assets/js/migration-wizard.min.js:1
+#, js-format
+msgid "We found existing CAPTCHA protection on %d surface."
+msgid_plural "We found existing CAPTCHA protection on %d surfaces."
+msgstr[0] "항목 %d개에서 기존 CAPTCHA 보호 기능을 찾았습니다."
+
+#. translators: %d: number of migratable surfaces.
+#: assets/js/migration-wizard.js:271
+#: assets/js/migration-wizard.min.js:1
+#, js-format
+msgid "%d surface can be migrated to hCaptcha."
+msgid_plural "%d surfaces can be migrated to hCaptcha."
+msgstr[0] "항목 %d개를 hCaptcha로 이전할 수 있습니다."
+
+#. translators: 1: Form source, 2: Form ID.
+#: src/php/Admin/Events/TableBase.php:237
+#, php-format
+msgid "Select %1$s form %2$s"
+msgstr "%1$s 양식 %2$s 선택"
+
+#. translators: 1: Event ID, 2: Form source, 3: Form ID.
+#: src/php/Admin/Events/TableBase.php:240
+#, php-format
+msgid "Select event %1$d for %2$s form %3$s"
+msgstr "%2$s 양식 %3$s의 이벤트 %1$d 선택"
+
+#: src/php/Admin/Notifications.php:372
+msgid "Turn on statistics"
+msgstr "통계 켜기"
+
+#. translators: %s: Link to turn on statistics or upgrade to Pro.
+#: src/php/Admin/Notifications.php:376
+#, php-format
+msgid "%s to view recorded form events."
+msgstr "기록된 양식 이벤트를 보려면 %s."
+
+#. translators: %s: Widget size link.
+#: src/php/Admin/Notifications.php:401
+#, php-format
+msgid "Select %s to use passive mode without a visible widget."
+msgstr "보이는 위젯 없이 패시브 모드를 사용하려면 %s을(를) 선택하세요."
+
+#. translators: %s: Upgrade link.
+#: src/php/Admin/Notifications.php:406
+#, php-format
+msgid "%s to use passive mode with your invisible widget."
+msgstr "보이지 않는 위젯에서 패시브 모드를 사용하려면 %s."
+
+#: src/php/Admin/Notifications.php:553
+msgid "Previous notification"
+msgstr "이전 알림"
+
+#: src/php/Admin/Notifications.php:554
+msgid "Next notification"
+msgstr "다음 알림"
+
+#: src/php/CF7/Admin.php:433
+msgid "The hCaptcha settings for this form are independent of the Stripe payment field."
+msgstr "이 양식의 hCaptcha 설정은 Stripe 결제 필드와 별개입니다."
+
+#: src/php/Main.php:687
+msgid "hCaptcha is waiting to load."
+msgstr "hCaptcha 로드 대기 중입니다."
+
+#: src/php/MigrationWizard/Detectors/ACFEDetector.php:93
+msgid "ACF Extended has reCAPTCHA keys configured. ACFE forms may use reCAPTCHA."
+msgstr "ACF Extended에 reCAPTCHA 키가 설정되어 있습니다. ACFE 양식에서 reCAPTCHA를 사용할 수 있습니다."
+
+#: src/php/MigrationWizard/Detectors/BrevoDetector.php:74
+msgid "Brevo has forms with reCAPTCHA keys configured."
+msgstr "Brevo에 reCAPTCHA 키가 설정된 양식이 있습니다."
+
+#: src/php/MigrationWizard/Detectors/BrevoDetector.php:83
+msgid "Brevo has forms with Cloudflare Turnstile keys configured."
+msgstr "Brevo에 Cloudflare Turnstile 키가 설정된 양식이 있습니다."
+
+#: src/php/MigrationWizard/Detectors/CF7RecaptchaDetector.php:98
+msgid "CF7 has reCAPTCHA keys configured. All CF7 forms may use reCAPTCHA."
+msgstr "CF7에 reCAPTCHA 키가 설정되어 있습니다. 모든 CF7 양식에서 reCAPTCHA를 사용할 수 있습니다."
+
+#: src/php/MigrationWizard/Detectors/CoBlocksDetector.php:66
+msgid "CoBlocks has reCAPTCHA v3 keys configured. CoBlocks forms may use reCAPTCHA."
+msgstr "CoBlocks에 reCAPTCHA v3 키가 설정되어 있습니다. CoBlocks 양식에서 reCAPTCHA를 사용할 수 있습니다."
+
+#: src/php/MigrationWizard/Detectors/EssentialBlocksDetector.php:64
+msgid "An Essential Blocks form contains a Google reCAPTCHA block. hCaptcha hides it while the form integration is enabled."
+msgstr "Essential Blocks 양식에 Google reCAPTCHA 블록이 있습니다. 양식 연동이 활성화된 동안 hCaptcha가 이 블록을 숨깁니다."
+
+#: src/php/MigrationWizard/Detectors/FluentFormsDetector.php:78
+msgid "Fluent Forms has reCAPTCHA keys configured. Forms may use reCAPTCHA."
+msgstr "Fluent Forms에 reCAPTCHA 키가 설정되어 있습니다. 양식에서 reCAPTCHA를 사용할 수 있습니다."
+
+#: src/php/MigrationWizard/Detectors/ForminatorDetector.php:74
+msgid "Forminator has reCAPTCHA keys configured. Forms may use reCAPTCHA."
+msgstr "Forminator에 reCAPTCHA 키가 설정되어 있습니다. 양식에서 reCAPTCHA를 사용할 수 있습니다."
+
+#: src/php/MigrationWizard/Detectors/GravityFormsRecaptchaDetector.php:72
+msgid "Gravity Forms has reCAPTCHA keys configured. Individual forms may use reCAPTCHA fields."
+msgstr "Gravity Forms에 reCAPTCHA 키가 설정되어 있습니다. 개별 양식에서 reCAPTCHA 필드를 사용할 수 있습니다."
+
+#: src/php/MigrationWizard/Detectors/KadenceDetector.php:95
+msgid "Kadence Blocks has reCAPTCHA keys configured. Kadence forms may use reCAPTCHA."
+msgstr "Kadence Blocks에 reCAPTCHA 키가 설정되어 있습니다. Kadence 양식에서 reCAPTCHA를 사용할 수 있습니다."
+
+#: src/php/MigrationWizard/Detectors/KadenceDetector.php:120
+msgid "Kadence Blocks has Turnstile keys configured. Kadence forms may use Turnstile."
+msgstr "Kadence Blocks에 Turnstile 키가 설정되어 있습니다. Kadence 양식에서 Turnstile을 사용할 수 있습니다."
+
+#: src/php/MigrationWizard/Detectors/MailPoetDetector.php:72
+msgid "MailPoet has reCAPTCHA v2 keys configured."
+msgstr "MailPoet에 reCAPTCHA v2 키가 설정되어 있습니다."
+
+#: src/php/MigrationWizard/Detectors/MailPoetDetector.php:77
+msgid "MailPoet has invisible reCAPTCHA keys configured."
+msgstr "MailPoet에 보이지 않는 reCAPTCHA 키가 설정되어 있습니다."
+
+#: src/php/MigrationWizard/Detectors/MailPoetDetector.php:82
+msgid "MailPoet has Turnstile keys configured."
+msgstr "MailPoet에 Turnstile 키가 설정되어 있습니다."
+
+#. translators: %s: CAPTCHA provider name.
+#: src/php/MigrationWizard/Detectors/MECDetector.php:136
+#, php-format
+msgid "MEC Pro booking uses %s. The hCaptcha booking integration suppresses MEC CAPTCHA on this form."
+msgstr "MEC Pro 예약에 %s이(가) 사용됩니다. hCaptcha 예약 연동은 이 양식에서 MEC CAPTCHA를 비활성화합니다."
+
+#. translators: %s: CAPTCHA provider name.
+#: src/php/MigrationWizard/Detectors/MECDetector.php:155
+#, php-format
+msgid "MEC Frontend Event Submission uses %s. The hCaptcha event submission integration suppresses MEC CAPTCHA on this form."
+msgstr "MEC 프런트엔드 이벤트 제출에 %s이(가) 사용됩니다. hCaptcha 이벤트 제출 연동은 이 양식에서 MEC CAPTCHA를 비활성화합니다."
+
+#: src/php/MigrationWizard/Detectors/MetFormDetector.php:92
+msgid "MetForm has reCAPTCHA keys configured. Forms may use reCAPTCHA."
+msgstr "MetForm에 reCAPTCHA 키가 설정되어 있습니다. 양식에서 reCAPTCHA를 사용할 수 있습니다."
+
+#: src/php/MigrationWizard/Detectors/NinjaFormsDetector.php:79
+msgid "Ninja Forms has reCAPTCHA keys configured. Forms may use reCAPTCHA."
+msgstr "Ninja Forms에 reCAPTCHA 키가 설정되어 있습니다. 양식에서 reCAPTCHA를 사용할 수 있습니다."
+
+#: src/php/MigrationWizard/Detectors/OtterDetector.php:66
+msgid "Otter Blocks has reCAPTCHA keys configured. Otter Blocks forms may use reCAPTCHA."
+msgstr "Otter Blocks에 reCAPTCHA 키가 설정되어 있습니다. Otter Blocks 양식에서 reCAPTCHA를 사용할 수 있습니다."
+
+#: src/php/MigrationWizard/Detectors/ReallySimpleCaptchaDetector.php:83
+msgid "Contact Form 7 contains Really Simple CAPTCHA tags. Check each form after replacement."
+msgstr "Contact Form 7에 Really Simple CAPTCHA 태그가 있습니다. 교체 후 각 양식을 확인하세요."
+
+#: src/php/MigrationWizard/Detectors/SimpleTurnstileDetector.php:117
+msgid "Detected via individual toggle option."
+msgstr "개별 전환 옵션을 통해 감지했습니다."
+
+#: src/php/MigrationWizard/Detectors/SpectraDetector.php:73
+msgid "Spectra has reCAPTCHA keys configured. Spectra forms may use reCAPTCHA."
+msgstr "Spectra에 reCAPTCHA 키가 설정되어 있습니다. Spectra 양식에서 reCAPTCHA를 사용할 수 있습니다."
+
+#: src/php/MigrationWizard/Detectors/WooCommercePayPalPaymentsDetector.php:66
+msgid "PayPal Payments reCAPTCHA is enabled. Test every payment flow after migration."
+msgstr "PayPal Payments reCAPTCHA가 활성화되어 있습니다. 마이그레이션 후 모든 결제 절차를 테스트하세요."
+
+#. translators: %s: CAPTCHA provider name.
+#: src/php/MigrationWizard/Detectors/WPFormsRecaptchaDetector.php:109
+#, php-format
+msgid "WPForms has %s configured. Individual forms may or may not use it."
+msgstr "WPForms에 %s이(가) 설정되어 있습니다. 사용 여부는 양식마다 다를 수 있습니다."
+
+#. translators: %s: Statistics switch link.
+#: src/php/Settings/EventsPage.php:176
+#, php-format
+msgid "To view form events, turn on the %s on the Advanced settings page."
+msgstr "양식 이벤트를 보려면 고급 설정 페이지에서 %s을(를) 켜세요."
+
+#. translators: %s: Pro account link.
+#: src/php/Settings/EventsPage.php:179
+#, php-format
+msgid "To view form events, upgrade to a %s."
+msgstr "양식 이벤트를 보려면 %s(으)로 업그레이드하세요."
+
+#: src/php/Settings/Integrations.php:1784
+msgid "No plugins were deactivated in the current settings scope."
+msgstr "현재 설정 범위에서 비활성화된 플러그인이 없습니다."
+
+#. translators: %s: Comma-separated list of plugin names.
+#: src/php/Settings/Integrations.php:1929
+#, php-format
+msgid "The dependent plugin %s is also activated."
+msgid_plural "The dependent plugins %s are also activated."
+msgstr[0] "종속 플러그인 %s도 활성화되었습니다."
+
+#. translators: 1: WooCommerce Checkout integration link.
+#: src/php/Settings/Integrations.php:2823
+#, php-format
+msgid "PayPal buttons on the checkout page have their own hCaptcha. If you enable %1$s, the buttons share the checkout widget."
+msgstr "결제 페이지의 PayPal 버튼에는 별도의 hCaptcha가 있습니다. %1$s을(를) 활성화하면 버튼에서 결제 위젯을 공유합니다."
+
+#: src/php/Settings/ListPageBase.php:265
+msgid "The bulk action result is unknown. Refresh the page to check the selected items."
+msgstr "일괄 작업 결과를 알 수 없습니다. 페이지를 새로 고쳐 선택한 항목을 확인하세요."

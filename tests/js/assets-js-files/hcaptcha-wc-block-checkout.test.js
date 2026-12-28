@@ -137,6 +137,20 @@ describe( 'hCaptcha WooCommerce block checkout', () => {
 		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
 	} );
 
+	test.each( [ 'GET', 'POST' ] )( 'ignores URL and Request resources for unrelated %s requests', ( method ) => {
+		const url = new URL( '/other-route', window.location.href );
+		const config = { method, body: method === 'POST' ? '{}' : undefined };
+
+		for ( const resource of [ url, { url: url.href, method } ] ) {
+			const args = [ resource, { ...config } ];
+			window.hCaptchaWCBlockCheckout.fetchBefore( eventWithArgs( 'hCaptchaFetch:before', args ) );
+			window.hCaptchaWCBlockCheckout.fetchComplete( eventWithArgs( 'hCaptchaFetch:complete', args ) );
+			expect( args[ 1 ] ).toEqual( config );
+		}
+
+		expect( window.hCaptchaBindEvents ).not.toHaveBeenCalled();
+	} );
+
 	test( 'reuses existing app object', () => {
 		jest.resetModules();
 		const existingApp = {

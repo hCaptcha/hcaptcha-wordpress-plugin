@@ -87,7 +87,7 @@
 }
 
 .hcaptcha-integrations table tr .hcaptcha-integrations-entity {
-	color: #ffffff;
+	color: #3c434a;
 	background: #4de1d2;
 	border: 1px #4de1d2 solid;
 	border-radius: 2px;
@@ -154,9 +154,8 @@
 
 .hcaptcha-integrations table tr td fieldset label {
 	width: 100%;
-	white-space: nowrap;
-	text-overflow: ellipsis;
-	overflow: hidden;
+	white-space: normal;
+	overflow-wrap: anywhere;
 }
 
 .hcaptcha-integrations table tr.hcaptcha-integrations-paypal-payments-status td {

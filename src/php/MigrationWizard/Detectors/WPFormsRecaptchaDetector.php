@@ -104,7 +104,11 @@ class WPFormsRecaptchaDetector extends AbstractDetector {
 				$captcha_provider,
 				$surface_id,
 				DetectionResult::CONFIDENCE_MEDIUM,
-				'WPForms has ' . $captcha_provider . ' configured. Individual forms may or may not use it.'
+				sprintf(
+					/* translators: %s: CAPTCHA provider name. */
+					__( 'WPForms has %s configured. Individual forms may or may not use it.', 'hcaptcha-for-forms-and-more' ),
+					$captcha_provider
+				)
 			);
 		}
 

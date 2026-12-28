@@ -13,6 +13,7 @@
 namespace HCaptcha\Tests\Integration\DownloadManager;
 
 use HCaptcha\DownloadManager\DownloadManager;
+use HCaptcha\DownloadManager\Register;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use ReflectionClass;
@@ -66,6 +67,54 @@ class DownloadManagerTest extends HCaptchaPluginWPTestCase {
 		self::assertSame( 10, has_filter( 'wpdm_download_link', [ $subject, 'add_hcaptcha' ] ) );
 		self::assertSame( 10, has_action( 'wpdm_onstart_download', [ $subject, 'verify' ] ) );
 		self::assertSame( 20, has_action( 'wp_head', [ $subject, 'print_inline_styles' ] ) );
+	}
+
+	/**
+	 * Preparing a hidden download column must not register unused forms.
+	 */
+	public function test_table_widget_registration(): void {
+		$subject = new DownloadManager();
+		$tag     = 'wpdm_all_packages';
+		$link    = '<a class="wpdm-download-link" href="/?wpdmdl=12">Download</a>';
+		$vars    = [ 'ID' => 12 ];
+		$count   = did_action( 'hcap_register_form' );
+
+		$subject->begin_table( false, $tag );
+		$subject->add_hcaptcha( $link, $vars );
+		self::assertSame( '<table></table>', $subject->render_table_widgets( '<table></table>', $tag ) );
+		self::assertSame( $count, did_action( 'hcap_register_form' ) );
+
+		$subject->begin_table( false, $tag );
+		$html = $subject->add_hcaptcha( $link, $vars );
+		self::assertSame( $count, did_action( 'hcap_register_form' ) );
+		self::assertSame( 1, substr_count( $subject->render_table_widgets( $html, $tag ), '<h-captcha' ) );
+		self::assertSame( $count + 1, did_action( 'hcap_register_form' ) );
+
+		$subject->begin_table( 'Cached table', $tag );
+		self::assertStringContainsString( '<h-captcha', $subject->add_hcaptcha( $link, $vars ) );
+	}
+
+	/**
+	 * Keep the first locked row and the package title searchable without indexing the disclosure.
+	 */
+	public function test_table_search(): void {
+		$subject = new DownloadManager();
+		$atts    = [
+			'jstable' => '1',
+			'cols'    => 'title,download_link|update_date',
+		];
+		$notice  = '<p class="hcaptcha-invisible-disclosure">Privacy Policy</p>';
+		$date    = '<td class="__dt_col_1">Date</td>';
+		$table   = '<td class="__dt_col_0">Locked</td>' . $date .
+			'<td class="__dt_col_0"><a>Title &amp; text</a>' . $notice . '<button>Download</button></td>';
+		$html    = $subject->filter_table_search( $table, 'wpdm_all_packages', $atts );
+
+		self::assertStringContainsString( 'data-search="Locked"', $html );
+		self::assertStringContainsString( 'data-search="Title &amp; text Download"', $html );
+		self::assertStringContainsString( $date, $html );
+		self::assertStringContainsString( $notice, $html );
+		self::assertSame( $table, $subject->filter_table_search( $table, 'wpdm_package', $atts ) );
+		self::assertSame( $table, $subject->filter_table_search( $table, 'wpdm_all_packages', [] ) );
 	}
 
 	/**
@@ -454,7 +503,34 @@ class DownloadManagerTest extends HCaptchaPluginWPTestCase {
 
 		self::assertStringContainsString( '<style>', $css );
 		self::assertStringContainsString( '.hcaptcha-download-manager', $css );
+		self::assertStringContainsString( '.col-6:has(.hcaptcha-download-manager .h-captcha[data-size="normal"])', $css );
+		self::assertMatchesRegularExpression( '/min-width:\s*min\(100%,\s*332px\)/', $css );
 		self::assertStringContainsString( 'margin-bottom', $css );
 		self::assertStringContainsString( '--color-primary', $css );
+	}
+
+	/** The registration form gets the script that renews the challenge after a refusal. */
+	public function test_registration_script(): void {
+		new Register();
+
+		self::assertFalse( wp_script_is( 'hcaptcha-download-manager' ) );
+
+		ob_start();
+		do_action( 'wpdm_register_form' );
+		$output = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'name="hcaptcha_download_manager_register_nonce"', $output );
+		self::assertTrue( wp_script_is( 'hcaptcha-download-manager' ) );
+	}
+
+	/** Unverified registrations stop before the Download Manager session write. */
+	public function test_registration_before_session(): void {
+		$subject = new Register();
+		self::assertSame( 9, has_action( 'init', [ $subject, 'verify_before_session' ] ) );
+		$subject->verify_before_session();
+
+		$_POST['wpdm_reg'] = [ 'user_login' => 'subscriber' ];
+		$this->expectException( \WPDieException::class );
+		$subject->verify_before_session();
 	}
 }

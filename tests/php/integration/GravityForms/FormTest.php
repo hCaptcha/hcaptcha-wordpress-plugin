@@ -12,6 +12,8 @@
 
 namespace HCaptcha\Tests\Integration\GravityForms;
 
+use DOMDocument;
+use DOMXPath;
 use GF_Field;
 use GFAPI;
 use GFFormDisplay;
@@ -120,6 +122,61 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * A literal shortcode example must not suppress the automatic widget.
+	 *
+	 * @param string $location Submit button location.
+	 * @param string $content  HTML field content.
+	 *
+	 * @dataProvider dp_shortcode_example
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	public function test_shortcode_example( string $location, string $content ): void {
+		update_option( 'hcaptcha_settings', [ 'gravity_status' => [ 'form' ] ] );
+		hcaptcha()->init_hooks();
+		new Form();
+
+		add_shortcode( 'hcaptcha', static fn() => HCaptcha::form() );
+
+		$form_id = GFAPI::add_form(
+			[
+				'title'  => 'Shortcode example',
+				'fields' => [
+					[
+						'id'      => 1,
+						'type'    => 'html',
+						'content' => $content,
+					],
+				],
+				'button' => [
+					'type'     => 'text',
+					'location' => $location,
+					'text'     => 'Submit',
+				],
+			]
+		);
+
+		self::assertIsInt( $form_id );
+
+		$html = gravity_form( $form_id, false, false, false, null, false, 0, false );
+
+		self::assertStringContainsString( '[hcaptcha]', $html );
+		self::assertSame( 1, substr_count( $html, 'class="h-captcha"' ) );
+	}
+
+	/**
+	 * Literal examples with and without a working shortcode in the same field.
+	 *
+	 * @return array
+	 */
+	public function dp_shortcode_example(): array {
+		return [
+			[ 'inline', '<code>[[hcaptcha]]</code>' ],
+			[ 'bottom', '<code>[[hcaptcha]]</code>' ],
+			[ 'bottom', '[[hcaptcha]] [hcaptcha size="compact"]' ],
+		];
+	}
+
+	/**
 	 * Embedded hCaptcha verification controls whether Gravity Forms saves a regular entry.
 	 *
 	 * @param string    $token   Widget response.
@@ -196,6 +253,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 			$_POST['input_3_6'],
 			$_POST['input_4'],
 			$_POST['input_5'],
+			$_POST['gform_save'],
 			$_POST['gform_submit'],
 			$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ]
 		);
@@ -312,6 +370,18 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		self::assertSame( $expected, $subject->add_hcaptcha( '', $form ) );
 	}
 
+	/** Frontend validation renders the form again through admin-ajax.php. */
+	public function test_add_hcaptcha_on_ajax_validation(): void {
+		set_current_screen( 'edit-post' );
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		$form    = [ 'id' => 23 ];
+		$subject = new Form();
+		$subject->gform_open( '', $form );
+		$html = $subject->add_hcaptcha( '<button type="submit">Send</button>', $form );
+		$subject->gform_close( '', $form );
+		self::assertStringContainsString( 'name="hcaptcha-widget-id"', $html );
+	}
+
 	/**
 	 * Data provider for test_add_captcha().
 	 *
@@ -410,6 +480,16 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		self::assertSame( $markup, $subject->gform_open( $markup, $form ) );
 		self::assertSame( 10, has_filter( 'hcap_form_args', [ $subject, 'hcap_form_args' ] ) );
 		self::assertSame( $form_id, $this->get_protected_property( $subject, 'form_id' ) );
+	}
+
+	/** Save and Continue ends with a separate confirmation filter. */
+	public function test_gform_save_confirmation(): void {
+		$subject = new Form();
+		$form    = [ 'id' => 42 ];
+		$subject->gform_open( '', $form );
+		self::assertSame( 10, has_filter( 'hcap_form_args', [ $subject, 'hcap_form_args' ] ) );
+		self::assertSame( 'Saved', apply_filters( 'gform_get_form_save_confirmation_filter', 'Saved', $form ) );
+		self::assertFalse( has_filter( 'hcap_form_args', [ $subject, 'hcap_form_args' ] ) );
 	}
 
 	/**
@@ -894,17 +974,51 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	 */
 	public function test_form_validation_errors_markup(): void {
 		$error_message            = 'Some hCaptcha error.';
-		$validation_errors_markup = '<a href="https:://test.test/some-url">Some text with hCaptcha: </a>';
-		$expected                 = "<div>$error_message</div>";
+		$before                   = '<li><a href="#name">Name: Missing</a></li><li><a href="#email">Email: Invalid</a></li><li>';
+		$after                    = '</li><li><a href="#phone">Phone: Missing</a></li>';
+		$validation_errors_markup = $before . '<a class="gform_validation_error_link" href="">hCaptcha: Error</a>' . $after;
+		$expected                 = $before . "<div>$error_message</div>" . $after;
 		$form                     = [];
 
 		$subject = new Form();
 
-		$subject->form_validation_errors_markup( $validation_errors_markup, $form );
+		self::assertSame( $validation_errors_markup, $subject->form_validation_errors_markup( $validation_errors_markup, $form ) );
 
 		$this->set_protected_property( $subject, 'error_message', $error_message );
 
 		self::assertSame( $expected, $subject->form_validation_errors_markup( $validation_errors_markup, $form ) );
+	}
+
+	/**
+	 * A field named hCaptcha must keep its own validation link and message.
+	 *
+	 * @throws ReflectionException ReflectionException.
+	 */
+	public function test_validation_summary_preserves_field_named_hcaptcha(): void {
+		$subject = new Form();
+		$field   = $this->get_gf_field(
+			[
+				'id'                 => 1,
+				'formId'             => 42,
+				'type'               => 'text',
+				'label'              => 'hCaptcha',
+				'failed_validation'  => true,
+				'validation_message' => 'This field is required.',
+			]
+		);
+		$form    = [
+			'id'     => 42,
+			'fields' => [ $field ],
+		];
+
+		$this->set_protected_property( $subject, 'error_message', 'Please complete the hCaptcha.' );
+
+		$markup = GFFormDisplay::get_validation_errors_markup( $form, [], true );
+
+		self::assertStringContainsString( 'href="#field_42_1"', $markup );
+		self::assertStringContainsString( 'hCaptcha: This field is required.</a>', $markup );
+		self::assertStringContainsString( '<div>Please complete the hCaptcha.</div>', $markup );
+		self::assertSame( 1, substr_count( $markup, 'Please complete the hCaptcha.' ) );
 	}
 
 	/**
@@ -1082,5 +1196,377 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		}
 
 		return $field;
+	}
+
+	/**
+	 * A required upload and Save and Continue must work before the last page is visible.
+	 *
+	 * @param string $mode   Integration mode.
+	 * @param bool   $save   Enable Save and Continue.
+	 * @param bool   $upload Include an early upload.
+	 * @dataProvider multipage_actions
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	public function test_multipage_actions( string $mode, bool $save, bool $upload ): void {
+		update_option( 'hcaptcha_settings', [ 'gravity_status' => [ 'shortcode' === $mode ? 'embed' : $mode ] ] );
+		hcaptcha()->init_hooks();
+		$subject = new Form();
+		$type    = 'text';
+		if ( 'embed' === $mode ) {
+			new Field();
+			$type = 'hcaptcha';
+		} elseif ( 'shortcode' === $mode ) {
+			add_shortcode( 'hcaptcha', static fn( $args ) => HCaptcha::form( (array) $args ) );
+			$type = 'html';
+		}
+
+		$form = $this->create_gravity_form(
+			[
+				[
+					'id'            => 1,
+					'type'          => $upload ? 'fileupload' : 'text',
+					'label'         => 'Required field',
+					'pageNumber'    => 1,
+					'multipleFiles' => $upload,
+					'isRequired'    => true,
+				],
+				[
+					'id'             => 2,
+					'type'           => 'page',
+					'pageNumber'     => 2,
+					'nextButton'     => [
+						'type' => 'text',
+						'text' => 'Next',
+					],
+					'previousButton' => [
+						'type' => 'text',
+						'text' => 'Previous',
+					],
+				],
+				[
+					'id'         => 3,
+					'type'       => $type,
+					'content'    => 'html' === $type ? '[[hcaptcha]] [hcaptcha size="compact"]' : '',
+					'label'      => 'Last page field',
+					'pageNumber' => 2,
+				],
+			],
+			[
+				'pagination'     => [
+					'type'  => 'steps',
+					'pages' => [ 'First', 'Last' ],
+				],
+				'button'         => [
+					'type' => 'text',
+					'text' => 'Submit',
+				],
+				'lastPageButton' => [
+					'type' => 'text',
+					'text' => 'Previous',
+				],
+				'save'           => [
+					'enabled' => $save,
+					'button'  => [
+						'type' => 'link',
+						'text' => 'Save and Continue Later',
+					],
+				],
+			]
+		);
+		$id   = $form['id'];
+		$html = gravity_form( $id, false, false, false, null, false, 0, false );
+		$doc  = new DOMDocument();
+		$doc->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new DOMXPath( $doc );
+		$root  = "//form[@id='gform_$id']";
+		$first = "//*[@id='gform_page_{$id}_1']";
+		$last  = "//*[@id='gform_page_{$id}_2']";
+		self::assertStringContainsString( 'display:none', $xpath->evaluate( "string($last/@style)" ) );
+		self::assertSame( 1, $xpath->query( "$root//h-captcha" )->length );
+		self::assertSame( 1, $xpath->query( "$root/h-captcha" )->length );
+		self::assertSame( 1, $xpath->query( "$root//input[@name='hcaptcha-widget-id']" )->length );
+		if ( 'shortcode' === $mode ) {
+			self::assertStringContainsString( '[hcaptcha]', $xpath->evaluate( "string($last)" ) );
+			self::assertSame( 'compact', $xpath->evaluate( "string($root/h-captcha/@data-size)" ) );
+		}
+
+		$_POST[ Base::NONCE ]                  = $xpath->evaluate( "string($root//input[@name='gravity_forms_nonce']/@value)" );
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = $xpath->evaluate( "string($root//input[@name='hcaptcha-widget-id']/@value)" );
+		if ( $upload ) {
+			self::assertSame( 1, $xpath->query( "$first//*[@id='field_{$id}_1']" )->length );
+			self::assertTrue( wp_script_is( 'hcaptcha-form-upload' ) );
+			$this->prepare_verify_request( 'upload-token' );
+			self::assertSame( $form['fields'][0], $subject->verify_upload( $form['fields'][0], $form ) );
+		}
+
+		if ( $save ) {
+			self::assertSame( 1, $xpath->query( "$first//*[contains(@class,'gform_save_link')]" )->length );
+			$_POST['gform_save'] = '1';
+			unset( $_POST['h-captcha-response'] );
+			$this->prepare_verify_request( 'draft-token' );
+			self::assertSame( $form, $subject->verify_draft( $form ) );
+		}
+	}
+
+	/** Exercise both intermediate actions independently and together. */
+	public static function multipage_actions(): array {
+		return [
+			'auto save'       => [ 'form', true, false ],
+			'auto upload'     => [ 'form', false, true ],
+			'embedded widget' => [ 'embed', true, true ],
+			'shortcode'       => [ 'shortcode', true, true ],
+		];
+	}
+
+	/**
+	 * Every field that receives a file needs the widget from the first page.
+	 *
+	 * @param array $field Field settings.
+	 * @dataProvider dp_early_file
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	public function test_early_file( array $field ): void {
+		update_option( 'hcaptcha_settings', [ 'gravity_status' => [ 'form' ] ] );
+		hcaptcha()->init_hooks();
+		new Form();
+
+		$form = $this->create_gravity_form(
+			[
+				array_merge(
+					[
+						'id'         => 1,
+						'label'      => 'File',
+						'pageNumber' => 1,
+					],
+					$field
+				),
+				[
+					'id'         => 2,
+					'type'       => 'page',
+					'pageNumber' => 2,
+					'nextButton' => [
+						'type' => 'text',
+						'text' => 'Next',
+					],
+				],
+				[
+					'id'         => 3,
+					'type'       => 'text',
+					'label'      => 'Text',
+					'pageNumber' => 2,
+				],
+			],
+			[
+				'pagination'     => [
+					'type'  => 'steps',
+					'pages' => [ 'First', 'Last' ],
+				],
+				'button'         => [ 'type' => 'text' ],
+				'lastPageButton' => [ 'type' => 'text' ],
+			]
+		);
+
+		$html = gravity_form( $form['id'], false, false, false, null, false, 0, false );
+
+		// The widget stands before the pages, so the visitor can use it on each of them.
+		self::assertSame( 1, substr_count( $html, 'class="h-captcha"' ) );
+		self::assertLessThan( strpos( $html, "id='gform_page_{$form['id']}_1'" ), strpos( $html, 'class="h-captcha"' ) );
+	}
+
+	/** Fields of Gravity Forms that receive a file. */
+	public static function dp_early_file(): array {
+		return [
+			'file upload'       => [ [ 'type' => 'fileupload' ] ],
+			'post image'        => [ [ 'type' => 'post_image' ] ],
+			'post custom field' => [
+				[
+					'type'                => 'post_custom_field',
+					'inputType'           => 'fileupload',
+					'postCustomFieldName' => 'file',
+				],
+			],
+		];
+	}
+
+	/** The upload filter uses the resolved Gravity Forms form and honors embed-only settings. */
+	public function test_multifile_upload_guard(): void {
+		$field = (object) [ 'type' => 'fileupload' ];
+		$form  = [
+			'id'     => 42,
+			'fields' => [ $field ],
+		];
+		hcaptcha()->settings()->set( 'gravity_status', [ 'embed' ] );
+		$subject = new Form();
+		self::assertSame( $field, $subject->verify_upload( $field, $form ) );
+		hcaptcha()->settings()->set( 'gravity_status', [ 'form' ] );
+		$subject = new Form();
+		self::assertSame( 10, has_filter( 'gform_multifile_upload_field', [ $subject, 'verify_upload' ] ) );
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter(
+			'wp_die_ajax_handler',
+			static function () {
+				return static function () {};
+			}
+		);
+		ob_start();
+		$subject->verify_upload( $field, $form );
+		$response = json_decode( (string) ob_get_clean(), true );
+		self::assertSame( 403, $response['error']['code'] );
+	}
+
+	/** Staff can add files on the entry screen, which has no widget. */
+	public function test_staff_upload(): void {
+		$field = (object) [ 'type' => 'fileupload' ];
+		$form  = [
+			'id'     => 42,
+			'fields' => [ $field ],
+		];
+		hcaptcha()->settings()->set( 'gravity_status', [ 'form' ] );
+		$subject = new Form();
+		$user    = self::factory()->user->create_and_get( [ 'role' => 'editor' ] );
+		$user->add_cap( 'gravityforms_edit_entries' );
+		wp_set_current_user( $user->ID );
+
+		self::assertSame( $field, $subject->verify_upload( $field, $form ) );
+	}
+
+	/**
+	 * Gravity Forms processes its own form when another callback returns nothing.
+	 *
+	 * @param bool $save Whether the visitor saves a draft.
+	 * @dataProvider dp_lost_form
+	 */
+	public function test_lost_form( bool $save ): void {
+		wp_set_current_user( 0 );
+		update_option( 'hcaptcha_settings', [ 'gravity_status' => [ 'embed' ] ] );
+		hcaptcha()->init_hooks();
+		new Form();
+		new Field();
+		add_filter( 'gform_pre_process', '__return_null', 5 );
+
+		$form_id = (int) $this->create_verification_form()['id'];
+
+		if ( $save ) {
+			$_POST['gform_save'] = '1';
+		}
+
+		$result = GFAPI::submit_form( $form_id, [ 'input_4' => 'visitor@example.org' ], [], 0, 1, GFFormDisplay::SUBMISSION_INITIATED_BY_WEBFORM );
+
+		if ( $save ) {
+			// The saved form tells that a draft needs a proof.
+			self::assertWPError( $result );
+			self::assertStringContainsString( 'Bad hCaptcha signature!', $result->get_error_message() );
+		} else {
+			self::assertIsArray( $result );
+			self::assertFalse( $result['is_valid'] );
+		}
+
+		self::assertSame( 0, (int) GFAPI::count_entries( $form_id ) );
+	}
+
+	/** Submit the form or save a draft. */
+	public static function dp_lost_form(): array {
+		return [
+			'submission' => [ false ],
+			'draft'      => [ true ],
+		];
+	}
+
+	/**
+	 * A callback that returns nothing must not break the page with the form.
+	 *
+	 * @param string $hook Gravity Forms filter.
+	 * @dataProvider dp_lost_markup
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	public function test_lost_markup( string $hook ): void {
+		hcaptcha()->settings()->set( 'gravity_status', [ 'form' ] );
+		new Form();
+		add_filter( $hook, '__return_null', 5 );
+
+		$form_id = (int) $this->create_verification_form( false )['id'];
+
+		self::assertIsString( gravity_form( $form_id, false, false, false, null, false, 0, false ) );
+	}
+
+	/** Filters whose value can be lost before our callbacks. */
+	public static function dp_lost_markup(): array {
+		return [
+			[ 'gform_pre_render' ],
+			[ 'gform_form_tag' ],
+		];
+	}
+
+	/** Require proof before saving a protected draft, including on intermediate pages. */
+	public function test_save_draft_guard(): void {
+		$form = [
+			'id'     => 42,
+			'fields' => [],
+		];
+		hcaptcha()->settings()->set( 'gravity_status', [ 'form' ] );
+		$subject = new Form();
+		self::assertSame( 10, has_filter( 'gform_pre_process', [ $subject, 'verify_draft' ] ) );
+		self::assertSame( $form, $subject->verify_draft( $form ) );
+
+		$_POST['gform_save'] = '1';
+		hcaptcha()->settings()->set( 'gravity_status', [ 'embed' ] );
+		self::assertSame( $form, ( new Form() )->verify_draft( $form ) );
+
+		$this->expectException( \WPDieException::class );
+		$subject->verify_draft( $form );
+	}
+
+	/** A rejected submission must not save or preview a new single-file upload. */
+	public function test_single_upload_denial(): void {
+		$form                  = $this->create_verification_form();
+		$id                    = (int) $form['id'];
+		$_POST['gform_submit'] = $id;
+		update_option( 'hcaptcha_settings', [ 'gravity_status' => [ 'form' ] ] );
+		$this->prepare_verify_post( Base::NONCE, Base::ACTION, false );
+		$this->prepare_widget_id( $id );
+		hcaptcha()->init_hooks();
+
+		$field    = new \GF_Field_FileUpload(
+			[
+				'id'     => 6,
+				'formId' => $id,
+				'type'   => 'fileupload',
+			]
+		);
+		$existing = [ [ 'temp_filename' => 'previous.txt' ] ];
+		$field->set_submission_files(
+			[
+				'new'      => [ [ 'name' => 'test.txt' ] ],
+				'existing' => $existing,
+			]
+		);
+		$form['fields'][]                        = $field;
+		$form['pagination']['pages']             = [ 'First', 'Second' ];
+		$_POST[ "gform_source_page_number_$id" ] = 1;
+		$_POST[ "gform_target_page_number_$id" ] = 2;
+
+		try {
+			$result = ( new Form() )->verify(
+				[
+					'form'     => $form,
+					'is_valid' => true,
+				],
+				'form-submit'
+			);
+
+			self::assertFalse( $result['is_valid'] );
+			self::assertTrue( $field->failed_validation );
+			self::assertSame( [], $field->get_submission_files()['new'] );
+			self::assertSame( $existing, $field->get_submission_files()['existing'] );
+			self::assertSame( [], $field->upload_submission_tmp_files() );
+			self::assertEmpty( $field->get_submission_files()['new'] );
+		} finally {
+			$field->set_submission_files(
+				[
+					'new'      => [],
+					'existing' => [],
+				]
+			);
+		}
 	}
 }

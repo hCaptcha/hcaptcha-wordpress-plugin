@@ -55,15 +55,6 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	protected static bool $force_plugin_load_hooks = true;
 
 	/**
-	 * Expected deprecation notices from ACF Extended.
-	 *
-	 * @var string[]
-	 */
-	protected static array $plugin_expected_deprecated = [
-		'acfe/form/render/before_fields',
-	];
-
-	/**
 	 * Setup test.
 	 *
 	 * @throws ReflectionException Reflection exception.
@@ -156,7 +147,8 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	public function test_init_hooks(): void {
 		$subject = new Form();
 
-		self::assertSame( 10, has_action( 'acfe/form/render/before_fields', [ $subject, 'before_fields' ] ) );
+		self::assertSame( 10, has_action( 'acfe/form/render_before_fields', [ $subject, 'before_fields' ] ) );
+		self::assertFalse( has_action( 'acfe/form/render/before_fields', [ $subject, 'before_fields' ] ) );
 		self::assertSame( 10, has_action( 'acfe/form/validate_form', [ $subject, 'validate_form' ] ) );
 		self::assertSame( 8, has_action( Form::RENDER_HOOK, [ $subject, 'remove_recaptcha_render' ] ) );
 		self::assertSame( 11, has_action( Form::RENDER_HOOK, [ $subject, 'add_hcaptcha' ] ) );
@@ -479,6 +471,30 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * A frontend form which was not recognized must not pass as a field edited in admin.
+	 *
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	public function test_verify_ajax_of_unknown_form(): void {
+		$_POST['_acf_form'] = acf_encrypt( 'unknown form' );
+
+		$this->prepare_widget_id( 52 );
+		$this->prepare_verify_request( 'valid response' );
+		set_current_screen( 'dashboard' );
+		add_filter( 'wp_doing_ajax', '__return_true' );
+
+		try {
+			self::assertSame(
+				'Bad hCaptcha signature!',
+				( new Form() )->verify( false, 'valid response', [ 'required' => true ], 'captcha' )
+			);
+		} finally {
+			remove_filter( 'wp_doing_ajax', '__return_true' );
+			set_current_screen( 'front' );
+		}
+	}
+
+	/**
 	 * Test verify when field NOT required.
 	 *
 	 * @return void
@@ -524,7 +540,16 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	public function test_validate_form_reuses_verified_result(): void {
 		$form = $this->register_sec052_form( true );
 
-		$_POST['acf'] = [ 'field_sec052_required' => 'valid response' ];
+		$_POST['acf']       = [ 'field_sec052_required' => 'valid response' ];
+		$_POST['_acf_form'] = acfe_encrypt(
+			wp_json_encode(
+				[
+					'ID'                    => 52,
+					'_acfe_token_issued_at' => time(),
+				]
+			),
+			'acfe_form'
+		);
 		$this->prepare_widget_id( 52 );
 		$this->prepare_verify_request( 'valid response' );
 
@@ -761,6 +786,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 			'_validate_email'         => '',
 			'field_name'              => 'Jane Doe',
 			'field_email'             => 'jane.doe@example.com',
+			'field_copy'              => 'copy@example.org',
 			'field_array'             => [ 'Hello', 'World' ],
 			'field_repeater'          => [
 				[
@@ -783,6 +809,11 @@ class FormTest extends HCaptchaPluginWPTestCase {
 				'label' => 'Name',
 				'type'  => 'text',
 				'name'  => 'name',
+			],
+			'field_copy'              => [
+				'label' => 'Copy',
+				'type'  => 'email',
+				'name'  => 'copy',
 			],
 			'field_email'             => [
 				'label' => 'Email',
@@ -851,15 +882,17 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		self::assertSame( $post_data, $entry['post_data'] );
 		self::assertNull( $entry['nonce_name'] );
 		self::assertNull( $entry['nonce_action'] );
+		self::assertSame( [ 'jane.doe@example.com', 'copy@example.org' ], $entry['email_addresses'] );
 		self::assertSame(
 			[
 				'Name'                    => 'Jane Doe',
-				'email'                   => 'jane.doe@example.com',
 				'Email'                   => 'jane.doe@example.com',
+				'Copy'                    => 'copy@example.org',
 				'Message'                 => [ 'Hello', 'World' ],
 				'Answers'                 => [ [ 'field_opinion' => 'Great' ] ],
 				'field_key_without_label' => 'Value',
 				'name'                    => 'Jane Doe',
+				'email'                   => 'jane.doe@example.com',
 			],
 			$entry['data']
 		);

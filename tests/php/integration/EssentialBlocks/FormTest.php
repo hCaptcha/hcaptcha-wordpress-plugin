@@ -120,7 +120,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		if ( $frontend ) {
 			self::assertSame( 10, has_filter( 'render_block', [ $subject, 'add_hcaptcha' ] ) );
 			self::assertSame( 10, has_action( 'wp_head', [ $subject, 'print_inline_styles' ] ) );
-			self::assertSame( 9, has_action( 'wp_print_footer_scripts', [ $subject, 'enqueue_scripts' ] ) );
+			self::assertFalse( has_action( 'wp_print_footer_scripts', [ $subject, 'enqueue_scripts' ] ) );
 		} else {
 			self::assertFalse( has_filter( 'render_block', [ $subject, 'add_hcaptcha' ] ) );
 			self::assertFalse( has_action( 'wp_head', [ $subject, 'print_inline_styles' ] ) );
@@ -193,6 +193,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		self::assertStringContainsString( 'class="btn btn-primary eb-form-submit-button"', $html );
 		self::assertStringContainsString( 'data-id="eb-form-live"', $html );
 		self::assertStringContainsString( 'name="hcaptcha_essential_blocks_nonce"', $html );
+		self::assertSame( 9, has_action( 'wp_print_footer_scripts', [ $subject, 'enqueue_scripts' ] ) );
 		self::assertSame( 10, has_filter( 'render_block', [ $subject, 'add_hcaptcha' ] ) );
 	}
 
@@ -356,6 +357,9 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		self::assertStringContainsString( '<style>', $css );
 		self::assertStringContainsString( '.wp-block-essential-blocks-form', $css );
 		self::assertStringContainsString( 'margin', $css );
+		self::assertStringContainsString( '.form-layout-inline', $css );
+		self::assertMatchesRegularExpression( '/flex-wrap:\s*wrap/', $css );
+		self::assertMatchesRegularExpression( '/flex-shrink:\s*0/', $css );
 	}
 
 	/**
@@ -387,6 +391,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		$subject->enqueue_scripts();
 
 		self::assertTrue( wp_script_is( 'hcaptcha-essential-blocks' ) );
+		self::assertContains( 'wp-hooks', wp_scripts()->registered['hcaptcha-essential-blocks']->deps );
 	}
 
 	/**
@@ -470,5 +475,13 @@ class FormTest extends HCaptchaPluginWPTestCase {
 			'disposable' => [ true ],
 			'permanent'  => [ false ],
 		];
+	}
+
+	/** Match the key used by the submission handler. */
+	public function test_native_form_key(): void {
+		$subject          = new Form();
+		$_POST['form_id'] = 'Form%20Key';
+
+		self::assertSame( 'form20key', $this->set_method_accessibility( $subject, 'get_form_id' )->invoke( $subject ) );
 	}
 }

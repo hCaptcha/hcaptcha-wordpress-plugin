@@ -95,7 +95,7 @@ class CF7RecaptchaDetector extends AbstractDetector {
 						'recaptcha',
 						$surface_id,
 						DetectionResult::CONFIDENCE_HIGH,
-						'CF7 has reCAPTCHA keys configured. All CF7 forms may use reCAPTCHA.'
+						__( 'CF7 has reCAPTCHA keys configured. All CF7 forms may use reCAPTCHA.', 'hcaptcha-for-forms-and-more' )
 					);
 				}
 			}

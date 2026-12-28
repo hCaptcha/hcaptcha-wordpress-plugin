@@ -129,6 +129,30 @@ body.settings_page_hcaptcha {
 	color: #5c6f8a;
 }
 
+#hcaptcha-options .hcaptcha-section-button,
+#hcaptcha-options .hcaptcha-integration-button {
+	background: transparent;
+	border: none;
+	color: inherit;
+	cursor: pointer;
+	font: inherit;
+	margin: 0;
+	padding: 0;
+	text-align: start;
+}
+
+#hcaptcha-options .hcaptcha-section-button {
+	display: flex;
+	justify-content: space-between;
+	width: 100%;
+}
+
+#hcaptcha-options .hcaptcha-section-button:focus-visible,
+#hcaptcha-options .hcaptcha-integration-button:focus-visible {
+	outline: 2px solid currentColor;
+	outline-offset: 3px;
+}
+
 #hcaptcha-options h3.closed + table {
 	display: none;
 }
@@ -157,7 +181,7 @@ body.settings_page_hcaptcha {
 	opacity: 1;
 }
 
-#hcaptcha-options table tbody tr td {
+#hcaptcha-options table tbody tr td:where(:not(.check-column)) {
 	padding: 0;
 	margin: 0;
 	position: relative;
@@ -309,7 +333,9 @@ body.settings_page_hcaptcha {
 #hcaptcha-message .notice-dismiss {
 	position: absolute;
 	top: 50%;
-	right: 1px;
+	left: auto;
+	right: auto;
+	inset-inline-end: 1px;
 	transform: translateY(-50%);
 }
 
@@ -358,7 +384,17 @@ body.settings_page_hcaptcha {
 	overflow: visible;
 }
 
-.hcaptcha-excerpt:hover .hcaptcha-hide {
+.hcaptcha-excerpt:focus .hcaptcha-excerpt-preview {
+	display: none;
+}
+
+.hcaptcha-excerpt:focus .hcaptcha-hide {
+	display: block;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.hcaptcha-excerpt:hover:not(:focus) .hcaptcha-hide {
 	position: absolute;
 	color: #f0f2f5;
 	background: #5c6f8a;
@@ -405,7 +441,8 @@ body.settings_page_hcaptcha {
 		top: 6.5px;
 	}
 
-	#hcaptcha-options .widefat tbody th.check-column {
+	#hcaptcha-options .widefat tbody th.check-column,
+	#hcaptcha-options .widefat tbody td.check-column {
 		padding: 0;
 		vertical-align: middle;
 	}

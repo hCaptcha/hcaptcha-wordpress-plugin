@@ -28,11 +28,23 @@ class Register {
 	private const NONCE = 'hcaptcha_profile_builder_register_nonce';
 
 	/**
+	 * Script handle of the Profile Builder uploader.
+	 */
+	private const UPLOAD_HANDLE = 'wppb-upload-script';
+
+	/**
 	 * The hCaptcha validation error message.
 	 *
 	 * @var string|null
 	 */
 	private ?string $error_message = null;
+
+	/**
+	 * Whether the registration form is on the page.
+	 *
+	 * @var bool
+	 */
+	private bool $form_shown = false;
 
 	/**
 	 * Constructor.
@@ -48,6 +60,8 @@ class Register {
 	 */
 	protected function init_hooks(): void {
 		add_action( 'wppb_register_form_content', [ $this, 'add_captcha' ] );
+		add_action( 'wp_footer', [ $this, 'add_upload_captcha' ] );
+		add_action( 'wp_ajax_nopriv_wppb_ajax_simple_avatar', [ $this, 'verify_upload' ], 0 );
 		add_filter( 'wppb_output_field_errors_filter', [ $this, 'verify' ], 10, 4 );
 		add_filter( 'wppb_general_top_error_message', [ $this, 'general_top_error_message' ] );
 	}
@@ -60,16 +74,47 @@ class Register {
 	 * @return string|mixed
 	 */
 	public function add_captcha( $form_content ) {
-		$args = [
-			'action' => self::ACTION,
-			'name'   => self::NONCE,
-			'id'     => $this->get_expected_id(),
-		];
+		if ( ! is_user_logged_in() ) {
+			HCaptcha::enqueue_form_upload();
+		}
+
+		$this->form_shown = true;
 
 		// Do not close this tag.
 		$search = '<p class="form-submit"';
 
-		return str_replace( $search, HCaptcha::form( $args ) . $search, $form_content );
+		return str_replace( $search, $this->get_captcha() . $search, $form_content );
+	}
+
+	/**
+	 * Add hCaptcha for avatars uploaded outside the registration form.
+	 *
+	 * Profile Builder can show its fields at the WooCommerce checkout.
+	 *
+	 * @return void
+	 */
+	public function add_upload_captcha(): void {
+		if ( $this->form_shown || is_user_logged_in() || ! wp_script_is( self::UPLOAD_HANDLE ) ) {
+			return;
+		}
+
+		HCaptcha::enqueue_form_upload();
+
+		// A file needs a timing token as old as the page.
+		$template = $this->get_captcha() . '<input type="hidden" name="hcap_fst_token">';
+
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+		echo '<div id="hcaptcha-profile-builder-upload" style="display: none;">' . "\n$template\n</div>\n";
+	}
+
+	/** Match the native uploader's text response and WP_Error structure. */
+	public function verify_upload(): void {
+		$error = API::verify_upload( self::NONCE, self::ACTION, $this->get_expected_id() );
+
+		if ( null !== $error ) {
+			echo wp_json_encode( new WP_Error( 'hcaptcha', $error ) );
+			wp_die();
+		}
 	}
 
 	/**
@@ -117,6 +162,21 @@ class Register {
 		}
 
 		return $top_error_message . '<p class="wppb-error">' . $this->error_message . '</p>';
+	}
+
+	/**
+	 * Get hCaptcha of the registration form.
+	 *
+	 * @return string
+	 */
+	private function get_captcha(): string {
+		return HCaptcha::form(
+			[
+				'action' => self::ACTION,
+				'name'   => self::NONCE,
+				'id'     => $this->get_expected_id(),
+			]
+		);
 	}
 
 	/**

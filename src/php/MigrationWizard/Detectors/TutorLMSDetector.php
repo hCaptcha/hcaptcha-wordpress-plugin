@@ -90,7 +90,7 @@ class TutorLMSDetector extends AbstractDetector {
 					'recaptcha',
 					$surface,
 					DetectionResult::CONFIDENCE_HIGH,
-					'Disable Tutor LMS Pro reCAPTCHA for this form after verifying hCaptcha.'
+					__( 'Disable Tutor LMS Pro reCAPTCHA for this form after verifying hCaptcha.', 'hcaptcha-for-forms-and-more' )
 				);
 			}
 		}

@@ -89,6 +89,16 @@ describe( 'hCaptcha Beaver Builder', () => {
 		expect( options.data ).toContain( 'hcap_fst_token=fstTokenValue' );
 	} );
 
+	test.each( [ [ '*', 'text' ], [ 'json', 'json' ] ] )( 'handles Subscribe responses requested as %s', ( requested, expected ) => {
+		const request = {
+			data: 'action=fl_builder_subscribe_form_submit&node_id=123',
+			dataTypes: [ requested ],
+		};
+		ajaxPrefilterCallback( request, {}, jqXHR );
+		expect( request.dataTypes ).toEqual( [ expected ] );
+		expect( request.data ).toContain( 'h-captcha-response=responseValue' );
+	} );
+
 	test( 'does not append anything when data does not start with any expected action', () => {
 		options.data = 'action=other_action&node_id=123';
 		ajaxPrefilterCallback( options, {}, jqXHR );
@@ -96,6 +106,13 @@ describe( 'hCaptcha Beaver Builder', () => {
 		expect( options.data ).not.toContain( 'hcaptcha_beaver_builder_nonce' );
 		expect( options.data ).not.toContain( 'hcaptcha_login_nonce' );
 		expect( jqXHR.always ).not.toHaveBeenCalled();
+	} );
+
+	test.each( [ '', 'New York', '1.2' ] )( 'ignores unrelated node_id %s', ( id ) => {
+		const data = 'action=other&node_id=' + id;
+		const request = { data };
+		ajaxPrefilterCallback( request, {}, jqXHR );
+		expect( request.data ).toBe( data );
 	} );
 
 	test( 'does not append anything when data is not a string', () => {

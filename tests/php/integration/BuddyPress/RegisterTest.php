@@ -74,7 +74,7 @@ class RegisterTest extends HCaptchaPluginWPTestCase {
 	public function tearDown(): void {
 		global $bp;
 
-		unset( $bp->signup );
+		unset( $bp->signup, $GLOBALS['wp_rest_application_password_uuid'] );
 
 		parent::tearDown();
 	}
@@ -234,6 +234,58 @@ class RegisterTest extends HCaptchaPluginWPTestCase {
 
 		self::assertInstanceOf( WP_Error::class, $result );
 		self::assertSame( hcap_get_error_messages()['disposable-email'], $result->get_error_message() );
+	}
+
+	/**
+	 * An application password does not replace hCaptcha.
+	 *
+	 * @param string $capability   User capability.
+	 * @param bool   $is_protected Whether the form is protected.
+	 * @param bool   $expected     Whether the signup is allowed.
+	 *
+	 * @dataProvider dp_test_rest_signup_of_application
+	 */
+	public function test_rest_signup_of_application( string $capability, bool $is_protected, bool $expected ): void {
+		wp_set_current_user( $this->factory()->user->create() );
+		wp_get_current_user()->add_cap( $capability );
+		$GLOBALS['wp_rest_application_password_uuid'] = wp_generate_uuid4();
+
+		add_filter(
+			'hcap_protect_form',
+			static function ( $value, $source, $form_id ) use ( $is_protected ) {
+				return [ 'buddypress/bp-loader.php' ] === $source && 'register' === $form_id ? $is_protected : $value;
+			},
+			10,
+			3
+		);
+
+		new Register();
+
+		$request = new WP_REST_Request( 'POST', '/buddypress/v1/signup' );
+		$request->set_body_params(
+			[
+				'user_login' => 'testuser',
+				'user_email' => 'user@example.com',
+				'password'   => 'Password123!',
+			]
+		);
+
+		$result = ( new BP_REST_Signup_Endpoint() )->create_item_permissions_check( $request );
+
+		self::assertSame( $expected ? true : 'hcaptcha_bp_rest_signup', is_wp_error( $result ) ? $result->get_error_code() : $result );
+	}
+
+	/**
+	 * Data provider for test_rest_signup_of_application().
+	 *
+	 * @return array
+	 */
+	public function dp_test_rest_signup_of_application(): array {
+		return [
+			'member'                    => [ 'read', true, false ],
+			'moderator'                 => [ 'bp_moderate', true, true ],
+			'allowed by the site owner' => [ 'read', false, true ],
+		];
 	}
 
 	/**
@@ -449,9 +501,10 @@ class RegisterTest extends HCaptchaPluginWPTestCase {
 	 */
 	public function dp_test_native_email_policy(): array {
 		return [
-			'disposable email' => [ 'user@disposable.example', true ],
-			'permanent email'  => [ 'safe@example.com', false ],
-			'email-free data'  => [ '', false ],
+			'disposable email'  => [ 'user@disposable.example', true ],
+			'permanent email'   => [ 'safe@example.com', false ],
+			'normalized domain' => [ 'user@dispo!sable.example', true ],
+			'email-free data'   => [ '', false ],
 		];
 	}
 }

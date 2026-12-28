@@ -104,6 +104,24 @@ describe( 'admin-cf7', () => {
 		expect( postData.form ).toContain( 'updated-site-key' );
 	} );
 
+	test( 'preserves line breaks that CF7 converts to paragraphs', () => {
+		const $form = $( '#wpcf7-form' );
+		const values = [ 'Name [text your-name]', 'Name\n[text your-name]', 'Name\n\n[text your-name]' ];
+		postSpy.mockImplementation( () => ( {
+			abort: jest.fn(),
+			done: jest.fn().mockReturnThis(),
+		} ) );
+
+		for ( const value of values ) {
+			$form.val( value ).trigger( 'input' );
+			jest.runOnlyPendingTimers();
+		}
+		$form.trigger( 'input' );
+		jest.runOnlyPendingTimers();
+
+		expect( postSpy.mock.calls.map( ( [ options ] ) => options.data.form ) ).toEqual( values );
+	} );
+
 	test( 'successful AJAX response updates the live preview', () => {
 		// Trigger form change
 		const $form = $( '#wpcf7-form' );
@@ -117,8 +135,8 @@ describe( 'admin-cf7', () => {
 		const $live = $( '#form-live' );
 		expect( $live.html() ).toBe( '<div class="updated-form">Updated form content</div>' );
 
-		// Check that hCaptcha.bindEvents was called.
-		expect( global.hCaptcha.bindEvents ).toHaveBeenCalled();
+		// A response without a widget must not rebind the page.
+		expect( global.hCaptcha.bindEvents ).not.toHaveBeenCalled();
 	} );
 
 	test( 'mutation observer triggers form change when attribute is changed', async () => {
@@ -190,8 +208,25 @@ describe( 'admin-cf7', () => {
 
 		expect( requests[ 0 ].abort ).toHaveBeenCalledTimes( 1 );
 		expect( $( '#form-live' ).html() ).toBe( '<div class="updated-form">Updated</div>' );
-		expect( global.hCaptcha.bindEvents ).toHaveBeenCalledTimes( 2 );
+		expect( global.hCaptcha.bindEvents ).not.toHaveBeenCalled();
 	} );
+	test( 'inserts a widget before the SDK has loaded', () => {
+		const original = window.hCaptcha;
+		delete window.hCaptcha;
+		postSpy.mockReturnValueOnce( $.Deferred().resolve( {
+			success: true,
+			data: '<form><h-captcha class="h-captcha"></h-captcha></form>',
+		} ) );
+
+		try {
+			$( '#wpcf7-form' ).val( 'New form' ).trigger( 'input' );
+			jest.runOnlyPendingTimers();
+			expect( document.querySelectorAll( '#form-live h-captcha' ) ).toHaveLength( 1 );
+		} finally {
+			window.hCaptcha = original;
+		}
+	} );
+
 	test( 'unsuccessful AJAX response leaves preview unchanged', () => {
 		postSpy.mockImplementation( () => {
 			const request = {

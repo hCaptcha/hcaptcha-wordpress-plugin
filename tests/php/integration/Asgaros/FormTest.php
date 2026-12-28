@@ -90,6 +90,9 @@ class FormTest extends HCaptchaWPTestCase {
 
 		$html   = '<form><div class="editor-row editor-row-submit"></div></form>';
 		$output = ( new Form() )->add_captcha( $html, 'forum', [ 'id' => 7 ], [] );
+		$legacy = ( new Form() )->add_captcha( $html, 'Forum', [ 'id' => 7 ], [] );
+
+		self::assertSame( 1, substr_count( $legacy, 'name="hcaptcha-widget-id"' ) );
 
 		self::assertStringContainsString( 'name="hcap_hp_test"', $output );
 		self::assertStringContainsString( 'name="hcap_hp_sig"', $output );

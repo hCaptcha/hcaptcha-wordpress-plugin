@@ -44,7 +44,7 @@ class Register {
 	 * @return void
 	 */
 	protected function init_hooks(): void {
-		add_action( 'eael/login-register/after-password-field', [ $this, 'add_register_hcaptcha' ] );
+		add_action( 'eael/login-register/before-register-recaptcha', [ $this, 'add_register_hcaptcha' ] );
 		add_action( 'eael/login-register/before-register', [ $this, 'verify' ] );
 		add_filter( 'eael/login-register/register-form-allowed-html', [ $this, 'allow_hcaptcha_html' ] );
 
@@ -56,7 +56,7 @@ class Register {
 	}
 
 	/**
-	 * Add hCaptcha to the login form.
+	 * Add hCaptcha after all registration fields, including forms without a password input.
 	 *
 	 * @param Widget_Base $widget The widget.
 	 *
@@ -76,11 +76,13 @@ class Register {
 	/**
 	 * Preserve the hCaptcha widget when Essential Addons sanitizes register markup.
 	 *
-	 * @param array $allowed_html Allowed HTML tags and attributes.
+	 * @param array|mixed $allowed_html Allowed HTML tags and attributes.
 	 *
 	 * @return array
 	 */
-	public function allow_hcaptcha_html( array $allowed_html ): array {
+	public function allow_hcaptcha_html( $allowed_html ): array {
+		$allowed_html = (array) $allowed_html;
+
 		$allowed_html['h-captcha'] = array_merge(
 			$allowed_html['h-captcha'] ?? [],
 			array_fill_keys(

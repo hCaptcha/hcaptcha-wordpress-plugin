@@ -75,7 +75,7 @@ class FluentFormsDetector extends AbstractDetector {
 					'recaptcha',
 					'fluent_form',
 					DetectionResult::CONFIDENCE_HIGH,
-					'Fluent Forms has reCAPTCHA keys configured. Forms may use reCAPTCHA.'
+					__( 'Fluent Forms has reCAPTCHA keys configured. Forms may use reCAPTCHA.', 'hcaptcha-for-forms-and-more' )
 				),
 			];
 		}

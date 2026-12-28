@@ -8,8 +8,10 @@
 namespace HCaptcha\Tests\Integration\EasyDigitalDownloads;
 
 use HCaptcha\EasyDigitalDownloads\Checkout;
+use HCaptcha\EasyDigitalDownloads\Gateway;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
+use WP_REST_Request;
 
 /**
  * Test the Easy Digital Downloads checkout integration.
@@ -34,6 +36,24 @@ class CheckoutTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Gateway checks also run when EDD only supports the login widget.
+	 */
+	public function test_gateway_verification(): void {
+		$request = new WP_REST_Request( 'POST', '/edd/v3/fastlane/process-payment' );
+		$request->set_header( 'Content-Type', 'application/json' );
+		$request->set_body( '{}' );
+
+		self::assertWPError( Gateway::verify_rest( null, $request, $request->get_route() ) );
+		self::assertWPError( Gateway::verify_rest( null, $request, '/edd/v3/unbranded-card/create' ) );
+		self::assertNull( Gateway::verify_rest( null, $request, '/edd/v3/other' ) );
+
+		hcaptcha()->settings()->set( 'easy_digital_downloads_status', [ 'login' ] );
+		self::assertNull( Gateway::verify_rest( null, $request, $request->get_route() ) );
+		$request->set_body( wp_json_encode( [ 'form_data' => [ 'edd-purchase-var' => ' needs-to-login ' ] ] ) );
+		self::assertWPError( Gateway::verify_rest( null, $request, $request->get_route() ) );
+	}
+
+	/**
 	 * Test the checkout form contains honeypot fields.
 	 *
 	 * @return void
@@ -52,33 +72,6 @@ class CheckoutTest extends HCaptchaWPTestCase {
 		self::assertStringContainsString( 'name="hcap_hp_test"', $output );
 		self::assertStringContainsString( 'name="hcap_hp_sig"', $output );
 		self::assertTrue( wp_script_is( 'hcaptcha-easy-digital-downloads' ) );
-	}
-
-	/**
-	 * The checkout block's form hook renders hCaptcha on the native protected form.
-	 *
-	 * @return void
-	 */
-	public function test_checkout_block_hook_renders_captcha(): void {
-		new Checkout();
-
-		ob_start();
-		do_action( 'edd_checkout_form_bottom', [] );
-		$output = (string) ob_get_clean();
-
-		self::assertStringContainsString( 'h-captcha', $output );
-	}
-
-	/** Classic checkout fires both hooks in one form. */
-	public function test_classic_checkout_renders_one_honeypot_signature(): void {
-		new Checkout();
-
-		ob_start();
-		do_action( 'edd_purchase_form_before_submit' );
-		do_action( 'edd_checkout_form_bottom' );
-		$output = (string) ob_get_clean();
-
-		self::assertSame( 1, substr_count( $output, 'name="hcap_hp_sig"' ) );
 	}
 
 	/**
@@ -313,5 +306,49 @@ class CheckoutTest extends HCaptchaWPTestCase {
 			'allowed override' => [ 'user@disposable.example', 'safe@example.com', false ],
 			'blocked override' => [ 'safe@example.com', 'user@disposable.example', true ],
 		];
+	}
+
+	/** Check the mapped Square fields at the native pre-purchase hook. */
+	public function test_square_gateway(): void {
+		Gateway::init();
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter(
+			'wp_die_ajax_handler',
+			static function () {
+				return static function () {};
+			}
+		);
+		$hook = 'wp_ajax_nopriv_edd_square_process_checkout_form';
+		add_action(
+			$hook,
+			static function () {
+				do_action( 'edd_pre_process_purchase' );
+			}
+		);
+
+		ob_start();
+		do_action( $hook );
+		self::assertFalse( json_decode( (string) ob_get_clean(), true )['success'] );
+
+		hcaptcha()->settings()->set( 'easy_digital_downloads_status', [ 'login' ] );
+		ob_start();
+		do_action( $hook );
+		self::assertSame( '', ob_get_clean() );
+
+		$_POST['edd-purchase-var'] = 'needs-to-login';
+		ob_start();
+		do_action( $hook );
+		self::assertFalse( json_decode( (string) ob_get_clean(), true )['success'] );
+
+		$this->prepare_verify_post( 'hcaptcha_easy_digital_downloads_login_nonce', 'hcaptcha_easy_digital_downloads_login' );
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+			[
+				'source'  => [ 'easy-digital-downloads/easy-digital-downloads.php' ],
+				'form_id' => 'login',
+			]
+		);
+		ob_start();
+		do_action( $hook );
+		self::assertSame( '', ob_get_clean() );
 	}
 }

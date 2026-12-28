@@ -99,6 +99,7 @@ describe( 'hCaptcha Brizy', () => {
 
 	test( 'adds hCaptcha, honeypot, and FST data to Brizy form data', () => {
 		const data = new FormData();
+		document.querySelector( '.brz-form' ).dataset.hcapBrizyFields = 'signed-fields';
 
 		data.set(
 			'data',
@@ -120,6 +121,7 @@ describe( 'hCaptcha Brizy', () => {
 
 		const fields = JSON.parse( data.get( 'data' ) );
 
+		expect( data.get( 'hcap_brizy_fields' ) ).toBe( 'signed-fields' );
 		expect( helperMock.getHCaptchaData ).toHaveBeenCalledWith(
 			document.querySelector( '.brz-form' ),
 			'hcaptcha_brizy_nonce',
@@ -232,6 +234,19 @@ describe( 'hCaptcha Brizy', () => {
 
 		window.dispatchEvent( new CustomEvent( 'hCaptchaFetch:complete', { detail } ) );
 		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'uses the submitting Brizy instance even when the widget ID repeats', () => {
+		document.body.innerHTML = `
+			<form class="brz-form" data-brz-form-id="shared"><div class="h-captcha"></div><input name="hcaptcha-widget-id" value="same"></form>
+		`.repeat( 2 );
+		const form = document.forms[ 1 ];
+		form.dispatchEvent( new Event( 'submit', { bubbles: true } ) );
+		const data = new FormData();
+		data.set( 'form_id', 'shared' );
+		data.set( 'data', JSON.stringify( [ { name: 'hcaptcha-widget-id', value: 'same' } ] ) );
+		ajaxPrefilterCallback( { url: '/?action=brizy_submit_form', data } );
+		expect( helperMock.getHCaptchaData.mock.calls[ 0 ][ 0 ] ).toBe( form );
 	} );
 
 	test( 'selects the submitted widget when Brizy instances share a form ID', () => {

@@ -45,6 +45,9 @@ class NewsletterSubscribe {
 	 */
 	private function init_hooks(): void {
 		add_filter( 'render_block', [ $this, 'add_hcaptcha' ], 10, 3 );
+		add_filter( 'do_shortcode_tag', [ $this, 'newsletter_shortcode' ], 10, 2 );
+		add_action( 'blocksy:single:page-elements:contained:before', [ $this, 'start_post_forms' ], 9 );
+		add_action( 'blocksy:single:page-elements:contained:before', [ $this, 'end_post_forms' ], 11 );
 		add_action(
 			'wp_ajax_blc_newsletter_subscribe_process_ajax_subscribe',
 			[ $this, 'verify' ],
@@ -75,6 +78,53 @@ class NewsletterSubscribe {
 		$block_content = (string) $block_content;
 
 		if ( 'blocksy/newsletter' !== $block['blockName'] ) {
+			return $block_content;
+		}
+
+		return $this->insert_field( $block_content );
+	}
+
+	/**
+	 * Process the newsletter shortcode independently of the block renderer.
+	 *
+	 * @param mixed  $output Shortcode output.
+	 * @param string $tag    Shortcode name.
+	 *
+	 * @return mixed
+	 */
+	public function newsletter_shortcode( $output, string $tag ) {
+		return 'blocksy_newsletter_subscribe' === $tag && is_string( $output ) ? $this->insert_field( $output ) : $output;
+	}
+
+	/** Capture the extension's post template at priority ten. */
+	public function start_post_forms(): void {
+		ob_start();
+	}
+
+	/** Ignore other forms printed at the same priority. */
+	public function end_post_forms(): void {
+		$content = (string) ob_get_clean();
+		$output  = preg_replace_callback(
+			'~<form\b[^>]*\sclass="ct-newsletter-subscribe-form"[^>]*>.*?</form>~is',
+			function ( array $matches ): string {
+				return $this->insert_field( $matches[0] );
+			},
+			$content
+		);
+
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Blocksy template output.
+		echo $output ?? $content;
+	}
+
+	/**
+	 * Add one field to the shared newsletter markup.
+	 *
+	 * @param string $block_content Newsletter HTML.
+	 *
+	 * @return string
+	 */
+	private function insert_field( string $block_content ): string {
+		if ( false === strpos( $block_content, '<button' ) || false !== strpos( $block_content, self::NONCE ) ) {
 			return $block_content;
 		}
 
@@ -190,6 +240,11 @@ class NewsletterSubscribe {
 	 */
 	private function get_entry( array $form_data ): array {
 		global $post;
+
+		// Blocksy subscribes the uppercase EMAIL field even if a lowercase alias is also present.
+		if ( is_string( $form_data['EMAIL'] ?? null ) ) {
+			$form_data['email'] = sanitize_email( wp_unslash( $form_data['EMAIL'] ) );
+		}
 
 		return [
 			'nonce_name'         => self::NONCE,

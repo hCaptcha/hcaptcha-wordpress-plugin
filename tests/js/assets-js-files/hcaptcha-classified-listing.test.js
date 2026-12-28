@@ -29,12 +29,28 @@ describe( 'hCaptcha Classified Listing', () => {
 				<textarea name="h-captcha-response">listing</textarea>
 				<button type="submit">Submit</button>
 			</form>
+			<div id="rtcl-form-builder">
+				<button class="rtcl-fb-btn">Upload</button>
+				<div class="rtcl-form-submit-btn"><button type="button" class="rtcl-fb-btn">Save</button></div>
+			</div>
 			<form id="rtcl-fb-extra-form">
 				<textarea name="h-captcha-response">builder</textarea>
+				<button type="submit" class="rtcl-submit-btn">Submit</button>
 			</form>
 		`;
 
 		require( '../../../assets/js/hcaptcha-classified-listing.js' );
+	} );
+
+	test( 'routes implicit submissions only to the actual builder save button', () => {
+		const form = document.getElementById( 'rtcl-fb-extra-form' );
+		const save = document.querySelector( '.rtcl-form-submit-btn button' );
+		const clicked = jest.fn();
+		save.addEventListener( 'click', clicked );
+		expect( form.querySelector( '.rtcl-submit-btn' ) ).toBeNull();
+		expect( save.form ).toBe( form );
+		expect( form.dispatchEvent( new Event( 'submit', { cancelable: true } ) ) ).toBe( false );
+		expect( clicked ).toHaveBeenCalledTimes( 1 );
 	} );
 
 	test( 'leaves retry handling to the native AJAX listing form', () => {
@@ -46,6 +62,7 @@ describe( 'hCaptcha Classified Listing', () => {
 
 	afterEach( () => {
 		$( document ).off( 'ajaxComplete' );
+		$( document ).off( '.hcaptchaClassifiedListing' );
 		delete window.hCaptchaReset;
 		delete window.hCaptchaFST;
 		delete global.wp;
@@ -75,7 +92,9 @@ describe( 'hCaptcha Classified Listing', () => {
 		const data = new FormData();
 		data.append( 'action', action );
 
-		$( document ).trigger( 'ajaxComplete', [ {}, { data } ] );
+		const xhr = {};
+		$( document ).trigger( 'ajaxSend', [ xhr, { data } ] );
+		$( document ).trigger( 'ajaxComplete', [ xhr, { data } ] );
 
 		const form = document.querySelector( selector );
 
@@ -83,6 +102,29 @@ describe( 'hCaptcha Classified Listing', () => {
 		expect( window.hCaptchaReset ).toHaveBeenCalledWith( form );
 		expect( form.querySelector( '[name="h-captcha-response"]' ).value ).toBe( '' );
 		expect( window.hCaptchaFST.getToken ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'resets only the form that created each contact request even in reverse completion order', () => {
+		const first = document.querySelector( '.rtcl-contact-form' );
+		const second = first.cloneNode( true );
+		second.querySelector( 'textarea' ).value = 'other answer';
+		document.body.append( second );
+		const requests = [ first, second ].map( ( form ) => {
+			const data = new FormData( form );
+			const xhr = {};
+			data.append( 'action', 'rtcl_public_send_contact_email' );
+			$( document ).trigger( 'ajaxSend', [ xhr, { data } ] );
+			return [ xhr, { data } ];
+		} );
+
+		$( document ).trigger( 'ajaxComplete', requests[ 1 ] );
+		expect( window.hCaptchaReset ).toHaveBeenCalledTimes( 1 );
+		expect( window.hCaptchaReset ).toHaveBeenCalledWith( second );
+		expect( first.querySelector( 'textarea' ).value ).toBe( 'contact' );
+		expect( second.querySelector( 'textarea' ).value ).toBe( '' );
+
+		$( document ).trigger( 'ajaxComplete', requests[ 0 ] );
+		expect( window.hCaptchaReset ).toHaveBeenLastCalledWith( first );
 	} );
 
 	test( 'ignores unrelated ajax requests', () => {

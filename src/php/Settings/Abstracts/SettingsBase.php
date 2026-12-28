@@ -13,6 +13,7 @@ namespace KAGG\Settings\Abstracts;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Helpers\Request;
 use HCaptcha\Settings\SettingsStorage;
+use HCaptcha\Settings\SettingsTransfer;
 
 /**
  * Class SettingsBase
@@ -42,6 +43,11 @@ abstract class SettingsBase {
 	 * Suffix of the submitted flag that removes a saved removable sensitive value.
 	 */
 	public const REMOVE_SUFFIX = '__remove';
+
+	/**
+	 * State updated by the plugin outside the editable fields of a settings tab.
+	 */
+	protected const MAINTENANCE_KEYS = [];
 
 	/**
 	 * Pages mode.
@@ -408,9 +414,13 @@ abstract class SettingsBase {
 	 * @return array|string[] Plugin links
 	 */
 	public function add_settings_link( $actions ): array {
+		$url = is_multisite() && $this->is_network_wide()
+			? $this->tab_url( $this )
+			: admin_url( $this->parent_slug . '?page=' . $this->option_page() );
+
 		$new_actions = [
 			'settings' =>
-				'<a href="' . admin_url( $this->parent_slug . '?page=' . $this->option_page() ) .
+				'<a href="' . esc_url( $url ) .
 				'" aria-label="' . esc_attr( $this->settings_link_label() ) . '">' .
 				esc_html( $this->settings_link_text() ) . '</a>',
 		];
@@ -427,7 +437,7 @@ abstract class SettingsBase {
 	 *
 	 * @return void
 	 */
-	protected function init_settings(): void {
+	public function init_settings(): void {
 		$settings = $this->get_raw_settings();
 
 		$settings_exist                       = is_array( $settings );
@@ -547,7 +557,7 @@ abstract class SettingsBase {
 			add_submenu_page(
 				$this->parent_slug,
 				$this->get_active_tab()->page_title(),
-				$this->menu_title(),
+				self::MODE_PAGES === $this->admin_mode ? $this->page_title() : $this->menu_title(),
 				$capability,
 				$this->option_page(),
 				[ $this, 'settings_base_page' ]
@@ -564,6 +574,10 @@ abstract class SettingsBase {
 				$this->icon_url(),
 				$this->position
 			);
+
+			if ( self::MODE_TABS === $this->admin_mode ) {
+				return;
+			}
 
 			add_submenu_page(
 				$this->option_page(),
@@ -762,7 +776,7 @@ abstract class SettingsBase {
 
 		$tab = $this->get_active_tab();
 
-		if ( ! $this->is_options_screen( [ 'options', $tab->option_page() ] ) ) {
+		if ( ! $this->is_options_screen( [ $tab->option_page() ] ) ) {
 			return;
 		}
 
@@ -819,6 +833,12 @@ abstract class SettingsBase {
 			network_admin_url( 'admin.php?page=' . $tab->option_page() ) :
 			menu_page_url( $tab->option_page(), false );
 
+		// AJAX requests do not register the admin menu used by menu_page_url().
+		if ( '' === $url && wp_doing_ajax() ) {
+			$parent = $tab->parent_slug ?: 'admin.php';
+			$url    = admin_url( add_query_arg( 'page', $tab->option_page(), $parent ) );
+		}
+
 		if ( self::MODE_TABS === $this->admin_mode ) {
 			$url = add_query_arg( 'tab', strtolower( $tab->tab_name() ), $url );
 		}
@@ -867,17 +887,14 @@ abstract class SettingsBase {
 				$current_page_name = filter_input( INPUT_GET, 'page', FILTER_SANITIZE_FULL_SPECIAL_CHARS );
 				$current_tab_name  = filter_input( INPUT_GET, 'tab', FILTER_SANITIZE_FULL_SPECIAL_CHARS );
 
-				if ( null === $current_page_name || null === $current_tab_name ) {
+				if ( null === $current_page_name ) {
 					$names             = $this->get_names_from_referer();
 					$current_page_name = $names['page'];
 					$current_tab_name  = $names['tab'];
 				}
 
-				if (
-					( $current_page_name !== $this->option_page() || null === $current_tab_name ) &&
-					! $tab->is_tab()
-				) {
-					return true;
+				if ( $current_page_name !== $this->option_page() || null === $current_tab_name ) {
+					return ! $tab->is_tab();
 				}
 
 				return strtolower( $tab->tab_name() ) === $current_tab_name;
@@ -953,11 +970,12 @@ abstract class SettingsBase {
 
 	/**
 	 * Setup settings fields.
+	 * The options.php screen needs them too: it saves only the registered settings.
 	 *
 	 * @return void
 	 */
 	public function setup_fields(): void {
-		if ( ! $this->is_options_screen() ) {
+		if ( ! $this->is_options_screen( 'options' ) ) {
 			return;
 		}
 
@@ -979,13 +997,22 @@ abstract class SettingsBase {
 
 			add_settings_field(
 				$key,
-				$field['label'],
+				$this->get_field_title( $field ),
 				[ $this, 'field_callback' ],
 				$this->option_page(),
 				$field['section'],
 				$field
 			);
 		}
+	}
+
+	/**
+	 * Get the title displayed by the WordPress Settings API.
+	 *
+	 * @param array $field Settings field.
+	 */
+	protected function get_field_title( array $field ): string {
+		return $field['label'];
 	}
 
 	/**
@@ -1622,15 +1649,27 @@ abstract class SettingsBase {
 	 * @return void
 	 */
 	public function update_option( string $key, $value ): void {
-		if ( $this->is_network_wide() && ! Request::is_cli() && ! $this->can_manage_settings() ) {
+		$network_wide = $this->is_network_wide();
+
+		if ( $network_wide && ! Request::is_cli() && ! $this->can_manage_settings() ) {
 			return;
 		}
 
-		if ( empty( $this->settings ) ) {
+		// Local settings may have changed since switch_blog populated the tab cache.
+		if ( empty( $this->settings ) || ( is_multisite() && ! $network_wide ) ) {
 			$this->init_settings();
 		}
 
 		$this->settings[ $key ] = $value;
+
+		// Saving a tab keeps only its own fields, so a field of another tab goes directly to the storage.
+		$is_foreign = $this->form_fields && ! isset( $this->form_fields[ $key ] );
+
+		if ( $is_foreign || in_array( $key, static::MAINTENANCE_KEYS, true ) ) {
+			SettingsStorage::update( [ $key => $value ] );
+
+			return;
+		}
 
 		update_option( $this->option_name(), $this->settings );
 	}
@@ -1640,10 +1679,11 @@ abstract class SettingsBase {
 	 *
 	 * @param mixed $value     New option value.
 	 * @param mixed $old_value Old option value.
+	 * @param bool  $import    Whether all tabs were sanitized by the importer.
 	 *
 	 * @return mixed
 	 */
-	public function pre_update_option_filter( $value, $old_value ) {
+	public function pre_update_option_filter( $value, $old_value, bool $import = false ) {
 		if ( $value === $old_value || SettingsStorage::is_internal_write( $this->option_name(), $value ) ) {
 			return $value;
 		}
@@ -1653,9 +1693,17 @@ abstract class SettingsBase {
 			return $old_value;
 		}
 
-		$value = $this->prepare_value( $value, $old_value );
+		$value = $this->prepare_value( $value, $old_value, $import );
 
 		if ( is_multisite() ) {
+			$network = [ 'on' ] === $value[ self::NETWORK_WIDE ];
+
+			if ( $network !== $this->is_network_wide() ) {
+				$this->switch_settings_scope( $value, $network );
+
+				return $old_value;
+			}
+
 			// Update the network-wide site option.
 			update_site_option( $this->option_name() . self::NETWORK_WIDE, $value[ self::NETWORK_WIDE ] );
 
@@ -1672,19 +1720,60 @@ abstract class SettingsBase {
 
 				// Save the current settings in the site option.
 				try {
-					update_site_option( $this->option_name(), $value );
+					if ( $import ) {
+						// The permissions of an import differ from those of a form and have been checked already.
+						SettingsStorage::write_prepared( $value, true );
+					} else {
+						update_site_option( $this->option_name(), $value );
+					}
 				} finally {
 					if ( false !== $priority ) {
 						add_filter( $hook, $callback, $priority, 2 );
 					}
 				}
 
-				// Do not update the blog option.
+				// Report a failed import separately from a no-op, without updating the blog option.
+				if ( $import && get_site_option( $this->option_name(), [] ) !== $value ) {
+					return false;
+				}
+
 				return $old_value;
 			}
 		}
 
 		return $value;
+	}
+
+	/**
+	 * Write and verify the destination before exposing it to the other sites.
+	 * Restore the inactive settings if changing the scope fails.
+	 *
+	 * @param array $value   Prepared settings.
+	 * @param bool  $network Destination scope.
+	 */
+	private function switch_settings_scope( array $value, bool $network ): void {
+		$option   = $this->option_name();
+		$previous = $network ? get_site_option( $option, null ) : get_option( $option, null );
+
+		SettingsStorage::write_prepared( $value, $network );
+
+		if ( SettingsStorage::get( $network ) === $value ) {
+			update_site_option( $option . self::NETWORK_WIDE, $value[ self::NETWORK_WIDE ] );
+
+			if ( $this->is_network_wide() === $network ) {
+				return;
+			}
+		}
+
+		if ( null !== $previous ) {
+			SettingsStorage::write_prepared( (array) $previous, $network );
+		} elseif ( $network ) {
+			delete_site_option( $option );
+		} else {
+			delete_option( $option );
+		}
+
+		add_settings_error( $option, 'scope_change_failed', __( 'Failed to save settings.', 'hcaptcha-for-forms-and-more' ) );
 	}
 
 	/**
@@ -1708,7 +1797,7 @@ abstract class SettingsBase {
 	 *
 	 * @return bool
 	 */
-	public function is_options_screen( $ids = 'options' ): bool {
+	public function is_options_screen( $ids = [] ): bool {
 		$ids = (array) $ids;
 
 		if ( ! function_exists( 'get_current_screen' ) ) {
@@ -1878,17 +1967,22 @@ abstract class SettingsBase {
 	 *
 	 * @param mixed $value     New value.
 	 * @param mixed $old_value Old value.
+	 * @param bool  $import    Whether the submitted fields span all tabs.
 	 *
 	 * @return array
 	 */
-	private function prepare_value( $value, $old_value ): array {
+	private function prepare_value( $value, $old_value, bool $import ): array {
 		$active_value = $this->is_network_wide()
 			? (array) get_site_option( $this->option_name(), [] )
 			: (array) $old_value;
 
 		[ $value, $old_value, $network_wide ] = $this->prepare_network_wide_values( $value, $old_value );
 
-		foreach ( $this->form_fields() as $key => $form_field ) {
+		$old_value = $this->copy_active_fields( $active_value, $old_value, $network_wide );
+
+		$fields = $import ? array_intersect_key( $this->all_form_fields(), $value ) : $this->form_fields();
+
+		foreach ( $fields as $key => $form_field ) {
 			if ( 'file' === $form_field['type'] ) {
 				unset( $value[ $key ], $old_value[ $key ] );
 				continue;
@@ -1919,12 +2013,64 @@ abstract class SettingsBase {
 			}
 		}
 
-		// We save only one tab, so merge with all existing tabs.
-		$value = array_merge( $old_value, $value );
+		$value = array_merge( $old_value, $this->keep_own_fields( $value, $fields, $import ) );
 
 		$value[ self::NETWORK_WIDE ] = $network_wide;
 
 		return $value;
+	}
+
+	/**
+	 * Keep fields owned by other tabs and local maintenance state intact when a form of one tab is saved.
+	 *
+	 * Other code can save any settings in the admin, as it can outside the admin.
+	 *
+	 * @param array $value  New value.
+	 * @param array $fields Fields of the tab or of the import.
+	 * @param bool  $import Whether the settings are imported.
+	 *
+	 * @return array
+	 */
+	private function keep_own_fields( array $value, array $fields, bool $import ): array {
+		if ( ! $import && ! $this->is_form_submission() ) {
+			return $value;
+		}
+
+		return SettingsTransfer::filter_fields( $value, $fields + [ self::NETWORK_WIDE => [ 'type' => 'checkbox' ] ], $import );
+	}
+
+	/**
+	 * Whether WordPress is saving a form on the options.php screen.
+	 *
+	 * @return bool
+	 */
+	protected function is_form_submission(): bool {
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+
+		return $screen && 'options' === $screen->id;
+	}
+
+	/**
+	 * Copy settings from every tab, keeping destination-specific maintenance data.
+	 *
+	 * @param array $active      Previously active settings.
+	 * @param array $destination Inactive settings.
+	 * @param array $mode        Requested network mode.
+	 *
+	 * @return array
+	 */
+	private function copy_active_fields( array $active, array $destination, array $mode ): array {
+		if ( ! is_multisite() || ( [ 'on' ] === $mode ) === $this->is_network_wide() ) {
+			return $destination;
+		}
+
+		$fields = [ 'license' => true ];
+
+		foreach ( hcaptcha()->settings()->get_tabs() as $tab ) {
+			$fields += $tab->get_savable_form_fields();
+		}
+
+		return array_diff_key( $destination, $fields ) + array_intersect_key( $active, $fields );
 	}
 
 	/**

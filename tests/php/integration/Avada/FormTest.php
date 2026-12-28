@@ -172,6 +172,11 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		self::assertSame( $wrong_html, $subject->add_hcaptcha( $wrong_html, $args ) );
 		self::assertSame( $expected, $subject->add_hcaptcha( $html, $args ) );
 
+		$mobile  = '<div class="mobile"><button type="submit">Send</button></div>';
+		$desktop = '<div class="desktop"><button type="submit">Send</button></div>';
+		$layout  = '<form>' . $mobile . $desktop;
+		self::assertSame( $layout . $form . '</form>', $subject->add_hcaptcha( $layout . '</form>', $args ) );
+
 		add_filter( 'hcap_delay_api_event', '__return_true' );
 
 		$actual = $subject->add_hcaptcha( $html, $args );
@@ -406,5 +411,22 @@ class FormTest extends HCaptchaPluginWPTestCase {
 				'input_1'                    => 'some_text',
 			]
 		);
+	}
+
+	/** Resolve all email fields from the saved Avada form regardless of client metadata. */
+	public function test_custom_email_fields(): void {
+		$id      = self::factory()->post->create(
+			[ 'post_content' => '[fusion_form_email name="contact_address" /][fusion_form_email name="copy" /][fusion_form_text name="email" /]' ]
+		);
+		$subject = new Form();
+		$data    = [
+			'contact_address' => 'first@example.org',
+			'copy'            => 'second@example.org',
+			'email'           => 'text@example.org',
+		];
+
+		$_POST['field_types'] = '{"contact_address":"text","email":"email"}';
+		$entry                = $this->set_method_accessibility( $subject, 'get_entry' )->invoke( $subject, $data, $id );
+		self::assertSame( [ 'first@example.org', 'second@example.org' ], $entry['email_addresses'] );
 	}
 }

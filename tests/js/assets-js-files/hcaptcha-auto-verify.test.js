@@ -1,7 +1,6 @@
 // noinspection JSUnresolvedFunction,JSUnresolvedVariable,JSValidateTypes
 
 describe( 'hCaptcha auto verify', () => {
-	let domReadyCallback;
 	let addEventListenerSpy;
 
 	const waitForSubmit = () => new Promise( ( resolve ) => setTimeout( resolve, 0 ) );
@@ -23,20 +22,10 @@ describe( 'hCaptcha auto verify', () => {
 
 	function loadAutoVerify( html ) {
 		document.body.innerHTML = html;
-		domReadyCallback = null;
-		addEventListenerSpy = jest.spyOn( document, 'addEventListener' ).mockImplementation( ( eventName, callback, options ) => {
-			if ( eventName === 'DOMContentLoaded' ) {
-				domReadyCallback = callback;
-
-				return undefined;
-			}
-
-			return EventTarget.prototype.addEventListener.call( document, eventName, callback, options );
-		} );
+		addEventListenerSpy = jest.spyOn( document, 'addEventListener' );
 
 		jest.resetModules();
 		require( '../../../assets/js/hcaptcha-auto-verify.js' );
-		domReadyCallback();
 	}
 
 	beforeEach( () => {
@@ -54,6 +43,11 @@ describe( 'hCaptcha auto verify', () => {
 	} );
 
 	afterEach( () => {
+		for ( const [ type, listener ] of addEventListenerSpy.mock.calls ) {
+			if ( type === 'submit' ) {
+				document.removeEventListener( type, listener );
+			}
+		}
 		addEventListenerSpy?.mockRestore();
 		delete window.HCaptchaAutoVerifyObject;
 		delete global.HCaptchaAutoVerifyObject;
@@ -63,6 +57,96 @@ describe( 'hCaptcha auto verify', () => {
 		delete window.hCaptchaFST;
 		document.body.innerHTML = '';
 		jest.restoreAllMocks();
+	} );
+
+	test.each( [
+		[ '{"success":false,"data":{"message":"Already subscribed"}}', 'Already subscribed', 'alert' ],
+		[ '{"success":false}', 'The form failed.', 'alert' ],
+		[ '{"success":true}', 'Verification succeeded.', 'status' ],
+		[ 'Saved', 'Verification succeeded.', 'status' ],
+	] )( 'handles HTTP 200 with %s', async ( body, message, role ) => {
+		fetch.mockResponseOnce( body, { status: 200 } );
+		loadAutoVerify( ajaxForm );
+		const result = await submitForm();
+
+		expect( result.textContent ).toBe( message );
+		expect( result.getAttribute( 'role' ) ).toBe( role );
+		expect( window.hCaptchaReset ).toHaveBeenCalledTimes( role === 'alert' ? 1 : 0 );
+	} );
+
+	test( 'uses the submitter destination to select the URL and comment handling', async () => {
+		fetch.mockResponseOnce( 'Saved' );
+		loadAutoVerify( commentForm.replace( '</form>', '<button formaction="/save?lang=fr"></button></form>' ) );
+
+		const result = await submitForm( document.querySelector( 'button' ) );
+
+		expect( fetch.mock.calls[ 0 ][ 0 ] ).toBe( new URL( '/save?lang=fr', document.baseURI ).href );
+		expect( result.textContent ).toBe( 'Verification succeeded.' );
+	} );
+
+	test( 'handles a WordPress action field masking the form URL', async () => {
+		fetch.mockResponseOnce( '' );
+		loadAutoVerify( ajaxForm.replace( '</form>', '<input name="action" value="subscribe"></form>' ) );
+		Object.defineProperty( document.querySelector( 'form' ), 'action', { value: document.querySelector( 'input' ) } );
+
+		await submitForm();
+
+		expect( fetch.mock.calls[ 0 ][ 0 ] ).toBe( 'https://test.test/verify' );
+		expect( fetch.mock.calls[ 0 ][ 1 ].body.get( 'action' ) ).toBe( 'subscribe' );
+	} );
+
+	test.each( [
+		[ '<button name="options[]" value="save"></button>', [ [ 'options[]', 'save' ] ] ],
+		[ '<input type="image" name="save">', [ [ 'save.x', '0' ], [ 'save.y', '0' ] ] ],
+		[ '<input type="image">', [ [ 'x', '0' ], [ 'y', '0' ] ] ],
+	] )( 'serializes %s in native order', async ( button, fields ) => {
+		fetch.mockResponseOnce( '' );
+		loadAutoVerify( ajaxForm.replace( '</form>', button + '<input name="options[]" value="a"><input name="options[]" value="b"></form>' ) );
+
+		await submitForm( document.querySelector( 'button, input' ) );
+
+		expect( [ ...fetch.mock.calls[ 0 ][ 1 ].body ] ).toEqual( [ ...fields, [ 'options[]', 'a' ], [ 'options[]', 'b' ] ] );
+	} );
+
+	test( 'sends the button in a browser that does not support it in FormData', async () => {
+		const { FormData } = window;
+		window.FormData = function( form ) {
+			return new FormData( form );
+		};
+		fetch.mockResponseOnce( '' );
+		loadAutoVerify( ajaxForm.replace( '</form>', '<input name="email" value="a"><button name="action" value="save"></button></form>' ) );
+
+		try {
+			await submitForm( document.querySelector( 'button' ) );
+		} finally {
+			window.FormData = FormData;
+		}
+
+		expect( [ ...fetch.mock.calls[ 0 ][ 1 ].body ] ).toEqual( [ [ 'email', 'a' ], [ 'action', 'save' ] ] );
+	} );
+
+	test( 'handles a form inserted and then replaced after page load', async () => {
+		loadAutoVerify( '' );
+		document.dispatchEvent( new Event( 'DOMContentLoaded' ) );
+		for ( let i = 1; i <= 2; i++ ) {
+			document.body.innerHTML = ajaxForm;
+			fetch.mockResponseOnce( 'Saved' );
+			const result = await submitForm();
+
+			expect( result.textContent ).toBe( 'Verification succeeded.' );
+			expect( fetch ).toHaveBeenCalledTimes( i );
+		}
+	} );
+
+	test( 'handles a modal that loads the AJAX script after DOMContentLoaded', async () => {
+		document.dispatchEvent( new Event( 'DOMContentLoaded' ) );
+		loadAutoVerify( ajaxForm );
+		fetch.mockResponseOnce( 'Saved' );
+
+		const result = await submitForm();
+
+		expect( fetch ).toHaveBeenCalledTimes( 1 );
+		expect( result.textContent ).toBe( 'Verification succeeded.' );
 	} );
 
 	test( 'ignores forms without ajax hCaptcha field', () => {
@@ -242,6 +326,10 @@ describe( 'hCaptcha auto verify', () => {
 		[ 'nested JSON message', '{"data":{"message":"Nested error."}}', { 'content-type': 'application/json' }, 'Nested error.' ],
 		[ 'JSON data string', '{"data":"Data error."}', { 'content-type': 'application/json' }, 'Data error.' ],
 		[ 'top-level JSON message', '{"message":"Top-level error."}', { 'content-type': 'application/json' }, 'Top-level error.' ],
+		[ 'AJAX WP_Error', '{"data":[{"message":"Select your city"}]}', {}, 'Select your city' ],
+		[ 'multiple errors', '{"data":[null,{"message":" "},{"message":"City"}]}', {}, 'City' ],
+		[ 'REST WP_Error', '{"message":"City","data":{"status":400}}', {}, 'City' ],
+		[ 'blank data with a message', '{"data":" ","message":"City"}', {}, 'City' ],
 		[ 'invalid JSON', '{broken', { 'content-type': 'application/json' }, 'The form failed.' ],
 		[ 'non-string JSON message', '{"data":{"message":123}}', { 'content-type': 'application/json' }, 'The form failed.' ],
 		[ 'empty JSON message', '{"data":{"message":""}}', { 'content-type': 'application/json' }, 'The form failed.' ],

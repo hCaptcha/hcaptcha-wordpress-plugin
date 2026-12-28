@@ -37,13 +37,20 @@ use HCaptcha\DelayedScript\DelayedScript;
 use HCaptcha\DownloadManager\DownloadManager;
 use HCaptcha\DownloadManager\Login;
 use HCaptcha\DownloadManager\Register;
+use HCaptcha\EasyDigitalDownloads\CheckoutGrant;
 use HCaptcha\ElementorPro\HCaptchaHandler;
 use HCaptcha\EventsManager\Booking;
+use HCaptcha\EventsManager\BookingGrant;
 use HCaptcha\Forminator\PaymentGrant;
+use HCaptcha\GiveWP\DonationGrant;
 use HCaptcha\GiveWP\PayPalGrant;
+use HCaptcha\MemberPress\SignupGrant;
+use HCaptcha\NF\UploadGrant;
+use HCaptcha\Passster\UnlockGrant;
 use HCaptcha\Helpers\FormSubmitTime;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Helpers\Install;
+use HCaptcha\Helpers\Interactivity;
 use HCaptcha\Helpers\Pages;
 use HCaptcha\Helpers\Playground;
 use HCaptcha\Helpers\Request;
@@ -69,6 +76,7 @@ use HCaptcha\WCWishlists\CreateList;
 use HCaptcha\Wordfence\LoginGrant;
 use Throwable;
 use WP_CLI;
+use WP_Error;
 
 /**
  * Class Main.
@@ -188,10 +196,16 @@ class Main {
 	 * @return void
 	 */
 	public function init(): void {
+		add_action( BookingGrant::CLEANUP_HOOK, [ BookingGrant::class, 'cleanup' ] );
+		add_action( CheckoutGrant::CLEANUP_HOOK, [ CheckoutGrant::class, 'cleanup' ] );
+		add_action( DonationGrant::CLEANUP_HOOK, [ DonationGrant::class, 'cleanup' ] );
 		add_action( LoginGrant::CLEANUP_HOOK, [ LoginGrant::class, 'cleanup' ] );
 		add_action( PaymentGrant::CLEANUP_HOOK, [ PaymentGrant::class, 'cleanup' ] );
 		add_action( PayPalGrant::CLEANUP_HOOK, [ PayPalGrant::class, 'cleanup' ] );
 		add_action( OrderPayGrant::CLEANUP_HOOK, [ OrderPayGrant::class, 'cleanup' ] );
+		add_action( SignupGrant::CLEANUP_HOOK, [ SignupGrant::class, 'cleanup' ] );
+		add_action( UnlockGrant::CLEANUP_HOOK, [ UnlockGrant::class, 'cleanup' ] );
+		add_action( UploadGrant::CLEANUP_HOOK, [ UploadGrant::class, 'cleanup' ] );
 
 		if ( ! Request::is_xml_rpc() ) {
 			$this->load( Install::class );
@@ -253,12 +267,10 @@ class Main {
 		$this->protect_content->init_index();
 
 		if ( Request::is_xml_rpc() ) {
-			// The XML-RPC server applies this filter after plugins_loaded.
-			if ( $this->settings->is_on( AntiSpamPage::DISABLE_XML_RPC_AUTH ) ) {
-				add_filter( 'xmlrpc_enabled', '__return_false', PHP_INT_MAX );
-			}
+			$this->init_xml_rpc_settings();
 
 			$this->load_signup_guard();
+			$this->protect_content->init();
 
 			// Form handlers can also read GET or POST during the XML-RPC bootstrap.
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing
@@ -266,11 +278,8 @@ class Main {
 				return;
 			}
 
-			if ( ! $this->get( FormSubmitTime::class ) ) {
-				$this->load( FormSubmitTime::class );
-			}
-
-			$this->prepare_module_loading();
+			$this->load( Events::class );
+			$this->prepare_background_form_request();
 
 			return;
 		}
@@ -279,14 +288,21 @@ class Main {
 		$this->load( MaxMindDb::class );
 		$this->load( DisposableEmail::class );
 		$this->load( Events::class );
+		$this->load( PluginStats::class );
+		add_action( 'action_scheduler_ensure_recurring_actions', [ $this, 'register_recurring_actions' ] );
 
 		if ( wp_doing_cron() ) {
 			$this->load_signup_guard();
 
+			// Cron can bootstrap plugins with additional query parameters used by form handlers.
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only checking which keys are present.
+			if ( array_diff_key( $_GET, [ 'doing_wp_cron' => true ] ) ) {
+				$this->prepare_background_form_request();
+			}
+
 			return;
 		}
 
-		$this->load( PluginStats::class );
 		$this->load( AdminNotices::class );
 		$this->load( Privacy::class );
 		$this->load( SupportModal::class );
@@ -320,14 +336,31 @@ class Main {
 		add_action( 'wp_head', [ $this, 'print_inline_styles' ] );
 		add_action( 'login_head', [ $this, 'print_inline_styles' ] );
 		add_action( 'login_head', [ $this, 'login_head' ] );
+		add_action( 'wp_enqueue_scripts', [ $this, 'register_script' ], 0 );
+		add_action( 'admin_enqueue_scripts', [ $this, 'register_script' ], 0 );
+		add_action( 'login_enqueue_scripts', [ $this, 'register_script' ], 0 );
 		add_action( 'wp_print_footer_scripts', [ $this, 'print_footer_scripts' ], 0 );
-		add_filter( 'hcap_protect_form', [ $this, 'allow_honeypot_and_fst' ], 10, 3 );
-		add_action( 'action_scheduler_ensure_recurring_actions', [ $this, 'register_recurring_actions' ] );
+		add_filter( 'hcap_allow_honeypot_and_fst', [ $this, 'allow_honeypot_and_fst' ], 10, 3 );
+		add_filter( 'render_block', [ Interactivity::class, 'prepare' ], PHP_INT_MAX );
 
 		$this->auto_verify = new AutoVerify();
 		$this->auto_verify->init();
 
 		$this->protect_content->init();
+	}
+
+	/**
+	 * Protect forms handled during a cron or XML-RPC bootstrap.
+	 *
+	 * @return void
+	 */
+	private function prepare_background_form_request(): void {
+		if ( ! $this->get( FormSubmitTime::class ) ) {
+			$this->load( FormSubmitTime::class );
+		}
+
+		$this->load( Abilities::class );
+		$this->prepare_module_loading();
 	}
 
 	/**
@@ -369,7 +402,7 @@ class Main {
 			$this->load( FormSubmitTime::class );
 		}
 		$this->load( Sendinblue::class );
-		add_filter( 'hcap_protect_form', [ $this, 'allow_honeypot_and_fst' ], 10, 3 );
+		add_filter( 'hcap_allow_honeypot_and_fst', [ $this, 'allow_honeypot_and_fst' ], 10, 3 );
 	}
 
 	/**
@@ -659,10 +692,10 @@ class Main {
 		$custom_theme_background = $settings ? $settings->get_custom_theme_background() : '';
 		$color                   = $custom_theme_color ?: 'initial';
 		$bg                      = $custom_theme_background ?: 'initial';
-		$delay                   = (int) ( $settings->get( 'delay' ) ?: 0 );
-		$animation_delay         = $delay >= 0 ? $delay / 100 + 2 : 2;
 		$load_msg                = __( 'If you see this message, hCaptcha failed to load due to site errors.', 'hcaptcha-for-forms-and-more' );
-		$delay_api_event_msg     = __( 'The hCaptcha loading is delayed until user interaction with the form.', 'hcaptcha-for-forms-and-more' );
+		$delay_api_event_msg     = self::FORM_INTERACTION_EVENT === $this->get_delay_api_event()
+			? __( 'The hCaptcha loading is delayed until user interaction with the form.', 'hcaptcha-for-forms-and-more' )
+			: __( 'hCaptcha is waiting to load.', 'hcaptcha-for-forms-and-more' );
 
 		/* language=CSS */
 		$css = '
@@ -715,22 +748,19 @@ class Main {
 		left: 0;
 		right: 0;
 		box-sizing: border-box;
-		color: #bf1722;
+		color: var(--hcaptcha-error-color, #bf1722);
 		opacity: 0;
 	}
 
-	.h-captcha.hcaptcha-api-delayed::after {
+	html:not(:has(#hcaptcha-api)) .h-captcha.hcaptcha-api-delayed:not(:has(iframe))::after {
 		content: "' . $delay_api_event_msg . '";
-		color: #555;
+		color: var(--hcaptcha-wait-color, #555);
+		opacity: 1;
 	}
 
-	.h-captcha:not(:has(iframe))::after {
+	html:has(#hcaptcha-api) .h-captcha:not(:has(iframe))::after {
 		animation: hcap-msg-fade-in .3s ease forwards;
-		animation-delay: ' . $animation_delay . 's;
-	}
-
-	.h-captcha.hcaptcha-api-delayed:not(:has(iframe))::after {
-		animation-delay: 0s;
+		animation-delay: 2s;
 	}
 	
 	.h-captcha:has(iframe)::after {
@@ -789,7 +819,20 @@ class Main {
 		border: 1px solid #f5f5f5;
 	}
 
+	.h-captcha[data-theme="dark"]::after,
+	body.is-dark-theme .h-captcha[data-theme="auto"]::after,
+	html.wp-dark-mode-active .h-captcha[data-theme="auto"]::after,
+	html.drdt-dark-mode .h-captcha[data-theme="auto"]::after {
+		--hcaptcha-error-color: #ff9999;
+		--hcaptcha-wait-color: #f5f5f5;
+	}
+
 	@media (prefers-color-scheme: dark) {
+		body:not(.is-light-theme) .h-captcha[data-theme="auto"]::after {
+			--hcaptcha-error-color: #ff9999;
+			--hcaptcha-wait-color: #f5f5f5;
+		}
+
 		.h-captcha[data-theme="auto"]::before {
 			background-image: url( ' . $div_logo_white_url . ' );
 			background-repeat: no-repeat;
@@ -835,6 +878,10 @@ class Main {
 		color: #f5f5f5;
 		background-color: #333;
 		border: 1px solid #f5f5f5;
+	}
+
+	body.is-light-theme .h-captcha[data-theme="auto"] + p.hcaptcha-invisible-disclosure a {
+		color: inherit;
 	}
 
 	.h-captcha[data-theme="dark"] + p.hcaptcha-invisible-disclosure a,
@@ -1071,7 +1118,7 @@ class Main {
 			}
 
 			$config_params = $settings->is_on( 'custom_themes' ) && $settings->is_pro_or_general()
-				? $settings->get_config_params()
+				? $settings->get_widget_config_params()
 				: [];
 
 			$params = array_merge( $params, $config_params );
@@ -1096,6 +1143,8 @@ class Main {
 		 * @param bool $status Current print status.
 		 */
 		if ( ! apply_filters( 'hcap_print_hcaptcha_scripts', $status ) ) {
+			$this->dequeue_dependent_scripts();
+
 			return;
 		}
 
@@ -1120,8 +1169,24 @@ class Main {
 			$cf7_apps->use_shared_sdk();
 		}
 
+		// Ninja Forms renders native fields from nf-front-end once the shared SDK becomes available.
+		wp_dequeue_script( 'nf-hcaptcha' );
+
 		// This delayed script will be waiting for the hCaptchaBeforeAPI event fired by the self::HANDLE script.
 		DelayedScript::launch( [ 'src' => $this->get_api_src() ], $delay, $delay_api_event );
+
+		// Some custom templates print the footer without running the usual enqueue hooks.
+		$this->register_script();
+		DelayedScript::enqueue( self::HANDLE );
+	}
+
+	/**
+	 * Register the dependency before WordPress resolves scripts for the page header.
+	 */
+	public function register_script(): void {
+		if ( wp_script_is( self::HANDLE, 'registered' ) ) {
+			return;
+		}
 
 		wp_register_script(
 			self::HANDLE,
@@ -1130,8 +1195,19 @@ class Main {
 			HCAPTCHA_VERSION,
 			true
 		);
+	}
 
-		DelayedScript::enqueue( self::HANDLE );
+	/**
+	 * Prevent footer adapters from loading the core script on pages without a protected form.
+	 */
+	private function dequeue_dependent_scripts(): void {
+		$scripts = wp_scripts();
+
+		foreach ( $scripts->queue as $handle ) {
+			if ( 0 === strpos( $handle, 'hcaptcha-' ) && in_array( self::HANDLE, $scripts->registered[ $handle ]->deps ?? [], true ) ) {
+				wp_dequeue_script( $handle );
+			}
+		}
 	}
 
 	/**
@@ -1225,12 +1301,7 @@ class Main {
 			);
 		}
 
-		if ( $settings && $source && ! in_array( $source, $this->supported_forms, true ) ) {
-			$settings->set( 'honeypot', [ '' ] );
-			$settings->set( 'set_min_submit_time', [ '' ] );
-		}
-
-		return $value;
+		return $value && ( ! $source || in_array( $source, $this->supported_forms, true ) );
 	}
 
 	/**
@@ -1245,26 +1316,18 @@ class Main {
 			return;
 		}
 
-		$gmt_offset   = get_option( 'gmt_offset' );
-		$offset_hours = ( $gmt_offset > 0 ? '-' : '+' ) . absint( $gmt_offset ) . ' hours';
-		$tomorrow_6am = strtotime( 'tomorrow 06:00 am ' . $offset_hours );
-
-		// Update MaxMind database every 15 days.
-		as_schedule_recurring_action(
-			$tomorrow_6am,
-			15 * DAY_IN_SECONDS,
-			'hcap_update_maxmind_db',
-			[],
-			'hcaptcha',
-			true
-		);
-
 		$settings = $this->settings();
+		$maxmind  = $this->get( MaxMindDb::class );
+
+		if ( $settings && $maxmind instanceof MaxMindDb ) {
+			$key = $settings->get( 'maxmind_key' );
+			$maxmind->ensure_update( is_string( $key ) && '' !== trim( $key ) );
+		}
 
 		if ( $settings && $settings->is_on( 'statistics' ) ) {
 			// Clean up expired active and trashed events daily.
 			as_schedule_recurring_action(
-				$tomorrow_6am,
+				current_datetime()->modify( 'tomorrow 06:00' )->getTimestamp(),
 				DAY_IN_SECONDS,
 				Events::CLEANUP_ACTION,
 				[],
@@ -2316,5 +2379,60 @@ class Main {
 			false,
 			dirname( plugin_basename( HCAPTCHA_FILE ) ) . '/languages/'
 		);
+	}
+
+	/** Apply XML-RPC settings before the server builds its method list. */
+	private function init_xml_rpc_settings(): void {
+		// The XML-RPC server applies this filter after plugins_loaded.
+		if ( $this->settings->is_on( AntiSpamPage::DISABLE_XML_RPC_AUTH ) ) {
+			add_filter( 'xmlrpc_enabled', '__return_false', PHP_INT_MAX );
+		}
+
+		add_filter( 'pre_comment_approved', [ $this, 'reject_xml_rpc_comment' ], 20, 2 );
+	}
+
+	/**
+	 * Reject an XML-RPC comment to the post, where hCaptcha protects the comment form.
+	 *
+	 * XML-RPC has no supported way to submit the comment challenge.
+	 *
+	 * @param int|string|WP_Error|mixed $approved     Approval status.
+	 * @param array|mixed               $comment_data Comment data.
+	 *
+	 * @return int|string|WP_Error|mixed
+	 */
+	public function reject_xml_rpc_comment( $approved, $comment_data ) {
+		$post_id = (int) ( $comment_data['comment_post_ID'] ?? 0 );
+
+		// Pings have no form. Moderators and authors of the post do not need it, they can also reply from applications.
+		if (
+			in_array( $comment_data['comment_type'] ?? '', [ 'pingback', 'trackback' ], true ) ||
+			current_user_can( 'moderate_comments' ) ||
+			current_user_can( 'edit_post', $post_id ) ||
+			! $this->activate_hcaptcha()
+		) {
+			return $approved;
+		}
+
+		$forms = [
+			[ 'wp_status', 'comment', 'WordPress' ],
+			[ 'divi_status', 'comment', 'Divi' ],
+			[ 'divi_builder_status', 'comment', 'divi-builder/divi-builder.php' ],
+			[ 'extra_status', 'comment', 'Extra' ],
+			[ 'wpdiscuz_status', 'comment_form', 'wpdiscuz/class.WpdiscuzCore.php' ],
+		];
+
+		if ( 'product' === get_post_type( $post_id ) ) {
+			$forms[] = [ 'blocksy_status', 'product_review', 'blocksy' ];
+			$forms[] = [ 'customer_reviews_status', 'review', 'customer-reviews-woocommerce/ivole.php' ];
+		}
+
+		foreach ( $forms as [ $option, $form, $plugin_or_theme ] ) {
+			if ( $this->settings->is( $option, $form ) && $this->plugin_or_theme_active( $plugin_or_theme ) ) {
+				return new WP_Error( 'invalid_hcaptcha', hcap_get_error_messages()['empty'], 403 );
+			}
+		}
+
+		return $approved;
 	}
 }

@@ -86,15 +86,17 @@ class Booking {
 			return;
 		}
 
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- API::verify_post() checks the hCaptcha nonce below.
-		$event_id = isset( $_POST['event_id'] ) && is_scalar( $_POST['event_id'] ) ? absint( wp_unslash( (string) $_POST['event_id'] ) ) : 0;
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Native booking data is read only; email addresses are sanitized below.
-		$tickets = isset( $_POST['book']['tickets'] ) && is_array( $_POST['book']['tickets'] ) ? wp_unslash( $_POST['book']['tickets'] ) : [];
+		// MEC takes the event and the tickets from $_REQUEST.
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- API::verify_post() checks the hCaptcha nonce below.
+		$event_id = isset( $_REQUEST['event_id'] ) && is_scalar( $_REQUEST['event_id'] ) ? absint( wp_unslash( (string) $_REQUEST['event_id'] ) ) : 0;
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Native booking data is read only; email addresses are sanitized below.
+		$tickets = isset( $_REQUEST['book']['tickets'] ) && is_array( $_REQUEST['book']['tickets'] ) ? wp_unslash( $_REQUEST['book']['tickets'] ) : [];
 		$emails  = [];
 
 		foreach ( $tickets as $ticket ) {
 			if ( isset( $ticket['email'] ) && is_string( $ticket['email'] ) ) {
-				$emails[] = sanitize_email( $ticket['email'] );
+				// MEC treats the address as a text field.
+				$emails[] = sanitize_email( sanitize_text_field( $ticket['email'] ) );
 			}
 		}
 

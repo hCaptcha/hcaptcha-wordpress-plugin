@@ -8,6 +8,8 @@
 namespace HCaptcha\WP;
 
 use HCaptcha\Abstracts\CommentBase;
+use HCaptcha\Blocksy\ProductReview;
+use HCaptcha\Divi\Comment as DiviComment;
 use HCaptcha\Helpers\HCaptcha;
 
 /**
@@ -64,46 +66,92 @@ class Comment extends CommentBase {
 	 */
 	public function add_captcha( $submit_field, array $comment_args ): string {
 		$submit_field = (string) $submit_field;
-		$post_id      = 0;
 
-		if (
-			preg_match(
-				"<input type='hidden' name='comment_post_ID' value='(.+)?' id='comment_post_ID' />",
-				$submit_field,
-				$m
-			)
-		) {
-			$post_id = $m[1];
+		// Another integration has added its widget with the WordPress signature.
+		if ( false !== strpos( $submit_field, 'name="' . HCaptcha::get_signature_name( __CLASS__ ) . '"' ) ) {
+			return $submit_field;
 		}
 
-		$this->form_id = (int) $post_id;
+		$this->form_id        = self::get_comment_post_id( $submit_field );
+		$is_divi              = $this->is_divi_form( $submit_field );
+		$this->hcaptcha_shown = $this->active || $is_divi;
 
-		$is_divi = false !== strpos( $submit_field, 'et_pb_submit' );
+		if ( ! $this->hcaptcha_shown ) {
+			return $this->get_signatures() . $submit_field;
+		}
 
 		$args = [
-			'action' => self::ACTION,
-			'name'   => self::NONCE,
-			'sign'   => self::SIGNATURE_GROUP,
-			'id'     => [
+			'action'  => self::ACTION,
+			'name'    => self::NONCE,
+			'sign'    => self::SIGNATURE_GROUP,
+			'id'      => [
 				'source'  => HCaptcha::get_class_source( __CLASS__ ),
 				'form_id' => $this->form_id,
 			],
-			'ajax'   => $this->active && ! $is_divi && hcaptcha()->settings()->is_on( 'ajax_forms' ),
-			'auto'   => false,
+			'ajax'    => ! $is_divi && hcaptcha()->settings()->is_on( 'ajax_forms' ),
+			'auto'    => false,
+			// The Divi integration adds the widget itself, so its form needs the signature only.
+			'protect' => ! $is_divi,
 		];
 
-		if (
-			! $this->active ||
-			$is_divi
-		) {
-			// If not active or Divi comment form, just add a signature.
-			$args['protect'] = false;
+		return HCaptcha::form( $args ) . $submit_field;
+	}
+
+	/**
+	 * Whether the Divi integration shows the widget in the form.
+	 *
+	 * @param string $submit_field HTML markup for the 'submit' field.
+	 *
+	 * @return bool
+	 */
+	private function is_divi_form( string $submit_field ): bool {
+		global $et_pb_comments_print;
+
+		return (
+			hcaptcha()->get( DiviComment::class ) &&
+			false !== strpos( $submit_field, 'et_pb_submit' ) &&
+			// The Divi integration does not add a second widget.
+			false === strpos( $submit_field, 'h-captcha' ) &&
+			// Divi leaves its submit button to the forms that follow the Comments module on the page.
+			false !== $et_pb_comments_print
+		);
+	}
+
+	/**
+	 * Get signatures for the form without a widget.
+	 *
+	 * Every comment integration verifies the form, unless its signature says that hCaptcha was not shown.
+	 *
+	 * @return string
+	 */
+	private function get_signatures(): string {
+		ob_start();
+
+		do_action(
+			'hcap_signature_' . self::SIGNATURE_GROUP,
+			[
+				'action' => '',
+				'id'     => [ 'form_id' => $this->form_id ],
+			]
+		);
+
+		return (string) ob_get_clean();
+	}
+
+	/** Require an active product review verifier and its own signed challenge. */
+	protected function can_delegate(): bool {
+		if ( ! $this->active ) {
+			return true;
 		}
 
-		$this->hcaptcha_shown = true;
+		$review = hcaptcha()->get( ProductReview::class );
 
-		$form = HCaptcha::form( $args );
-
-		return $form . $submit_field;
+		return $review instanceof ProductReview &&
+			// The review verifier skips other transports.
+			self::is_page_submission() &&
+			'product' === get_post_type( $this->form_id ) &&
+			false !== has_filter( 'preprocess_comment', [ $review, 'verify' ] ) &&
+			false !== has_filter( 'pre_comment_approved', [ $review, 'pre_comment_approved' ] ) &&
+			null === HCaptcha::check_signature( ProductReview::class, $this->form_id );
 	}
 }

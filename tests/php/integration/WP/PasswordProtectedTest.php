@@ -60,8 +60,7 @@ class PasswordProtectedTest extends HCaptchaWPTestCase {
 	 * Test add_captcha().
 	 */
 	public function test_add_captcha(): void {
-		$_SERVER['REQUEST_URI'] = '/wp-login.php';
-		$_GET['action']         = 'register';
+		$this->open_page_with_references();
 
 		$output = '<p class="post-password-message">This content is password protected. Please enter a password to view.</p>
 	<form action="https://test.test/wp-login.php?action=postpass" class="post-password-form" method="post">
@@ -191,5 +190,22 @@ class PasswordProtectedTest extends HCaptchaWPTestCase {
 		];
 
 		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value( $id );
+	}
+
+	/** Only the rejected request loses its matched route before Allow is computed. */
+	public function test_clear_denied_route(): void {
+		$subject = new PasswordProtected();
+		$request = new \WP_REST_Request( 'GET', '/wp/v2/posts/1' );
+		$request->set_param( 'password', 'example' );
+		$handler = [ 'callback' => [ new \WP_REST_Posts_Controller( 'post' ), 'get_item' ] ];
+		$error   = $subject->reject_rest_password( null, $handler, $request );
+		self::assertWPError( $error );
+		$response = rest_convert_error_to_response( $error );
+		$response->set_matched_route( '/wp/v2/posts/1' );
+		$subject->clear_denied_route( $response, null, clone $request );
+		self::assertNotEmpty( $response->get_matched_route() );
+		$subject->clear_denied_route( $response, null, $request );
+		self::assertSame( '', $response->get_matched_route() );
+		self::assertSame( 403, $response->get_status() );
 	}
 }

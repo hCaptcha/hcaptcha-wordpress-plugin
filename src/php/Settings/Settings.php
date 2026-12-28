@@ -40,6 +40,13 @@ class Settings implements SettingsInterface {
 	protected array $tabs = [];
 
 	/**
+	 * Values set for the current request without saving them.
+	 *
+	 * @var array
+	 */
+	private array $request_values = [];
+
+	/**
 	 * Settings constructor.
 	 *
 	 * @param array $menu_groups Menu items.
@@ -48,6 +55,21 @@ class Settings implements SettingsInterface {
 		$this->menu_groups = $menu_groups;
 
 		$this->init();
+		add_action( 'switch_blog', [ $this, 'refresh_settings' ], 1, 0 );
+	}
+
+	/**
+	 * Reload each tab without registering its admin hooks again.
+	 * The values set for the request do not depend on the current site.
+	 */
+	public function refresh_settings(): void {
+		foreach ( $this->tabs as $tab ) {
+			$tab->init_settings();
+		}
+
+		foreach ( $this->request_values as $key => $value ) {
+			$this->set_in_tabs( $key, $value );
+		}
 	}
 
 	/**
@@ -178,6 +200,17 @@ class Settings implements SettingsInterface {
 	}
 
 	/**
+	 * Get widget options for the SDK without converting nested JSON objects to arrays.
+	 *
+	 * @return array
+	 */
+	public function get_widget_config_params(): array {
+		$params = json_decode( (string) $this->get( 'config_params' ) );
+
+		return is_object( $params ) || is_array( $params ) ? (array) $params : [];
+	}
+
+	/**
 	 * Get custom background.
 	 *
 	 * @return string
@@ -285,7 +318,7 @@ class Settings implements SettingsInterface {
 	}
 
 	/**
-	 * Set plugin option.
+	 * Set plugin option for the current request.
 	 *
 	 * @param string $key   Setting name.
 	 * @param mixed  $value Value for this setting.
@@ -293,6 +326,26 @@ class Settings implements SettingsInterface {
 	 * @return bool
 	 */
 	public function set( string $key, $value ): bool {
+		if ( ! $this->set_in_tabs( $key, $value ) ) {
+			return false;
+		}
+
+		$this->request_values[ $key ] = $value;
+
+		return true;
+	}
+
+	/**
+	 * Set plugin option in every tab that has it.
+	 *
+	 * @param string $key   Setting name.
+	 * @param mixed  $value Value for this setting.
+	 *
+	 * @return bool
+	 */
+	private function set_in_tabs( string $key, $value ): bool {
+		$updated = false;
+
 		foreach ( $this->tabs as $tab ) {
 			/**
 			 * Page / Tab.
@@ -300,11 +353,11 @@ class Settings implements SettingsInterface {
 			 * @var SettingsBase $tab
 			 */
 			if ( $tab->set( $key, $value ) ) {
-				return true;
+				$updated = true;
 			}
 		}
 
-		return false;
+		return $updated;
 	}
 
 	/**
@@ -319,6 +372,9 @@ class Settings implements SettingsInterface {
 		if ( ! $this->set( $key, $value ) ) {
 			return false;
 		}
+
+		// A saved value belongs to the current site.
+		unset( $this->request_values[ $key ] );
 
 		$first_tab = $this->tabs[0] ?? null;
 

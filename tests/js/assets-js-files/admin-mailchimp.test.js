@@ -166,6 +166,21 @@ describe( 'admin-mailchimp.js', () => {
 		expect( button.classList.contains( 'not-in-form' ) ).toBe( true );
 	} );
 
+	test.each( [
+		[ 'shortcode', '<p>[hcaptcha size="compact"]</p>' ],
+		[ 'submit button', '<p><input type="submit" value="Subscribe"></p>' ],
+	] )( 'keeps the page address in the nonce field when hCaptcha is inserted at the %s', ( name, content ) => {
+		window.HCaptchaMailchimpObject.nonceField +=
+			'<input type="hidden" name="_wp_http_referer" value="/?mc4wp_preview_form=1&#038;$&#038;=1">';
+		boot( getFieldsDom( content ) );
+
+		fireReadyEvents();
+
+		const referer = document.querySelector( '.mc4wp-form-fields [name="_wp_http_referer"]' );
+
+		expect( referer.value ).toBe( '/?mc4wp_preview_form=1&$&=1' );
+	} );
+
 	test( 'protect=false shortcode is removed without rendering hCaptcha', () => {
 		boot( getFieldsDom( '<p>[hcaptcha protect=""]</p>' ) );
 

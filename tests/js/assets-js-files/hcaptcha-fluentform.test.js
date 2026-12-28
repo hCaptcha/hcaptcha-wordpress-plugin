@@ -208,6 +208,16 @@ describe( 'hCaptcha FluentForm', () => {
 		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
 	} );
 
+	test( 'starts the delayed SDK for an empty conversational container', () => {
+		const load = jest.fn();
+		document.addEventListener( 'testInteraction', load, { once: true } );
+		window.HCaptchaMainObject = { formInteractionEvent: 'testInteraction' };
+		document.body.innerHTML = '<div class="ffc_conv_form"></div>';
+		window.hCaptchaFluentForm.init();
+		delete window.HCaptchaMainObject;
+		expect( load ).toHaveBeenCalledTimes( 1 );
+	} );
+
 	test( 'does nothing when conversational form is missing or already has hCaptcha', () => {
 		expect( () => window.hCaptchaFluentForm.onHCaptchaLoaded() ).not.toThrow();
 
@@ -236,6 +246,54 @@ describe( 'hCaptcha FluentForm', () => {
 		} );
 
 		expect( () => window.hCaptchaFluentForm.onHCaptchaLoaded() ).not.toThrow();
+	} );
+
+	test( 'loads one conversational script and preserves neighboring render results', () => {
+		document.body.innerHTML = '<script></script><div class="ffc_conv_form"></div>';
+		originalRender.mockReturnValue( 'neighbor-id' );
+		window.hCaptchaFluentForm.onHCaptchaLoaded();
+		window.hCaptchaFluentForm.onHCaptchaLoaded();
+		expect( document.querySelectorAll( '#fluentform-conversational-script' ) ).toHaveLength( 1 );
+		const params = { size: 'compact' };
+		expect( window.hcaptcha.render( 'other', params ) ).toBe( 'neighbor-id' );
+		expect( originalRender ).toHaveBeenCalledWith( 'other', params );
+	} );
+
+	test.each( [ '<img src="submit.png">', '<button class="ff-btn"></button>' ] )( 'waits for the final control %s', async ( control ) => {
+		installMutationObserverMock();
+		document.body.innerHTML = '<script></script><div class="ffc_conv_form"><div class="vff-footer"></div>' +
+			'<div class="vff ffc_last_step"><div class="ff-btn-submit-left"></div></div></div>' +
+			'<div class="h-captcha-hidden"><h-captcha></h-captcha></div>';
+
+		window.hCaptchaFluentForm.onHCaptchaLoaded();
+		await Promise.resolve();
+		mutationObservers[ 0 ].callback();
+		expect( window.hCaptchaBindEvents ).not.toHaveBeenCalled();
+		document.querySelector( '.ff-btn-submit-left' ).innerHTML = control;
+		mutationObservers[ 0 ].callback();
+		expect( document.querySelectorAll( '.ffc_conv_form form h-captcha' ) ).toHaveLength( 1 );
+	} );
+
+	test( 'adds the widget when the initial step is already the last', async () => {
+		document.body.innerHTML = '<script></script><div class="ffc_conv_form"><div class="vff-footer"></div>' +
+			'<div class="vff ffc_last_step"><button class="ff-btn"></button></div></div>' +
+			'<div class="h-captcha-hidden"><h-captcha></h-captcha></div>';
+
+		window.hCaptchaFluentForm.onHCaptchaLoaded();
+		await Promise.resolve();
+
+		expect( document.querySelectorAll( '.ffc_conv_form form h-captcha' ) ).toHaveLength( 1 );
+	} );
+
+	test( 'uses the matching signed template for each conversational form', async () => {
+		document.body.innerHTML = '<script></script>' + [ 12, 14 ].map( ( id ) =>
+			`<div data-form_id="${ id }"><div class="ffc_conv_form"><div class="vff-footer"></div>
+			<div class="vff ffc_last_step"><button class="ff-btn"></button></div></div></div>
+			<div class="h-captcha-hidden" data-form-id="${ id }"><h-captcha></h-captcha><input value="${ id }"></div>`,
+		).join( '' );
+		window.hCaptchaFluentForm.onHCaptchaLoaded();
+		await Promise.resolve();
+		expect( [ ...document.querySelectorAll( '.ffc_conv_form input' ) ].map( ( field ) => field.value ) ).toEqual( [ '12', '14' ] );
 	} );
 
 	test( 'processes conversational form after footer appears and adds visible hCaptcha', async () => {
@@ -267,6 +325,7 @@ describe( 'hCaptcha FluentForm', () => {
 		expect( formObserver.observe ).toHaveBeenCalledWith(
 			document.querySelector( '.ffc_conv_form' ),
 			{
+				childList: true,
 				attributes: true,
 				attributeFilter: [ 'class' ],
 				subtree: true,
@@ -290,7 +349,7 @@ describe( 'hCaptcha FluentForm', () => {
 		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
 
 		const callback = jest.fn();
-		window.hcaptcha.render( '#container', { callback } );
+		window.hcaptcha.render( '#container', { callback, size: 'invisible' } );
 		expect( originalRender ).toHaveBeenCalledWith(
 			'#container',
 			expect.objectContaining( {
@@ -304,8 +363,8 @@ describe( 'hCaptcha FluentForm', () => {
 		installMutationObserverMock();
 		document.body.innerHTML = `
 			<script id="first-script"></script>
-			<div id="hcaptcha-container"></div>
 			<div class="ffc_conv_form">
+				<div id="hcaptcha-container"></div>
 				<div class="vff-footer"></div>
 				<button class="ff-btn">Submit</button>
 			</div>

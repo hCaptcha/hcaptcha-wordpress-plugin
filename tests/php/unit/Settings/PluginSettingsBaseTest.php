@@ -94,18 +94,15 @@ class PluginSettingsBaseTest extends HCaptchaTestCase {
 	 * @throws ReflectionException ReflectionException.
 	 */
 	public function test_menu_title_in_tabs_mode(): void {
-		$plugin_url = 'http://test.test/wp-content/plugins/hcaptcha-wordpress-plugin';
 		$menu_title = 'hCaptcha';
-		$icon       = "<img class=\"kagg-settings-menu-image\" src=\"$plugin_url/assets/images/hcaptcha-menu-outline-inactive.svg\" alt=\"hCaptcha icon\">";
+		$icon       = '<span class="kagg-settings-menu-image" aria-hidden="true"></span>';
 		$subject    = Mockery::mock( PluginSettingsBase::class )->makePartial();
 		$subject->shouldAllowMockingProtectedMethods();
-		$constant = FunctionMocker::replace( 'constant', $plugin_url );
 
 		$this->set_protected_property( $subject, 'admin_mode', SettingsBase::MODE_TABS );
 
 		$method = 'menu_title';
 		self::assertSame( $icon . '<span class="kagg-settings-menu-title">' . $menu_title . '</span>', $subject->$method() );
-		$constant->wasCalledWithOnce( [ 'HCAPTCHA_URL' ] );
 	}
 
 	/**
@@ -284,7 +281,7 @@ class PluginSettingsBaseTest extends HCaptchaTestCase {
 
 		$subject->shouldAllowMockingProtectedMethods();
 		$subject->shouldReceive( 'section_title' )->with()->once()->andReturn( $section_title );
-		$subject->shouldReceive( 'is_options_screen' )->with()->once()->andReturn( false );
+		$subject->shouldReceive( 'is_options_screen' )->with( 'options' )->once()->andReturn( false );
 
 		$subject->$method();
 
@@ -527,7 +524,7 @@ class PluginSettingsBaseTest extends HCaptchaTestCase {
 		$user                   = (object) [ 'ID' => $user_id ];
 		$hcaptcha_user_settings = [
 			'sections' => [
-				$section => (bool) $status,
+				$section => 'true' === $status,
 			],
 		];
 		$subject                = Mockery::mock( PluginSettingsBase::class )->makePartial();
@@ -541,8 +538,9 @@ class PluginSettingsBaseTest extends HCaptchaTestCase {
 
 		FunctionMocker::replace(
 			'filter_input',
-			static function ( $type, $var_name, $filter ) {
+			static function ( $type, $var_name, $filter ) use ( $status ) {
 				return (
+					'true' === $status &&
 					INPUT_POST === $type &&
 					'status' === $var_name &&
 					FILTER_VALIDATE_BOOLEAN === $filter
@@ -557,8 +555,20 @@ class PluginSettingsBaseTest extends HCaptchaTestCase {
 		WP_Mock::userFunction( 'wp_get_current_user' )->with()->once()->andReturn( $user );
 		WP_Mock::userFunction( 'get_user_meta' )->with( $user_id, PluginSettingsBase::USER_SETTINGS_META, true )->once()
 			->andReturn( false );
-		WP_Mock::userFunction( 'update_user_meta' )->with( $user_id, PluginSettingsBase::USER_SETTINGS_META, $hcaptcha_user_settings )->once();
-		WP_Mock::userFunction( 'wp_send_json_success' )->with()->once();
+		WP_Mock::userFunction( 'update_user_meta' )->with( $user_id, PluginSettingsBase::USER_SETTINGS_META, $hcaptcha_user_settings )->once()->andReturn( null === $status );
+
+		if ( null === $status ) {
+			WP_Mock::userFunction( 'wp_send_json_success' )->with()->once();
+		} else {
+			$saved = 'true' === $status ? $hcaptcha_user_settings : [ 'sections' => [ $section => true ] ];
+			WP_Mock::userFunction( 'get_user_meta' )->with( $user_id, PluginSettingsBase::USER_SETTINGS_META, true )->once()->andReturn( $saved );
+
+			if ( 'true' === $status ) {
+				WP_Mock::userFunction( 'wp_send_json_success' )->with()->once();
+			} else {
+				WP_Mock::userFunction( 'wp_send_json_error' )->with( 'Cannot save section status.' )->once();
+			}
+		}
 
 		$subject->toggle_section();
 	}

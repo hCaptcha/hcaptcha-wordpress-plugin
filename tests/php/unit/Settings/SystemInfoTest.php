@@ -22,6 +22,7 @@ use HCaptcha\Settings\SystemInfo;
 use HCaptcha\Tests\Unit\HCaptchaTestCase;
 use KAGG\Settings\Abstracts\SettingsBase;
 use Mockery;
+use ReflectionClass;
 use ReflectionException;
 use tad\FunctionMocker\FunctionMocker;
 use wpdb;
@@ -192,6 +193,27 @@ class SystemInfoTest extends HCaptchaTestCase {
 	}
 
 	/**
+	 * A one-revision limit differs from unlimited storage.
+	 */
+	public function test_revisions_status(): void {
+		$subject = ( new ReflectionClass( SystemInfo::class ) )->newInstanceWithoutConstructor();
+		$method  = $this->set_method_accessibility( $subject, 'get_revisions_status' );
+		$limit   = true;
+		FunctionMocker::replace(
+			'constant',
+			static function ( $name ) use ( &$limit ) {
+				return 'WP_POST_REVISIONS' === $name ? $limit : '';
+			}
+		);
+
+		self::assertSame( 'Enabled', $method->invoke( $subject ) );
+		$limit = 1;
+		self::assertSame( 'Limited to 1', $method->invoke( $subject ) );
+		$limit = 0;
+		self::assertSame( 'Disabled', $method->invoke( $subject ) );
+	}
+
+	/**
 	 * Test get_system_info().
 	 *
 	 * @throws ReflectionException ReflectionException.
@@ -251,7 +273,9 @@ class SystemInfoTest extends HCaptchaTestCase {
 					'Version' => '',
 				],
 		];
-		$plugin_updates         = [];
+		$plugin_updates         = [
+			'akismet/akismet.php' => (object) [ 'update' => (object) [ 'new_version' => '5.0' ] ],
+		];
 		$plugins                = [
 			'acf-extended/acf-extended.php'          => [
 				'Name'    => 'Advanced Custom Fields: Extended',
@@ -278,7 +302,7 @@ class SystemInfoTest extends HCaptchaTestCase {
 			'contact-form-7/wp-contact-form-7.php',
 			'hcaptcha-wordpress-plugin/hcaptcha.php',
 		];
-		$akismet_path           = 'akismet/akismet.php';
+		$akismet_path           = '/plugins/akismet/akismet.php';
 		$akismet_data           = [
 			'Name'    => 'Akismet Anti-Spam',
 			'Version' => '4.1.12',
@@ -288,7 +312,7 @@ class SystemInfoTest extends HCaptchaTestCase {
 			'backwpup/backwpup.php',
 		];
 		$active_network_plugins = [
-			'akismet' => [],
+			'akismet/akismet.php' => 1,
 		];
 		$server                 = 'Apache/2.4.57 (Ubuntu)';
 		$mec_pad                = str_repeat( ' ', 15 );
@@ -325,8 +349,8 @@ Failed login attempts interval, min:
 Delay showing hCaptcha, ms:           
 Migrations:                           
   2.0.0:                              Not required
-  3.6.0:                              03.09.2022 11:42
-  3.10.1:                             01.04.2024 15:39
+  3.6.0:                              03.09.2022 11:42 +00:00
+  3.10.1:                             01.04.2024 15:39 +00:00
   4.0.0:                              Started
   5.0.0:                              Failed
 
@@ -578,7 +602,7 @@ Show On Front:                        page
 Page On Front:                        Untitled (#$front_page_id)
 Page For Posts:                       Unset
 ABSPATH:                              /var/www/test/
-Table Prefix:                         Length: 3   Status: Acceptable
+Table Prefix:                         Length: 18
 WP_DEBUG:                             Enabled
 Memory Limit:                         1G
 Registered Post Stati:                publish, future, draft, pending, private, trash, auto-draft, inherit, request-pending, request-confirmed, request-failed, request-completed
@@ -589,10 +613,10 @@ Revisions:                            Limited to 3
 WP_CONTENT_DIR:                       var/www/test/wp-content
 WP_CONTENT_URL:                       https://test.test/wp-content
 UPLOADS:                              Disabled
-wp_uploads_dir() path:                {$uploads_dir['path']}
-wp_uploads_dir() url:                 {$uploads_dir['url']}
-wp_uploads_dir() basedir:             {$uploads_dir['basedir']}
-wp_uploads_dir() baseurl:             {$uploads_dir['baseurl']}
+wp_get_upload_dir() path:             {$uploads_dir['path']}
+wp_get_upload_dir() url:              {$uploads_dir['url']}
+wp_get_upload_dir() basedir:          {$uploads_dir['basedir']}
+wp_get_upload_dir() baseurl:          {$uploads_dir['baseurl']}
 
 -- Must-Use Plugins --
 
@@ -614,7 +638,7 @@ WooCommerce:                          8.7.0
 
 -- Network Active Plugins --
 
-Akismet Anti-Spam:                    4.1.12
+Akismet Anti-Spam:                    4.1.12 (needs update - 5.0)
 
 -- Webserver Configuration --
 
@@ -625,7 +649,7 @@ Webserver Info:                       Apache/2.4.57 (Ubuntu)
 -- PHP Configuration --
 
 Memory Limit:                         2G
-Upload Max Size:                      2G
+Upload Max Size:                      1 MB
 Post Max Size:                        2G
 Upload Max Filesize:                  2G
 Time Limit:                           0
@@ -681,7 +705,7 @@ Use Only Cookies:                     On
 		$settings     = Mockery::mock( Settings::class )->makePartial();
 		$main         = Mockery::mock( Main::class )->makePartial();
 
-		$wpdb->prefix = 'wp_';
+		$wpdb->prefix = 'my_website_prefix_';
 
 		$wpdb->shouldReceive( 'db_version' )->with()->andReturn( '8.0.34' );
 
@@ -748,16 +772,19 @@ Use Only Cookies:                     On
 			->andReturn( $migrations );
 		WP_Mock::userFunction( 'get_option' )->with( 'date_format' )->andReturn( $date_format );
 		WP_Mock::userFunction( 'get_option' )->with( 'time_format' )->andReturn( $time_format );
+		WP_Mock::userFunction( 'wp_date' )->with( 'd.m.Y H:i P', 1662205373 )->once()->andReturn( '03.09.2022 11:42 +00:00' );
+		WP_Mock::userFunction( 'wp_date' )->with( 'd.m.Y H:i P', 1711985976 )->once()->andReturn( '01.04.2024 15:39 +00:00' );
 		WP_Mock::userFunction( 'get_option' )->with( 'elementor_safe_mode' )->andReturn( 'global' );
 		WP_Mock::userFunction( 'site_url' )->with()->andReturn( $site_url );
 		WP_Mock::userFunction( 'home_url' )->with()->andReturn( $home_url );
 		WP_Mock::userFunction( 'is_multisite' )->with()->andReturn( true );
+		WP_Mock::userFunction( 'current_user_can' )->with( 'manage_network_options' )->andReturn( true );
 		WP_Mock::userFunction( 'wp_get_active_network_plugins' )->with()->andReturn( $network_plugins );
 		WP_Mock::userFunction( 'get_site_option' )->with( 'active_sitewide_plugins', [] )
 			->andReturn( $active_network_plugins );
 		WP_Mock::userFunction( 'plugin_basename' )->andReturnUsing(
 			static function ( $file ) {
-				return explode( '/', $file )[0];
+				return str_replace( '/plugins/', '', $file );
 			}
 		);
 		WP_Mock::userFunction( 'get_plugin_data' )->with( $akismet_path )->andReturn( $akismet_data );
@@ -772,10 +799,12 @@ Use Only Cookies:                     On
 		WP_Mock::userFunction( 'get_the_title' )->with( $front_page_id )->andReturn( 'Untitled' );
 		WP_Mock::userFunction( 'get_the_title' )->with( $blog_page_id )->andReturn( 'Untitled' );
 		WP_Mock::userFunction( 'get_post_stati' )->with()->andReturn( $post_stati );
-		WP_Mock::userFunction( 'wp_upload_dir' )->with()->andReturn( $uploads_dir );
+		WP_Mock::userFunction( 'wp_max_upload_size' )->with()->andReturn( 1048576 );
+		WP_Mock::userFunction( 'size_format' )->with( 1048576 )->andReturn( '1 MB' );
+		WP_Mock::userFunction( 'wp_get_upload_dir' )->with()->andReturn( $uploads_dir );
 		WP_Mock::userFunction( 'get_mu_plugins' )->with()->andReturn( $mu_plugins );
 		WP_Mock::userFunction( 'get_plugin_updates' )->with()->andReturn( $plugin_updates );
-		WP_Mock::userFunction( 'get_plugins' )->with()->andReturn( $plugins );
+		WP_Mock::userFunction( 'get_plugins' )->with()->andReturn( $plugins + [ 'akismet/akismet.php' => $akismet_data ] );
 		WP_Mock::userFunction( 'get_option' )->with( 'active_plugins', [] )->andReturn( $active_plugins );
 
 		self::assertSame( $expected, $subject->$method() );

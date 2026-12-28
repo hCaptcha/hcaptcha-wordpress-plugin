@@ -1,8 +1,6 @@
 import { helper } from './hcaptcha-helper.js';
 
 const hCaptchaSpectra = window.hCaptchaSpectra || ( function( window ) {
-	let style;
-
 	const app = {
 		init() {
 			helper.installFetchEvents();
@@ -19,9 +17,16 @@ const hCaptchaSpectra = window.hCaptchaSpectra || ( function( window ) {
 				return;
 			}
 
-			// @param {FormData} body
+			if ( 'uagb_process_forms' !== body.get( 'action' ) ) {
+				return;
+			}
+
 			const blockId = body.get( 'block_id' );
 			const block = document.querySelector( `.uagb-block-${ blockId }` );
+
+			if ( ! block ) {
+				return;
+			}
 
 			// Remove hCaptcha error message.
 			const errorMessage = block.querySelector( '.hcaptcha-error-message' );
@@ -33,7 +38,7 @@ const hCaptchaSpectra = window.hCaptchaSpectra || ( function( window ) {
 			const responseInputName = 'h-captcha-response';
 			const formData = JSON.parse( body.get( 'form_data' ) );
 
-			if ( 'uagb_process_forms' !== body.get( 'action' ) || formData.hasOwnProperty( responseInputName ) ) {
+			if ( ! formData || formData.hasOwnProperty( responseInputName ) ) {
 				return;
 			}
 
@@ -99,16 +104,25 @@ const hCaptchaSpectra = window.hCaptchaSpectra || ( function( window ) {
 				return;
 			}
 
-			const responseData = await response.clone().json().catch( () => null );
-
-			if ( 'uagb_process_forms' !== body.get( 'action' ) || typeof responseData?.data !== 'string' ) {
+			if ( 'uagb_process_forms' !== body.get( 'action' ) || false === response.ok ) {
 				return;
 			}
 
 			const blockId = body.get( 'block_id' );
+			const responseData = await response.clone().json().catch( () => null );
+
+			// Spectra hides the form and supplies its own result for these two codes.
+			if ( [ 200, 400 ].includes( responseData?.data ) ) {
+				document.getElementById( 'hcaptcha-style-' + blockId )?.remove();
+			}
+
+			if ( typeof responseData?.data !== 'string' ) {
+				return;
+			}
+
 			const selector = `[name="uagb-form-${ blockId }"]`;
 
-			style = document.createElement( 'style' );
+			const style = document.createElement( 'style' );
 			style.id = `hcaptcha-style-${ blockId }`;
 			style.textContent = `
 		${ selector } {
@@ -135,6 +149,7 @@ const hCaptchaSpectra = window.hCaptchaSpectra || ( function( window ) {
 			const errorContainer = document.createElement( 'div' );
 
 			errorContainer.className = 'hcaptcha-error-message';
+			errorContainer.setAttribute( 'role', 'alert' );
 			errorContainer.textContent = responseData.data;
 			errorContainer.style.color = 'red';
 			errorContainer.style.padding = '10px 0';
@@ -157,13 +172,6 @@ const hCaptchaSpectra = window.hCaptchaSpectra || ( function( window ) {
 
 			if ( 'uagb_process_forms' !== body.get( 'action' ) ) {
 				return;
-			}
-
-			// Remove a style preventing hiding the form.
-			const styleToRemove = document.getElementById( style?.id );
-
-			if ( styleToRemove ) {
-				styleToRemove.remove();
 			}
 
 			window.hCaptchaBindEvents();

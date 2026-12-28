@@ -74,6 +74,8 @@ describe( 'hCaptcha wpDiscuz comment', () => {
 
 		submitButton.classList.add( 'wc_comm_submit' );
 		expect( callback( false, submitButton ) ).toBe( true );
+		submitButton.className = 'wpd-inline-submit';
+		expect( callback( false, submitButton ) ).toBe( true );
 		expect( callback( false, otherButton ) ).toBe( false );
 		expect( callback( true, otherButton ) ).toBe( true );
 		expect( observers[ 0 ].observe ).toHaveBeenCalledWith(
@@ -97,6 +99,14 @@ describe( 'hCaptcha wpDiscuz comment', () => {
 
 		expect( () => domReadyCallback() ).not.toThrow();
 		expect( observers ).toHaveLength( 0 );
+	} );
+
+	test.each( [ 'wpdGetInlineCommentForm', 'wpdAddInlineComment' ] )( 'binds feedback widgets after %s', ( action ) => {
+		const data = new FormData();
+		data.set( 'action', action );
+		$( document ).trigger( 'ajaxComplete', [ {}, { data } ] );
+		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
+		expect( window.hCaptchaFST.getToken ).toHaveBeenCalledTimes( 1 );
 	} );
 
 	test( 'refreshes hCaptcha after wpDiscuz protected ajax requests only', () => {

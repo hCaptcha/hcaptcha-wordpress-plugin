@@ -8,6 +8,7 @@
 namespace HCaptcha\Divi;
 
 use HCaptcha\Abstracts\LoginBase;
+use HCaptcha\Helpers\HCaptcha;
 use WP_Block;
 
 /**
@@ -101,11 +102,8 @@ class Login extends LoginBase {
 
 		$signatures = (string) ob_get_clean();
 
-		$pattern     = '/(<p>[\s]*?<button)/';
-		$replacement = $hcaptcha . $signatures . "\n$1";
-
 		// Insert hCaptcha.
-		return (string) preg_replace( $pattern, $replacement, $output );
+		return HCaptcha::insert_before( '/<p>[\s]*?<button/', $hcaptcha . $signatures . "\n", $output );
 	}
 
 	/**

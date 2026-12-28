@@ -150,7 +150,10 @@ describe( 'admin-nf.js', () => {
 		const controller = boot();
 		const target = document.createElement( 'button' );
 		target.classList.add( 'nf-duplicate' );
-		document.body.insertAdjacentHTML( 'beforeend', `<div class="${ fieldClass }"></div>` );
+		const field = document.createElement( 'div' );
+		field.className = fieldClass;
+		field.appendChild( target );
+		document.body.appendChild( field );
 		const event = {
 			target,
 			stopImmediatePropagation: jest.fn(),
@@ -159,6 +162,17 @@ describe( 'admin-nf.js', () => {
 		controller.checkAddingHCaptcha( event );
 
 		expect( event.stopImmediatePropagation ).toHaveBeenCalled();
+	} );
+
+	test.each( [ 'textbox', 'email' ] )( 'allows duplicating %s beside hCaptcha', ( type ) => {
+		const controller = boot();
+		document.body.innerHTML = `<div class="${ fieldClass }"></div><div class="${ type }"><a><i class="nf-duplicate"></i></a></div>`;
+		const event = { target: document.querySelector( '.nf-duplicate' ), stopImmediatePropagation: jest.fn() };
+
+		controller.checkAddingHCaptcha( event );
+
+		expect( event.stopImmediatePropagation ).not.toHaveBeenCalled();
+		expect( global.kaggDialog.confirm ).not.toHaveBeenCalled();
 	} );
 
 	test( 'renderHCaptcha handles missing containers, existing widgets, and new widgets', () => {

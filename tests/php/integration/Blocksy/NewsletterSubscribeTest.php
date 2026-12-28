@@ -69,6 +69,24 @@ class NewsletterSubscribeTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * Exercise both non-block outputs with the installed extension.
+	 */
+	public function test_live_newsletter_extension(): void {
+		new NewsletterSubscribe();
+		$this->go_to( get_permalink( self::factory()->post->create() ) );
+		$shortcode = do_shortcode( '[blocksy_newsletter_subscribe has_name="yes"]' );
+		$hook      = 'blocksy:single:page-elements:contained:before';
+
+		ob_start();
+		do_action( $hook );
+		$after_post = ob_get_clean();
+
+		foreach ( [ $shortcode, $after_post ] as $html ) {
+			self::assertSame( 1, substr_count( $html, 'name="hcaptcha_blocksy_newsletter_subscribe_nonce"' ) );
+		}
+	}
+
+	/**
 	 * Test a newsletter form rendered by the live Blocksy block.
 	 *
 	 * @return void
@@ -390,5 +408,28 @@ class NewsletterSubscribeTest extends HCaptchaPluginWPTestCase {
 		self::assertStringContainsString( '.ct-newsletter-subscribe-form input[type="email"]', $output );
 		self::assertStringContainsString( '.ct-newsletter-subscribe-form h-captcha', $output );
 		self::assertStringContainsString( '.ct-newsletter-subscribe-form button', $output );
+	}
+
+	/** Check the address Blocksy subscribes, even if another email field is present. */
+	public function test_native_newsletter_address(): void {
+		$this->prepare_verify_post( 'hcaptcha_blocksy_newsletter_subscribe_nonce', 'hcaptcha_blocksy_newsletter_subscribe' );
+		$this->prepare_widget_id();
+		hcaptcha()->settings()->set( 'disposable_email', [ 'on' ] );
+
+		$_POST['EMAIL'] = 'subscriber@example.com';
+		$_POST['email'] = 'other@example.org';
+		$checked        = [];
+		add_filter(
+			'hcap_is_disposable_email',
+			static function ( $disposable, string $address ) use ( &$checked ): bool {
+				$checked[] = $address;
+
+				return false;
+			},
+			10,
+			2
+		);
+		( new NewsletterSubscribe() )->verify();
+		self::assertSame( [ 'subscriber@example.com' ], $checked );
 	}
 }

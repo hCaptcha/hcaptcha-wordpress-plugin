@@ -12,10 +12,13 @@
 
 namespace HCaptcha\MailPoet;
 
+use HCaptcha\DelayedScript\DelayedScript;
 use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
+use HCaptcha\Helpers\FormSubmitTime;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Helpers\Request;
+use HCaptcha\Main;
 use MailPoet\API\JSON\API as MailPoetAPI;
 use MailPoet\API\JSON\Response;
 use MailPoet\DI\ContainerWrapper;
@@ -56,24 +59,25 @@ class Form {
 	 */
 	private function init_hooks(): void {
 		add_filter( 'the_content', [ $this, 'the_content_filter' ], 20 );
-		add_filter( 'mailpoet_form_widget_post_process', [ $this, 'the_content_filter' ] );
+		add_filter( 'mailpoet_form_widget_post_process', [ $this, 'the_content_filter' ], 10, 2 );
 		add_filter( 'woocommerce_product_loop_end', [ $this, 'the_content_filter' ], 20 );
 		add_action( 'wp_footer', [ $this, 'start_footer_buffer' ], 9 );
 		add_action( 'wp_footer', [ $this, 'render_footer_forms' ], 11 );
 		add_action( 'mailpoet_api_setup', [ $this, 'verify' ] );
 		add_action( 'admin_post_mailpoet_subscription_form', [ $this, 'verify_admin_post' ], 0 );
 		add_action( 'admin_post_nopriv_mailpoet_subscription_form', [ $this, 'verify_admin_post' ], 0 );
-		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
+		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9, 0 );
 	}
 
 	/**
 	 * Add hCaptcha to each MailPoet subscription form in the rendered markup.
 	 *
 	 * @param string|mixed $content Content.
+	 * @param array        $context MailPoet rendering context.
 	 *
 	 * @return string
 	 */
-	public function the_content_filter( $content ): string {
+	public function the_content_filter( $content, array $context = [] ): string {
 		$content = (string) $content;
 
 		if ( false === strpos( $content, 'data[form_id]' ) ) {
@@ -83,7 +87,42 @@ class Form {
 		// Only capture forms outside HTML comments and scripts.
 		$pattern = '~<!--.*?-->|<script\b[^>]*>.*?</script\s*>|(<form\b[^>]*>.*?</form\s*>)~is';
 
-		return preg_replace_callback( $pattern, [ $this, 'add_to_form' ], $content ) ?? $content;
+		$output = preg_replace_callback( $pattern, [ $this, 'add_to_form' ], $content ) ?? $content;
+
+		if ( 'iframe' === ( $context['form_type'] ?? '' ) && false !== strpos( $output, self::NONCE ) ) {
+			$output .= $this->iframe_scripts();
+		}
+
+		return $output;
+	}
+
+	/**
+	 * MailPoet prints jQuery in its own iframe head and never runs wp_footer().
+	 *
+	 * @return string
+	 */
+	private function iframe_scripts(): string {
+		ob_start();
+		hcaptcha()->print_footer_scripts();
+		$timer = hcaptcha()->get( FormSubmitTime::class );
+
+		if ( $timer instanceof FormSubmitTime ) {
+			$timer->enqueue_scripts();
+		}
+
+		$this->enqueue_scripts( true );
+		DelayedScript::print_observation_script();
+		$handles = array_filter(
+			[ Main::HANDLE, 'hcaptcha-fst', self::HANDLE ],
+			static function ( string $handle ): bool {
+				return wp_script_is( $handle );
+			}
+		);
+		if ( $handles ) {
+			wp_print_scripts( $handles );
+		}
+
+		return (string) ob_get_clean();
 	}
 
 	/**
@@ -100,8 +139,8 @@ class Form {
 		$form = $matches[1];
 
 		if (
-			false !== strpos( $form, 'h-captcha' ) ||
-			false !== strpos( $form, HCaptcha::HCAPTCHA_WIDGET_ID ) ||
+			preg_match( '~<h-captcha(?=[\s/>])|<(?:div|span)\b[^>]*\sclass\s*=\s*["\'](?:[^"\']*\s)?h-captcha(?=[\s"\'])~i', $form ) ||
+			preg_match( '~<input\b[^>]*\sname\s*=\s*["\']' . HCaptcha::HCAPTCHA_WIDGET_ID . '["\']~i', $form ) ||
 			! preg_match( '~<input\b(?=[^>]*\sname=["\']data\[form_id]["\'])[^>]*\svalue=["\'](\d+)["\']~i', $form, $id )
 		) {
 			return $form;
@@ -300,9 +339,11 @@ class Form {
 	/**
 	 * Enqueue MailPoet script.
 	 *
+	 * @param bool|mixed $iframe Whether MailPoet supplies jQuery in the iframe head.
+	 *
 	 * @return void
 	 */
-	public function enqueue_scripts(): void {
+	public function enqueue_scripts( $iframe = false ): void {
 		if ( ! hcaptcha()->form_shown ) {
 			return;
 		}
@@ -312,7 +353,7 @@ class Form {
 		wp_enqueue_script(
 			self::HANDLE,
 			HCAPTCHA_URL . "/assets/js/hcaptcha-mailpoet$min.js",
-			[ 'jquery' ],
+			$iframe ? [] : [ 'jquery' ],
 			HCAPTCHA_VERSION,
 			true
 		);
@@ -388,6 +429,6 @@ class Form {
 			EntryData::add_field( $entry['data'], (string) $type, $value, (string) $field['id'] );
 		}
 
-		return $entry;
+		return EntryData::with_emails( $entry, [ $entry['data']['email'] ?? '' ] );
 	}
 }

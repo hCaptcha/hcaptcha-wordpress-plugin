@@ -17,14 +17,16 @@ const supportModal = () => {
 	const strings = config.strings || {};
 	const reportStrings = strings.report || {};
 	const systemInfo = config.systemInfo || '';
+	// Limit the encoded URL even when the title contains many multibyte characters.
+	const githubUrlLimit = 2000;
 	const summaryField = document.getElementById( 'hcaptcha-support-summary' );
 	const detailsField = document.getElementById( 'hcaptcha-support-details' );
 	const areaField = document.getElementById( 'hcaptcha-support-area' );
 	const reportField = document.getElementById( 'hcaptcha-support-report' );
 	const status = document.getElementById( 'hcaptcha-support-status' );
-	const wordpressButton = modal.querySelector( '[data-hcaptcha-support-continue="wordpress"]' );
 	const includeSystemInfoField = document.getElementById( 'hcaptcha-support-include-system-info' );
 	let opener = null;
+	let reportRevision = 0;
 
 	const fieldIds = [
 		'steps',
@@ -38,6 +40,8 @@ const supportModal = () => {
 	];
 
 	const getField = ( id ) => document.getElementById( `hcaptcha-support-${ id }` );
+
+	const getAreaLabel = () => areaField?.selectedOptions[ 0 ]?.label.trim() || '';
 
 	const getValue = ( field ) => field ? field.value.trim() : '';
 
@@ -62,12 +66,6 @@ const supportModal = () => {
 			'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
 		),
 	).filter( isVisible );
-
-	const setWordPressReady = ( ready ) => {
-		if ( wordpressButton ) {
-			wordpressButton.disabled = ! ready;
-		}
-	};
 
 	const showStatus = ( message = '', type = '' ) => {
 		if ( ! status ) {
@@ -97,7 +95,7 @@ const supportModal = () => {
 
 	const buildBugReport = () => joinSections( [
 		makeSection( reportStrings.summary, getValue( summaryField ) ),
-		makeSection( reportStrings.affectedArea, getValue( areaField ) ),
+		makeSection( reportStrings.affectedArea, getAreaLabel() ),
 		makeSection( reportStrings.steps, getValue( getField( 'steps' ) ) ),
 		makeSection( reportStrings.expected, getValue( getField( 'expected' ) ) ),
 		makeSection( reportStrings.actual, getValue( getField( 'actual' ) ) ),
@@ -107,7 +105,7 @@ const supportModal = () => {
 
 	const buildFeatureReport = () => joinSections( [
 		makeSection( reportStrings.feature, getValue( summaryField ) ),
-		makeSection( reportStrings.affectedArea, getValue( areaField ) ),
+		makeSection( reportStrings.affectedArea, getAreaLabel() ),
 		makeSection( reportStrings.problem, getValue( getField( 'problem' ) ) ),
 		makeSection( reportStrings.solution, getValue( getField( 'solution' ) ) ),
 		makeSection( reportStrings.alternatives, getValue( getField( 'alternatives' ) ) ),
@@ -117,7 +115,7 @@ const supportModal = () => {
 
 	const buildSupportReport = () => joinSections( [
 		makeSection( reportStrings.question, getValue( summaryField ) ),
-		makeSection( reportStrings.affectedArea, getValue( areaField ) ),
+		makeSection( reportStrings.affectedArea, getAreaLabel() ),
 		makeSection( reportStrings.configure, getValue( getField( 'configure' ) ) ),
 		makeSection( reportStrings.tried, getValue( getField( 'tried' ) ) ),
 		makeSection( reportStrings.additional, getValue( detailsField ) ),
@@ -186,10 +184,14 @@ const supportModal = () => {
 	};
 
 	const updateReport = () => {
+		reportRevision++;
 		closeActionTips();
 		updateTypeFields();
-		setWordPressReady( false );
 		showStatus();
+
+		if ( getValue( summaryField ) ) {
+			summaryField.removeAttribute( 'aria-invalid' );
+		}
 
 		if ( reportField ) {
 			reportField.value = buildReport();
@@ -218,58 +220,82 @@ const supportModal = () => {
 		return window.navigator.clipboard.writeText( text );
 	};
 
-	const copyReport = async () => {
-		updateReport();
-
-		try {
-			await copyText( reportField.value );
-			setWordPressReady( true );
-			showStatus( strings.copySuccess || '', 'success' );
-
-			return true;
-		} catch ( error ) {
-			void error;
-			setWordPressReady( true );
-			showStatus( strings.copyError || '', 'error' );
-			reportField.focus();
-			reportField.select();
-
-			return false;
-		}
-	};
-
 	const openExternal = ( url ) => {
 		const external = window.open( url, '_blank' );
 
 		if ( ! external ) {
 			showStatus( strings.openFailed || '', 'error' );
 
-			return;
+			return false;
 		}
 
 		external.opener = null;
+
+		return true;
 	};
 
-	const continueGithub = () => {
+	const buildGithubUrl = () => {
+		const url = new URL( config.githubIssueUrl );
+		const title = getValue( summaryField );
+
+		url.searchParams.set( 'title', title );
+		// Show the paste prompt in the editor only.
+		url.searchParams.set( 'body', `<!-- ${ strings.pasteReport || '' } -->\n\n` );
+
+		if ( url.href.length > githubUrlLimit ) {
+			// Shorten the title by Unicode code points, keeping the full text in the preview.
+			url.searchParams.set( 'title', Array.from( title ).slice( 0, 100 ).join( '' ) + '…' );
+		}
+
+		return url.href.length <= githubUrlLimit ? url.href : config.githubIssueUrl;
+	};
+
+	const continueWithReport = async ( target ) => {
 		if ( ! validateSummary() ) {
 			return;
 		}
 
+		const github = target === 'github';
+		const url = github ? buildGithubUrl() : config.wordpressSupportUrl;
 		updateReport();
 
-		const url = new URL( config.githubIssueUrl );
+		const revision = reportRevision;
+		let copied = false;
 
-		url.searchParams.set( 'title', getValue( summaryField ) );
-		url.searchParams.set( 'body', reportField.value );
-		openExternal( url.toString() );
-	};
+		try {
+			await copyText( reportField.value );
+			copied = true;
+		} catch ( error ) {
+			void error;
+		}
 
-	const continueWordPress = () => {
-		if ( ! validateSummary() ) {
+		if ( revision !== reportRevision ) {
 			return;
 		}
 
-		openExternal( config.wordpressSupportUrl );
+		if ( copied ) {
+			showStatus( strings.copySuccess || '', 'success' );
+
+			if ( openExternal( url ) ) {
+				return;
+			}
+		} else {
+			showStatus( strings.copyError || '', 'error' );
+			reportField.focus();
+			reportField.select();
+		}
+
+		// Let the user copy manually or open the link if the browser blocked the new tab.
+		const label = github ? strings.openGithub : strings.openWordPress;
+
+		if ( status && label ) {
+			const link = document.createElement( 'a' );
+			link.href = url;
+			link.target = '_blank';
+			link.rel = 'noopener noreferrer';
+			link.textContent = label;
+			status.append( ' ', link );
+		}
 	};
 
 	const openModal = () => {
@@ -283,6 +309,7 @@ const supportModal = () => {
 	};
 
 	const closeModal = () => {
+		reportRevision++;
 		closeActionTips();
 		modal.hidden = true;
 		document.body.classList.remove( 'hcaptcha-support-modal-open' );
@@ -341,20 +368,10 @@ const supportModal = () => {
 			closeActionTips();
 		}
 
-		if ( event.target.closest( '[data-hcaptcha-support-copy]' ) ) {
-			copyReport();
-		}
-
 		const continueButton = event.target.closest( '[data-hcaptcha-support-continue]' );
 
-		if ( ! continueButton ) {
-			return;
-		}
-
-		if ( continueButton.dataset.hcaptchaSupportContinue === 'github' ) {
-			continueGithub();
-		} else {
-			continueWordPress();
+		if ( continueButton ) {
+			continueWithReport( continueButton.dataset.hcaptchaSupportContinue );
 		}
 	} );
 

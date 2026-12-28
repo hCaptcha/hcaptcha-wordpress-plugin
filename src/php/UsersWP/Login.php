@@ -50,11 +50,13 @@ class Login extends LoginBase {
 	/**
 	 * Start the output buffer at the beginning of the template.
 	 *
-	 * @param string $name Template name.
+	 * @param string|mixed $name Template name.
 	 *
 	 * @return void
 	 */
-	public function uwp_template_before( string $name ): void {
+	public function uwp_template_before( $name ): void {
+		$name = is_scalar( $name ) ? (string) $name : '';
+
 		if ( self::USERS_WP_ACTION !== $name ) {
 			return;
 		}
@@ -65,11 +67,13 @@ class Login extends LoginBase {
 	/**
 	 * Get the output buffer at the end of the template and add captcha.
 	 *
-	 * @param string $name Template name.
+	 * @param string|mixed $name Template name.
 	 *
 	 * @return void
 	 */
-	public function uwp_template_after( string $name ): void {
+	public function uwp_template_after( $name ): void {
+		$name = is_scalar( $name ) ? (string) $name : '';
+
 		if ( self::USERS_WP_ACTION !== $name ) {
 			return;
 		}

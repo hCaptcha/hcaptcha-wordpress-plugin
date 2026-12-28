@@ -51,9 +51,10 @@ class LostPassword {
 			self::NONCE,
 			self::ACTION,
 			$this->get_expected_id(),
-			[
-				'data' => EntryData::from_post( [ 'username' => 'mepr_user_or_email' ] ),
-			]
+			EntryData::with_emails(
+				[ 'data' => EntryData::from_post( [ 'username' => 'mepr_user_or_email' ] ) ],
+				[]
+			)
 		);
 
 		if ( null !== $error_message ) {

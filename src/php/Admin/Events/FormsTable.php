@@ -58,7 +58,7 @@ class FormsTable extends TableBase {
 	public function get_sortable_columns(): array {
 		return [
 			'name'    => [
-				'name',
+				'source',
 				false,
 				__( 'Source', 'hcaptcha-for-forms-and-more' ),
 				__( 'Table ordered by Source.', 'hcaptcha-for-forms-and-more' ),

@@ -583,6 +583,7 @@ class BaseTest extends JetpackTestCase {
 		$subject->enqueue_scripts();
 
 		self::assertTrue( wp_script_is( $handle ) );
+		self::assertSame( 'module', wp_scripts()->get_data( $handle, 'type' ) );
 	}
 
 	/**
@@ -715,9 +716,31 @@ CSS;
 
 		// With contact-form and hcaptcha shortcode inside.
 		$content  = '[contact-form]Some form content[hcaptcha][/contact-form]';
-		$expected = '[contact-form]Some form content[hcaptcha force="" size="" id--source--0="jetpack/jetpack.php" id--form_id="0" protect="1" action="hcaptcha_jetpack" name="hcaptcha_jetpack_nonce" auto=""][/contact-form]';
+		$expected = '[contact-form]Some form content[hcaptcha force="" size="" theme="light" id--source--0="jetpack/jetpack.php" id--form_id="0" protect="1" action="hcaptcha_jetpack" name="hcaptcha_jetpack_nonce" auto=""][/contact-form]';
 
 		self::assertSame( $expected, $subject->the_content_filter( $content ) );
+
+		foreach ( [ 'dark', 'auto' ] as $theme ) {
+			$content = '[contact-form][hcaptcha theme="' . $theme . '" size="compact"][/contact-form]';
+			self::assertStringContainsString( 'size="compact" theme="' . $theme . '"', $subject->the_content_filter( $content ) );
+		}
+	}
+
+	/**
+	 * Identical shortcodes in other forms and escaped examples keep their own settings.
+	 */
+	public function test_the_content_filter_scopes_jetpack_shortcodes(): void {
+		$subject = new Form();
+		$widget  = '[hcaptcha theme="dark" size="compact"]';
+		$form    = '[contact-form]' . $widget . '[/contact-form]';
+		$other   = '<form>' . $widget . '</form>';
+		$output  = $subject->the_content_filter( $other . $form . $other . $form );
+
+		self::assertSame( 2, substr_count( $output, $other ) );
+		self::assertSame( 2, substr_count( $output, 'name="hcaptcha_jetpack_nonce"' ) );
+		self::assertSame( '[' . $form . ']', $subject->the_content_filter( '[' . $form . ']' ) );
+		$example = '[contact-form][[hcaptcha]][/contact-form]';
+		self::assertSame( $example, $subject->the_content_filter( $example ) );
 	}
 
 	/**

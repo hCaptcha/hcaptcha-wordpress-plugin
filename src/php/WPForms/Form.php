@@ -17,6 +17,7 @@ use Exception;
 use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
+use HCaptcha\Helpers\Request;
 use WPForms\Vendor\TrueBV\Punycode;
 
 /**
@@ -94,7 +95,13 @@ class Form {
 
 		add_action( 'wpforms_frontend_output', [ $this, 'wpforms_frontend_output' ], 19, 5 );
 		add_filter( 'wpforms_process_captcha_providers', [ $this, 'wpforms_process_captcha_providers' ] );
+		add_filter( 'secure_auth_redirect', [ $this, 'verify_richtext_upload' ], 0 );
+		add_action( 'wpforms_process_before', [ $this, 'defer_richtext_cleanup' ], 0, 2 );
 		add_action( 'wpforms_process', [ $this, 'verify' ], 10, 3 );
+		foreach ( [ 'wpforms_upload_chunk_init', 'wpforms_upload_chunk', 'wpforms_file_chunks_uploaded' ] as $action ) {
+			add_action( 'wp_ajax_' . $action, [ $this, 'verify_upload' ], 0 );
+			add_action( 'wp_ajax_nopriv_' . $action, [ $this, 'verify_upload' ], 0 );
+		}
 
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
 	}
@@ -104,15 +111,17 @@ class Form {
 	 *
 	 * @link         https://wpforms.com/developers/wpforms_process/
 	 *
-	 * @param array $fields    Sanitized entry field: values/properties.
-	 * @param array $entry     Original $_POST global.
-	 * @param array $form_data Form data and settings.
+	 * @param array|mixed $fields    Sanitized entry field: values/properties.
+	 * @param array       $entry     Original $_POST global.
+	 * @param array       $form_data Form data and settings.
 	 *
 	 * @return void
 	 * @noinspection PhpUnusedParameterInspection
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
-	public function verify( array $fields, array $entry, array $form_data ): void {
+	public function verify( $fields, array $entry, array $form_data ): void {
+		$fields = (array) $fields;
+
 		if ( ! $this->process_hcaptcha( $form_data ) ) {
 			return;
 		}
@@ -136,11 +145,13 @@ class Form {
 	 * Replace only native CAPTCHA verification for forms handled by this integration.
 	 * Keep WPForms' independent submission-time and spam checks active.
 	 *
-	 * @param array $providers Native CAPTCHA providers.
+	 * @param array|mixed $providers Native CAPTCHA providers.
 	 *
 	 * @return array
 	 */
-	public function wpforms_process_captcha_providers( array $providers ): array {
+	public function wpforms_process_captcha_providers( $providers ): array {
+		$providers = (array) $providers;
+
 		$process   = wpforms()->obj( 'process' );
 		$form_data = is_object( $process ) ? ( $process->form_data ?? null ) : null;
 
@@ -196,40 +207,42 @@ class Form {
 	}
 
 	/**
-	 * Filter hCaptcha settings' fields and disable them.
+	 * Lock the hCaptcha keys in WPForms settings.
 	 *
-	 * @param array  $fields Fields.
-	 * @param string $view   View name.
+	 * @param array|mixed $fields Fields.
+	 * @param string      $view   View name.
 	 *
 	 * @return array
 	 */
-	public function wpforms_settings_fields( array $fields, string $view ): array {
+	public function wpforms_settings_fields( $fields, string $view ): array {
+		$fields = (array) $fields;
+
 		if ( 'captcha' !== $view ) {
 			return $fields;
 		}
 
+		// WPForms clears the site key if the browser omits it from the submission.
 		$inputs      = [
-			'hcaptcha-site-key',
-			'hcaptcha-secret-key',
-			'hcaptcha-fail-msg',
-			'recaptcha-noconflict',
+			'hcaptcha-site-key'   => 'readonly',
+			'hcaptcha-secret-key' => 'disabled',
 		];
 		$search      = [
 			'class="wpforms-setting-field',
 			'<input ',
 		];
-		$replace     = [
-			'style="opacity: 0.4;" ' . $search[0],
-			$search[1] . 'disabled ',
-		];
 		$notice      = HCaptcha::get_hcaptcha_plugin_notice();
 		$label       = $notice['label'];
 		$description = $notice['description'];
 
-		foreach ( $inputs as $input ) {
+		foreach ( $inputs as $input => $attribute ) {
 			if ( ! isset( $fields[ $input ] ) ) {
 				continue;
 			}
+
+			$replace = [
+				'style="opacity: 0.4;" ' . $search[0],
+				$search[1] . $attribute . ' ',
+			];
 
 			$fields[ $input ] = str_replace( $search, $replace, $fields[ $input ] );
 		}
@@ -355,6 +368,7 @@ class Form {
 			return;
 		}
 
+		HCaptcha::enqueue_form_upload();
 		$min = hcap_min_suffix();
 
 		wp_enqueue_script(
@@ -390,7 +404,12 @@ class Form {
 		];
 
 		if ( ! $this->mode_embed && $this->form_has_hcaptcha( $form_data ) ) {
-			$this->use_wpforms_settings();
+			$args['theme'] = 'light';
+			$site_key      = wpforms_get_captcha_settings()['site_key'] ?? '';
+
+			if ( '' !== $site_key ) {
+				$args['widget_params']['sitekey'] = $site_key;
+			}
 		}
 
 		printf(
@@ -472,7 +491,7 @@ class Form {
 	}
 
 	/**
-	 * Use WPForms settings for hCaptcha.
+	 * Use WPForms keys for verification.
 	 *
 	 * @return void
 	 */
@@ -492,13 +511,6 @@ class Form {
 			'hcap_secret_key',
 			static function () use ( $secret_key ) {
 				return $secret_key;
-			}
-		);
-
-		add_filter(
-			'hcap_theme',
-			static function () {
-				return 'light';
 			}
 		);
 	}
@@ -629,5 +641,136 @@ class Form {
 			'source'  => HCaptcha::get_class_source( static::class ),
 			'form_id' => $form_id,
 		];
+	}
+
+	/** Authorize the native file before WPForms creates metadata or writes chunks. */
+	public function verify_upload(): void {
+		$stage = preg_replace( '/^wp_ajax_(?:nopriv_)?/', '', current_action() );
+		// Match the native form and field lookups before evaluating embed settings.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$form_id = intval( $_POST['form_id'] ?? 0 );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$field_id = absint( $_POST['field_id'] ?? 0 );
+		$uuid     = Request::filter_input( INPUT_POST, 'dzuuid' );
+		$size     = (int) Request::filter_input( INPUT_POST, 'dztotalfilesize' );
+		$offset   = (int) Request::filter_input( INPUT_POST, 'dzchunkbyteoffset' );
+
+		$form = wpforms()->obj( 'form' )->get( $form_id, [ 'content_only' => true ] );
+		if ( ! is_array( $form ) || ! $this->process_hcaptcha( $form ) ) {
+			return;
+		}
+
+		if ( 'wpforms_upload_chunk_init' === $stage ) {
+			if ( ! $this->mode_embed && $this->form_has_hcaptcha( $form ) ) {
+				$this->use_wpforms_settings();
+			}
+			$error = API::verify_upload( self::NAME, self::ACTION, $this->get_expected_id( $form_id ) );
+			if ( null !== $error ) {
+				wp_send_json_error( $error, 403 );
+				return;
+			}
+		} elseif ( 'wpforms_upload_chunk' === $stage ) {
+			$size = $this->chunk_bytes();
+		}
+
+		$settings = (array) ( $form['fields'][ $field_id ] ?? [] );
+
+		if ( ! is_string( $uuid ) || ! Upload::allow( $form_id, $field_id, $uuid, $stage, $size, $offset, $settings ) ) {
+			wp_send_json_error( __( 'Upload expired or upload limit reached. Please try again later.', 'hcaptcha-for-forms-and-more' ), 403 );
+		}
+	}
+
+	/** Use the byte count supplied by PHP for the single uploaded chunk. */
+	private function chunk_bytes(): int {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified against the upload grant.
+		$file = 1 === count( $_FILES ) ? current( $_FILES ) : [];
+
+		return is_int( $file['size'] ?? null ) ? $file['size'] : 0;
+	}
+
+	/**
+	 * Check Rich Text media before WPForms handles the async upload.
+	 *
+	 * @param bool $secure Whether to use a secure authentication redirect.
+	 *
+	 * @return bool
+	 */
+	public function verify_richtext_upload( $secure ) {
+		if ( ! isset( $_FILES['async-upload'], $_POST['post_id'], $_POST['action'], $_POST['_wpnonce'] ) ||
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.NonceVerification.Missing -- WPForms runs sanitize_key on slashed selectors.
+			'upload-attachment' !== sanitize_key( $_POST['action'] ) ||
+			! wp_verify_nonce( sanitize_key( wp_unslash( $_POST['_wpnonce'] ) ), 'media-form' )
+		) {
+			return $secure;
+		}
+
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Keep the exact digit sequence consumed by WPForms.
+		$post_id = sanitize_key( $_POST['post_id'] );
+
+		if ( 0 !== strpos( $post_id, 'wpforms-' ) || ! preg_match( '/\d+/', $post_id, $matches ) ) {
+			return $secure;
+		}
+
+		$id = (int) $matches[0];
+
+		// The entry screen in the admin has the same editor, but no widget.
+		if ( wpforms_current_user_can( 'edit_entries_form_single', $id ) ) {
+			return $secure;
+		}
+
+		$post = wpforms()->obj( 'form' )->get( $id, [ 'cap' => false ] );
+		$form = $post ? wpforms_decode( $post->post_content ) : [];
+
+		if ( ! $form || ! $this->process_hcaptcha( $form ) ) {
+			return $secure;
+		}
+
+		if ( ! $this->mode_embed && $this->form_has_hcaptcha( $form ) ) {
+			$this->use_wpforms_settings();
+		}
+
+		$error = API::verify_upload( self::NAME, self::ACTION, $this->get_expected_id( $id ) );
+
+		if ( null !== $error ) {
+			// The WordPress uploader shows a message only from a successful response.
+			wp_send_json_error( [ 'message' => $error ] );
+		}
+
+		return $secure;
+	}
+
+	/**
+	 * Preserve the native orphan cleanup task until a protected entry is saved.
+	 *
+	 * @param array $entry     Submitted entry.
+	 * @param array $form_data Saved form definition.
+	 */
+	public function defer_richtext_cleanup( $entry, $form_data ): void {
+		global $wp_filter;
+
+		if ( ! $this->process_hcaptcha( $form_data ) ) {
+			return;
+		}
+
+		// WPForms Pro registers its field instance directly on this action.
+		foreach ( $wp_filter['wpforms_process_before']->callbacks[10] ?? [] as $hook ) {
+			$callback = $hook['function'];
+
+			if ( ! is_array( $callback ) || 'process_submitted_images' !== $callback[1] ||
+				! $callback[0] instanceof \WPForms\Pro\Forms\Fields\Richtext\Field
+			) {
+				continue;
+			}
+
+			remove_action( 'wpforms_process_before', $callback );
+
+			$keep_images = static function ( $fields, $submitted, $form ) use ( $callback ) {
+				$callback( $submitted, $form );
+			};
+
+			// An entry stored as spam is saved, but not completed. WPForms before 1.7.7 reports only the completion.
+			add_action( 'wpforms_process_entry_saved', $keep_images, 10, 3 );
+			add_action( 'wpforms_process_complete', $keep_images, 10, 3 );
+		}
 	}
 }

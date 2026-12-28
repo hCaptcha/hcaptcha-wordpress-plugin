@@ -29,6 +29,132 @@ describe( 'hCaptcha WooCommerce Pay for Order gateway payments', () => {
 	} );
 
 	test.each( [
+		[ 'add_payment_method', '/wp-admin/admin-ajax.php', 'action=wc_stripe_create_and_confirm_setup_intent' ],
+		[ 'add_payment_method', '/?wc-ajax=wc_stripe_create_setup_intent', 'stripe_source_id=pm_test' ],
+		// The form that changes the card of a subscription.
+		[ 'order_review', '/?wc-ajax=wc_stripe_create_setup_intent', 'stripe_source_id=pm_test' ],
+	] )( 'sends account proof of the form %s to official Stripe confirmation at %s', ( formId, url, data ) => {
+		document.body.innerHTML = `<form id="${ formId }"><input name="h-captcha-response" value="answer"></form>`;
+		window.HCaptchaWCSetupObject = { formId, nonceName: 'hcaptcha_wc_add_payment_method_nonce' };
+		window.jQuery = { ajaxPrefilter: jest.fn() };
+		jest.resetModules();
+		require( '../../../assets/js/hcaptcha-wc-order-pay.js' );
+		const prefilter = window.jQuery.ajaxPrefilter.mock.calls[ 0 ][ 0 ];
+		delete window.jQuery;
+		delete window.HCaptchaWCSetupObject;
+
+		const send = jest.fn();
+		const options = { url, data, type: 'post', xhr: () => ( { send } ) };
+		prefilter( options, {}, { always: jest.fn(), fail: jest.fn(), state: () => 'pending' } );
+		options.xhr().send( data );
+		const params = new URLSearchParams( send.mock.calls[ 0 ][ 0 ] );
+		expect( params.get( 'h-captcha-response' ) ).toBe( 'answer' );
+		expect( params.get( 'payment_method' ) ).toBe( 'stripe' );
+	} );
+
+	describe( 'WooPayments confirmation of a new card', () => {
+		const ajaxUrl = '/wp-admin/admin-ajax.php';
+		const originalFetch = window.fetch;
+		let response;
+		let sent;
+
+		beforeEach( () => {
+			document.body.innerHTML = `
+				<form id="add_payment_method">
+					<input name="hcaptcha_wc_add_payment_method_nonce" value="proof">
+					<h-captcha class="h-captcha"><textarea name="h-captcha-response">answer</textarea></h-captcha>
+				</form>
+			`;
+			response = { success: true };
+			sent = jest.fn( () => Promise.resolve( {
+				clone: () => ( { json: () => Promise.resolve( response ) } ),
+			} ) );
+			window.fetch = sent;
+			window.HCaptchaWCSetupObject = {
+				formId: 'add_payment_method',
+				nonceName: 'hcaptcha_wc_add_payment_method_nonce',
+				retry: 'Please try again.',
+			};
+			jest.resetModules();
+			require( '../../../assets/js/hcaptcha-wc-order-pay.js' );
+			delete window.HCaptchaWCSetupObject;
+		} );
+
+		afterEach( () => {
+			window.fetch = originalFetch;
+		} );
+
+		function getBody( action ) {
+			const body = new FormData();
+
+			body.append( 'action', action );
+
+			return body;
+		}
+
+		test( 'sends the widget fields and keeps the token for the native submission', async () => {
+			await window.fetch( ajaxUrl, { method: 'POST', body: getBody( 'create_setup_intent' ) } );
+
+			expect( Object.fromEntries( sent.mock.calls[ 0 ][ 1 ].body ) ).toEqual( {
+				action: 'create_setup_intent',
+				hcaptcha_wc_add_payment_method_nonce: 'proof',
+				'h-captcha-response': 'answer',
+			} );
+			expect( window.hCaptchaReset ).not.toHaveBeenCalled();
+		} );
+
+		test( 'resets the widget when the card is not accepted', async () => {
+			response = { success: false, data: { error: { message: 'Card declined' } } };
+
+			await window.fetch( ajaxUrl, { method: 'POST', body: getBody( 'create_setup_intent' ) } );
+
+			expect( window.hCaptchaReset ).toHaveBeenCalledTimes( 1 );
+		} );
+
+		test( 'does not send the card without the challenge', async () => {
+			document.querySelector( 'textarea' ).value = '';
+
+			await expect( window.fetch( ajaxUrl, { method: 'POST', body: getBody( 'create_setup_intent' ) } ) )
+				.rejects.toThrow( 'Please try again.' );
+
+			expect( sent ).not.toHaveBeenCalled();
+		} );
+
+		test.each( [
+			[ 'another action', ajaxUrl, getBody( 'update_order_status' ) ],
+			[ 'another site', 'https://example.com/', getBody( 'create_setup_intent' ) ],
+			[ 'another body', ajaxUrl, 'action=create_setup_intent' ],
+		] )( 'does not change the request with %s', async ( name, url, body ) => {
+			await window.fetch( url, { method: 'POST', body } );
+
+			expect( sent ).toHaveBeenCalledWith( url, { method: 'POST', body } );
+
+			if ( body instanceof FormData ) {
+				expect( [ ...body.keys() ] ).toEqual( [ 'action' ] );
+			}
+		} );
+	} );
+
+	test( 'attaches the account form proof only to add-payment-method setup requests', async () => {
+		document.body.innerHTML = '<form id="add_payment_method"><input name="hcaptcha_wc_add_payment_method_nonce" value="proof"><input name="h-captcha-response" value="answer"></form>';
+		window.HCaptchaWCSetupObject = { formId: 'add_payment_method', nonceName: 'hcaptcha_wc_add_payment_method_nonce' };
+		jest.resetModules();
+		require( '../../../assets/js/hcaptcha-wc-order-pay.js' );
+		const setup = window.wp.apiFetch.use.mock.calls[ 1 ][ 0 ];
+		delete window.HCaptchaWCSetupObject;
+		const next = jest.fn( () => Promise.resolve( {} ) );
+		const url = '/?wc-ajax=wc_stripe_frontend_request&path=/wc-stripe/v1/setup-intent';
+		await setup( { url, method: 'POST', data: { context: 'order_pay' } }, next );
+		expect( next.mock.calls[ 0 ][ 0 ].data ).toEqual( { context: 'order_pay' } );
+		await setup( { url, method: 'POST', data: { context: 'add_payment_method' } }, next );
+		expect( next.mock.calls[ 1 ][ 0 ].data ).toEqual( {
+			context: 'add_payment_method',
+			hcaptcha_wc_add_payment_method_nonce: 'proof',
+			'h-captcha-response': 'answer',
+		} );
+	} );
+
+	test.each( [
 		[ 'path', { method: 'POST', path: '/wc-stripe/v1/order/pay' } ],
 		[ 'frontend request', { method: 'POST', url: '/?wc-ajax=wc_stripe_frontend_request&path=/wc-stripe/v1/order/pay' } ],
 		[ 'REST route', { method: 'POST', url: '/?rest_route=/wc-stripe/v1/order/pay' } ],
@@ -40,6 +166,14 @@ describe( 'hCaptcha WooCommerce Pay for Order gateway payments', () => {
 
 		expect( window.hCaptchaReset ).toHaveBeenCalledWith( document.querySelector( 'h-captcha' ) );
 		expect( window.hCaptchaFST.getToken ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'adds order proof to setup before confirmation', async () => {
+		document.body.innerHTML = '<form id="order_review"><input name="h-captcha-response" value="answer"></form>';
+		const next = jest.fn();
+		const data = { context: 'order_pay', order_id: 7 };
+		await middleware( { path: '/wc-stripe/v1/setup-intent', method: 'POST', data }, next );
+		expect( next.mock.calls[ 0 ][ 0 ].data ).toEqual( { ...data, 'h-captcha-response': 'answer' } );
 	} );
 
 	test( 'keeps the token after a successful payment for the native submission', async () => {

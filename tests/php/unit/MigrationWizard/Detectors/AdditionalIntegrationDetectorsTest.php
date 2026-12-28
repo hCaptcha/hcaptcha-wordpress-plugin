@@ -31,11 +31,24 @@ class AdditionalIntegrationDetectorsTest extends HCaptchaTestCase {
 			[
 				'recaptcha_site_key'   => 'site',
 				'recaptcha_secret_key' => 'secret',
-				'recaptcha_forms'      => [ 'listing', 'report_abuse' ],
+				'recaptcha_forms'      => [ 'listing', 'contact', 'report_abuse' ],
 			]
+		);
+		WP_Mock::userFunction( 'get_option' )->with( 'rtcl_single_listing_settings', [] )->andReturn(
+			[
+				'has_contact_form' => 'no',
+				'has_report_abuse' => 'yes',
+			],
+			[ 'has_contact_form' => 'yes' ],
+			[]
 		);
 
 		$results = ( new ClassifiedListingDetector() )->detect();
+
+		$contact = ( new ClassifiedListingDetector() )->detect();
+		self::assertCount( 2, $contact );
+		self::assertSame( 'classified_contact', $contact[1]->get_surface() );
+		self::assertCount( 1, ( new ClassifiedListingDetector() )->detect() );
 
 		self::assertSame(
 			[ 'classified_listing', 'classified_report_abuse' ],
@@ -49,28 +62,53 @@ class AdditionalIntegrationDetectorsTest extends HCaptchaTestCase {
 	}
 
 	/**
-	 * GiveWP's enabled option and keys must all be present.
+	 * GiveWP accepts UI, legacy and boolean settings saved via give_update_option().
 	 *
-	 * @return void
+	 * @return array
 	 */
-	public function test_give_wp_requires_enabled_recaptcha(): void {
-		WP_Mock::userFunction( 'get_option' )->with( 'give_settings', [] )->andReturn(
-			[
-				'enable_recaptcha' => 'disabled',
-				'recaptcha_key'    => 'site',
-				'recaptcha_secret' => 'secret',
-			],
-			[
-				'enable_recaptcha' => 'enabled',
-				'recaptcha_key'    => 'site',
-				'recaptcha_secret' => 'secret',
-			]
-		);
+	public function give_wp_settings(): array {
+		return [
+			'enabled'             => [ 'enabled', 'enabled', true ],
+			'email off'           => [ 'disabled', 'enabled', false ],
+			'captcha off'         => [ 'enabled', 'disabled', false ],
+			'missing email'       => [ null, 'enabled', false ],
+			'missing captcha'     => [ 'enabled', null, false ],
+			'legacy on'           => [ 'on', 'yes', true ],
+			'legacy yes'          => [ 'yes', 'on', true ],
+			'boolean email'       => [ true, 'enabled', true ],
+			'boolean captcha'     => [ 'enabled', true, true ],
+			'boolean off'         => [ false, 'enabled', false ],
+			'integer is not true' => [ 1, 'enabled', false ],
+		];
+	}
 
-		$detector = new GiveWPDetector();
+	/**
+	 * GiveWP must enable both the email access form and its reCAPTCHA.
+	 *
+	 * @dataProvider give_wp_settings
+	 *
+	 * @param mixed $access   Email Access setting, or null if absent.
+	 * @param mixed $captcha  reCAPTCHA setting, or null if absent.
+	 * @param bool  $expected Whether the form should be detected.
+	 */
+	public function test_give_wp_requires_enabled_recaptcha( $access, $captcha, bool $expected ): void {
+		$options = [
+			'recaptcha_key'    => 'site',
+			'recaptcha_secret' => 'secret',
+		];
+		if ( null !== $access ) {
+			$options['email_access'] = $access;
+		}
+		if ( null !== $captcha ) {
+			$options['enable_recaptcha'] = $captcha;
+		}
+		WP_Mock::userFunction( 'get_option' )->with( 'give_settings', [] )->andReturn( $options );
 
-		self::assertSame( [], $detector->detect() );
-		self::assertSame( 'give_wp_donor_dashboard', $detector->detect()[0]->get_surface() );
+		$results = ( new GiveWPDetector() )->detect();
+		self::assertCount( $expected ? 1 : 0, $results );
+		if ( $expected ) {
+			self::assertSame( 'give_wp_donor_dashboard', $results[0]->get_surface() );
+		}
 	}
 
 	/**
@@ -155,8 +193,10 @@ class AdditionalIntegrationDetectorsTest extends HCaptchaTestCase {
 				'turnstile_site_key'   => 'site',
 				'turnstile_secret_key' => 'secret',
 				'recaptcha_checkout'   => 'always',
+				'purchase_page'        => 42,
 			]
 		);
+		WP_Mock::userFunction( 'has_block' )->with( 'edd/checkout', 42 )->andReturn( true, false );
 
 		$results = ( new EasyDigitalDownloadsDetector() )->detect();
 
@@ -170,6 +210,7 @@ class AdditionalIntegrationDetectorsTest extends HCaptchaTestCase {
 			)
 		);
 		self::assertSame( 'turnstile', $results[0]->get_provider() );
+		self::assertCount( 2, ( new EasyDigitalDownloadsDetector() )->detect() );
 	}
 
 	/**

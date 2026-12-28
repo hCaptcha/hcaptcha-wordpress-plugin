@@ -20,6 +20,19 @@ use tad\FunctionMocker\FunctionMocker;
  */
 class LostPasswordTest extends HCaptchaWPTestCase {
 	/**
+	 * The widget is inserted before the submit button of the reset form.
+	 */
+	public function test_add_hcaptcha(): void {
+		$this->open_page_with_references();
+
+		$submit = '<div class="swpm-pw-reset-submit-button"><input type="submit"></div>';
+		$output = ( new LostPassword() )->add_hcaptcha( $submit, 'swpm_reset_form', [], [] );
+
+		self::assertStringContainsString( wp_referer_field( false ), $output );
+		self::assertStringEndsWith( "\n$submit", $output );
+	}
+
+	/**
 	 * Ignore other shortcodes and print reset form spacing.
 	 */
 	public function test_other_shortcode_and_inline_styles(): void {

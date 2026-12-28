@@ -265,7 +265,7 @@ class AntiSpamPage extends PluginSettingsBase {
 	 * Setup settings fields.
 	 */
 	public function setup_fields(): void {
-		if ( ! $this->is_options_screen() ) {
+		if ( ! $this->is_options_screen( 'options' ) ) {
 			return;
 		}
 
@@ -562,7 +562,7 @@ class AntiSpamPage extends PluginSettingsBase {
 
 		return sprintf(
 			/* translators: 1: Detect Cloudflare link. */
-			__( 'Trusted IP headers are used to determine the visitor IP address when WordPress is behind a proxy or CDN. Only enable headers that your proxy or CDN overwrites or removes from direct requests. If your site uses Cloudflare, hCaptcha can try to detect it: %1$s.', 'hcaptcha-for-forms-and-more' ),
+			__( 'Trusted IP headers are used to determine the visitor IP address when WordPress is behind a proxy or CDN. Only enable headers that your proxy or CDN overwrites or removes from direct requests. hCaptcha uses the last X-Forwarded-For address. With multiple proxies this can be another proxy. Configure the last proxy to supply the visitor address in a trusted header. If your site uses Cloudflare, hCaptcha can try to detect it: %1$s.', 'hcaptcha-for-forms-and-more' ),
 			'<a href="#detect-cloudflare">Detect Cloudflare</a>'
 		);
 	}

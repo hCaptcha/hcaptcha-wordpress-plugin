@@ -239,6 +239,17 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		self::assertSame( $expected, $subject->add_hcaptcha( $html ) );
 	}
 
+	/** PayPal hides the regular submit row, including its descendants. */
+	public function test_add_hcaptcha_for_paypal(): void {
+		$subject = new Form();
+		$subject->before_form_render( 5, 'custom-form', 1, [], [] );
+		$submit = '<div class="forminator-row forminator-row-last"><button class="forminator-button-submit">Send</button></div>';
+		$paypal = '<div class="forminator-row forminator-paypal-row"><div id="paypal-button-container"></div></div>';
+		$html   = $subject->add_hcaptcha( $submit ) . $subject->add_hcaptcha( $paypal );
+		self::assertStringEndsWith( $submit . $paypal, $html );
+		self::assertSame( 1, substr_count( $html, 'name="hcaptcha-widget-id"' ) );
+	}
+
 	/**
 	 * Test verify() with a bad response.
 	 *
@@ -664,6 +675,20 @@ class FormTest extends HCaptchaPluginWPTestCase {
 			],
 		];
 
+		$text     = [ 'type' => 'text' ];
+		$wrappers = [
+			[ 'fields' => [ $recaptcha, $text ] ],
+			[ 'fields' => [ $turnstile ] ],
+			[ 'fields' => [ $hcaptcha ] ],
+		];
+
+		self::assertSame(
+			[
+				[ 'fields' => [ $text ] ],
+				[ 'fields' => [ $hcaptcha ] ],
+			],
+			array_values( apply_filters( 'forminator_cform_render_fields', $wrappers, 5 ) )
+		);
 		self::assertSame( '', $subject->replace_hcaptcha_field( 'native widget', $recaptcha, $front_instance ) );
 		self::assertSame( '', $subject->replace_hcaptcha_field( 'native widget', $turnstile, $front_instance ) );
 		self::assertSame( [], $subject->remove_other_captcha_fields( [], $module ) );
@@ -730,6 +755,41 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * Values lost in callbacks of other plugins must not stop a form.
+	 *
+	 * @return void
+	 */
+	public function test_lost_filter_values(): void {
+		$subject = new Form();
+
+		// Forminator's own callbacks of these filters need more than this.
+		self::assertSame( [], $subject->filter_editor_data( null ) );
+		self::assertSame( [], $subject->filter_captcha_wrappers( null ) );
+		self::assertSame( [], apply_filters( 'forminator_custom_form_submit_errors', null, '1', null ) );
+	}
+
+	/**
+	 * Only the form builder uses the plugin-managed hCaptcha configuration.
+	 */
+	public function test_editor_uses_plugin_settings(): void {
+		new Form();
+
+		$data = [
+			'hasHCaptcha'  => false,
+			'hasTurnstile' => false,
+		];
+
+		foreach ( [ 'cform', 'cform-wizard', 'settings', 'other' ] as $screen ) {
+			set_current_screen( 'forminator_page_forminator-' . $screen );
+
+			$result = apply_filters( 'forminator_data', $data );
+
+			self::assertSame( in_array( $screen, [ 'cform', 'cform-wizard' ], true ), $result['hasHCaptcha'] );
+			self::assertFalse( $result['hasTurnstile'] );
+		}
+	}
+
+	/**
 	 * Test is_forminator_admin_page().
 	 *
 	 * @return void
@@ -757,5 +817,25 @@ class FormTest extends HCaptchaPluginWPTestCase {
 
 			self::assertTrue( $subject->is_forminator_admin_page() );
 		}
+	}
+
+	/** Verify that unverified uploads stop before native handlers. */
+	public function test_forminator_temporary_upload(): void {
+		$subject          = new Form();
+		$_POST['form_id'] = '5';
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter(
+			'wp_die_ajax_handler',
+			static function () {
+				return static function () {};
+			}
+		);
+		self::assertSame( 0, has_action( 'wp_ajax_nopriv_forminator_multiple_file_upload', [ $subject, 'verify_upload' ] ) );
+
+		ob_start();
+		$subject->verify_upload();
+		$response = json_decode( (string) ob_get_clean(), true );
+
+		self::assertFalse( $response['success'] );
 	}
 }

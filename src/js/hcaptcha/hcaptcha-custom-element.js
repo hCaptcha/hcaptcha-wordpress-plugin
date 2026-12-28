@@ -13,6 +13,20 @@ class HCaptchaCustomElement extends HTMLElement {
 			this.className = this.getAttribute( 'classname' );
 		}
 
+		// DataTables reconnects the same Download Manager rows on each draw.
+		const form = this.closest( 'form.hcaptcha-download-manager' );
+		const previousForm = this.downloadForm;
+		this.downloadForm = form;
+
+		if ( form && form === previousForm ) {
+			const response = this.querySelector( 'textarea[name="h-captcha-response"]' )?.value;
+			const widgetId = window.hCaptchaGetWidgetId?.( this );
+
+			if ( response && widgetId && window.hcaptcha?.getResponse?.( widgetId ) === response ) {
+				return;
+			}
+		}
+
 		window.hCaptchaBindEvents( this );
 	}
 }

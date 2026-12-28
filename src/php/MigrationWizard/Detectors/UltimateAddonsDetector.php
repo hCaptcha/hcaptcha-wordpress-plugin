@@ -58,7 +58,7 @@ class UltimateAddonsDetector extends AbstractDetector {
 		// The Elementor data index narrows the scan to posts containing this widget.
 		$this->each_post(
 			[
-				'post_type'   => 'any',
+				'post_type'   => array_merge( get_post_types( [ 'exclude_from_search' => false ] ), [ 'elementor_library' ] ),
 				'post_status' => [ 'publish', 'private' ],
 				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
 				'meta_query'  => [
@@ -94,7 +94,7 @@ class UltimateAddonsDetector extends AbstractDetector {
 				'recaptcha',
 				'ultimate_addons_register',
 				DetectionResult::CONFIDENCE_HIGH,
-				'Disable the Ultimate Addons reCAPTCHA field after verifying hCaptcha on the registration form.'
+				__( 'Disable the Ultimate Addons reCAPTCHA field after verifying hCaptcha on the registration form.', 'hcaptcha-for-forms-and-more' )
 			),
 		];
 	}

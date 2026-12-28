@@ -41,6 +41,18 @@ class Events {
 	public const SOURCE_INDEX_LENGTH = 191;
 
 	/**
+	 * Length of the form ID column.
+	 * One more character of 4 bytes would need a second length byte and a copy of existing tables.
+	 */
+	public const FORM_ID_LENGTH = 63;
+
+	/**
+	 * Form ID length in the indexes that start with the source.
+	 * The longest of them must fit into the 1000 bytes of a MyISAM key.
+	 */
+	public const FORM_ID_INDEX_LENGTH = 20;
+
+	/**
 	 * Active event status.
 	 */
 	public const STATUS_ACTIVE = 'active';
@@ -265,13 +277,16 @@ class Events {
 			];
 		}
 
-		$columns           = implode( ',', $args['columns'] );
-		$columns           = $columns ?: '*';
-		$table_name        = $wpdb->prefix . self::TABLE_NAME;
-		$where             = self::get_where( $args );
-		$where_date_nested = self::get_where_date_gmt_nested( $args );
-		$orderby           = self::get_order_by( $args );
-		$limit             = $args['limit'];
+		$columns    = implode( ',', $args['columns'] );
+		$columns    = $columns ?: '*';
+		$table_name = $wpdb->prefix . self::TABLE_NAME;
+		$where      = self::get_where( $args );
+		$orderby    = self::get_order_by( $args );
+		$orderby    = $orderby ?: 'ORDER BY id ' . $args['order'];
+
+		if ( $args['orderby'] && 'id' !== $args['orderby'] ) {
+			$orderby .= ', id ' . $args['order'];
+		}
 
 		// phpcs:disable WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
@@ -283,10 +298,11 @@ class Events {
 			$wpdb->prepare(
 				"SELECT $columns
 						FROM $table_name
-						WHERE $where_date_nested
+						WHERE $where
 						$orderby
-						LIMIT %d",
-				$limit
+						LIMIT %d, %d",
+				$args['offset'],
+				$args['limit']
 			// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			),
 			'COMMIT',
@@ -410,7 +426,7 @@ class Events {
 	}
 
 	/**
-	 * Get event counts grouped by status.
+	 * Count events or distinct forms within each status.
 	 *
 	 * @param array $args Arguments.
 	 *
@@ -432,12 +448,13 @@ class Events {
 
 		$table_name = $wpdb->prefix . self::TABLE_NAME;
 		$where_date = self::get_where_date_gmt( $args );
+		$count      = empty( $args['group_by_form'] ) ? 'COUNT(*)' : 'COUNT(DISTINCT source, form_id)';
 
 		if ( ! self::is_trash_schema_ready() ) {
 			// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			$counts[ self::STATUS_ACTIVE ] = (int) $wpdb->get_var(
-				"SELECT COUNT(*)
+				"SELECT $count
 						FROM $table_name
 						WHERE $where_date"
 			);
@@ -451,7 +468,7 @@ class Events {
 		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$results = (array) $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT status, COUNT(*) as total
+				"SELECT status, $count as total
 						FROM $table_name
 						WHERE $where_date
 							AND status IN (%s, %s)
@@ -494,8 +511,10 @@ class Events {
 			self::unmark_table_created();
 		}
 
-		$table_name          = self::TABLE_NAME;
-		$source_index_length = self::SOURCE_INDEX_LENGTH;
+		$table_name     = self::TABLE_NAME;
+		$form_id_length = self::FORM_ID_LENGTH;
+		$source_key     = 'source(' . self::SOURCE_INDEX_LENGTH . ')';
+		$form_key       = $source_key . ', form_id(' . self::FORM_ID_INDEX_LENGTH . ')';
 
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
@@ -504,7 +523,7 @@ class Events {
 		$sql = "CREATE TABLE $wpdb->prefix$table_name (
 		    id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
 		    source      VARCHAR(256)    NOT NULL,
-		    form_id     VARCHAR(20)     NOT NULL,
+		    form_id     VARCHAR($form_id_length)     NOT NULL,
 		    ip          VARCHAR(39)     NOT NULL,
 		    user_agent  VARCHAR(256)    NOT NULL,
 		    uuid        VARCHAR(36)     NOT NULL,
@@ -513,15 +532,15 @@ class Events {
 		    status      VARCHAR(20)     NOT NULL DEFAULT 'active',
 		    trashed_at_gmt DATETIME     NULL,
 		    PRIMARY KEY (id),
-		    KEY source (source($source_index_length)),
+		    KEY source ($source_key),
 		    KEY form_id (form_id),
-		    KEY hcaptcha_id (source($source_index_length), form_id),
+		    KEY hcaptcha_id ($form_key),
 		    KEY ip (ip),
 		    KEY uuid (uuid),
 		    KEY date_gmt (date_gmt),
 		    KEY status_date_gmt (status, date_gmt),
 		    KEY status_trashed_at_gmt (status, trashed_at_gmt),
-		    KEY status_source_form (status, source($source_index_length), form_id)
+		    KEY status_source_form (status, $form_key)
 		) $charset_collate";
 
 		dbDelta( $sql );
@@ -1053,7 +1072,7 @@ class Events {
 		$start_date = $end_date;
 
 		try {
-			$start_date = $start_date->modify( '-30 day' );
+			$start_date = $start_date->modify( '-29 day' );
 		} catch ( Exception $e ) {
 			$start_date = $end_date;
 		}
