@@ -120,6 +120,9 @@ class Migrations {
 	 * @return void
 	 */
 	private function init_hooks(): void {
+		// Activation runs after plugins_loaded. Create the queue tables before the next request.
+		register_activation_hook( HCAPTCHA_FILE, [ $this, 'load_action_scheduler' ] );
+
 		add_action( 'plugins_loaded', [ $this, 'migrate' ], self::LOAD_PRIORITY );
 		add_action( 'plugins_loaded', [ $this, 'load_action_scheduler' ], -10 );
 

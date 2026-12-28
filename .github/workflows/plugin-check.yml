@@ -68,3 +68,4 @@ jobs:
         with:
           build-dir: ${{ github.workspace }}/build/plugin-check/${{ env.SLUG }}
           ignore-codes: trademarked_term
+          repo-token: ''

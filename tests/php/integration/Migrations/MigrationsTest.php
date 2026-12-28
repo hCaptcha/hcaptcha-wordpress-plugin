@@ -101,6 +101,7 @@ class MigrationsTest extends HCaptchaWPTestCase {
 		$subject = new Migrations();
 
 		self::assertSame( $expected, has_action( 'plugins_loaded', [ $subject, 'migrate' ] ) );
+		self::assertSame( false === $expected ? false : 10, has_action( 'activate_' . plugin_basename( HCAPTCHA_FILE ), [ $subject, 'load_action_scheduler' ] ) );
 	}
 
 	/**
