@@ -12,10 +12,10 @@ use HCaptcha\MigrationWizard\DetectionResult;
 /**
  * Class MailPoetDetector.
  *
- * Detects reCAPTCHA usage configured in MailPoet.
+ * Detects reCAPTCHA and Turnstile usage configured in MailPoet.
  * MailPoet stores captcha settings in its own '{prefix}mailpoet_settings' table
  * (not in wp_options). The 'captcha' row contains a serialized array with tokens
- * for reCAPTCHA v2 and invisible reCAPTCHA.
+ * for the available providers, including previously selected ones.
  */
 class MailPoetDetector extends AbstractDetector {
 
@@ -63,37 +63,38 @@ class MailPoetDetector extends AbstractDetector {
 			return [];
 		}
 
-		// Check reCAPTCHA v2 keys.
-		$site_key   = trim( (string) ( $captcha['recaptcha_site_token'] ?? '' ) );
-		$secret_key = trim( (string) ( $captcha['recaptcha_secret_token'] ?? '' ) );
+		$type = $captcha['type'] ?? null;
 
-		if ( '' !== $site_key && '' !== $secret_key ) {
-			return [
-				$this->build_result(
-					'recaptcha',
-					'mailpoet_form',
-					DetectionResult::CONFIDENCE_HIGH,
-					'MailPoet has reCAPTCHA v2 keys configured.'
-				),
-			];
+		switch ( $type ) {
+			case 'recaptcha':
+				$prefix   = 'recaptcha';
+				$provider = 'recaptcha';
+				$notes    = __( 'MailPoet has reCAPTCHA v2 keys configured.', 'hcaptcha-for-forms-and-more' );
+				break;
+			case 'recaptcha-invisible':
+				$prefix   = 'recaptcha_invisible';
+				$provider = 'recaptcha';
+				$notes    = __( 'MailPoet has invisible reCAPTCHA keys configured.', 'hcaptcha-for-forms-and-more' );
+				break;
+			case 'turnstile':
+				$prefix   = 'turnstile';
+				$provider = 'turnstile';
+				$notes    = __( 'MailPoet has Turnstile keys configured.', 'hcaptcha-for-forms-and-more' );
+				break;
+			default:
+				return [];
 		}
 
-		// Check reCAPTCHA invisible keys.
-		$inv_site_key   = trim( (string) ( $captcha['recaptcha_invisible_site_token'] ?? '' ) );
-		$inv_secret_key = trim( (string) ( $captcha['recaptcha_invisible_secret_token'] ?? '' ) );
+		$site_key   = trim( (string) ( $captcha[ $prefix . '_site_token' ] ?? '' ) );
+		$secret_key = trim( (string) ( $captcha[ $prefix . '_secret_token' ] ?? '' ) );
 
-		if ( '' !== $inv_site_key && '' !== $inv_secret_key ) {
-			return [
-				$this->build_result(
-					'recaptcha',
-					'mailpoet_form',
-					DetectionResult::CONFIDENCE_HIGH,
-					'MailPoet has invisible reCAPTCHA keys configured.'
-				),
-			];
+		if ( '' === $site_key || '' === $secret_key ) {
+			return [];
 		}
 
-		return [];
+		return [
+			$this->build_result( $provider, 'mailpoet_form', DetectionResult::CONFIDENCE_HIGH, $notes ),
+		];
 	}
 
 	/**

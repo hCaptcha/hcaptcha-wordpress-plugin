@@ -26,6 +26,13 @@ class DownloadManager {
 	private const NONCE = 'hcaptcha_download_manager_nonce';
 
 	/**
+	 * Number of package table shortcodes currently rendering.
+	 *
+	 * @var int
+	 */
+	private int $table_depth = 0;
+
+	/**
 	 * DownloadManager constructor.
 	 */
 	public function __construct() {
@@ -40,8 +47,117 @@ class DownloadManager {
 	public function init_hooks(): void {
 		add_filter( 'wdm_before_fetch_template', [ $this, 'filter_template_vars' ], 10, 2 );
 		add_filter( 'wpdm_download_link', [ $this, 'add_hcaptcha' ], 10, 2 );
+		add_filter( 'pre_do_shortcode_tag', [ $this, 'begin_table' ], PHP_INT_MAX, 2 );
+		add_filter( 'do_shortcode_tag', [ $this, 'render_table_widgets' ], 9, 2 );
+		add_filter( 'do_shortcode_tag', [ $this, 'filter_table_search' ], 10, 3 );
 		add_action( 'wpdm_onstart_download', [ $this, 'verify' ] );
 		add_action( 'wp_head', [ $this, 'print_inline_styles' ], 20 );
+	}
+
+	/**
+	 * Download Manager prepares links for every package before selecting the displayed columns.
+	 *
+	 * @param mixed  $output Short-circuit value.
+	 * @param string $tag    Shortcode name.
+	 *
+	 * @return mixed
+	 */
+	public function begin_table( $output, string $tag ) {
+		if ( 'wpdm_all_packages' === $tag && false === $output ) {
+			++$this->table_depth;
+		}
+
+		return $output;
+	}
+
+	/**
+	 * Register widgets only for download controls included in the rendered table.
+	 *
+	 * @param mixed  $output Shortcode output.
+	 * @param string $tag    Shortcode name.
+	 *
+	 * @return mixed
+	 */
+	public function render_table_widgets( $output, string $tag ) {
+		if ( 'wpdm_all_packages' !== $tag || ! $this->table_depth ) {
+			return $output;
+		}
+
+		--$this->table_depth;
+
+		if ( ! is_string( $output ) || false === strpos( $output, '<!--hcaptcha-wpdm-' ) ) {
+			return $output;
+		}
+
+		return preg_replace_callback(
+			'~<!--hcaptcha-wpdm-([1-9][0-9]*)-->~',
+			function ( $matches ) {
+				return $this->get_widget( (int) $matches[1] );
+			},
+			$output
+		) ?? $output;
+	}
+
+	/**
+	 * Get a package-specific widget.
+	 *
+	 * @param int $package_id Package ID.
+	 *
+	 * @return string
+	 */
+	private function get_widget( int $package_id ): string {
+		return HCaptcha::form(
+			[
+				'action' => self::ACTION,
+				'name'   => self::NONCE,
+				'id'     => $this->get_expected_id( $package_id ),
+			]
+		);
+	}
+
+	/**
+	 * Keep the invisible widget disclosure visible but out of the DataTables search index.
+	 *
+	 * @param string|mixed $output Shortcode output.
+	 * @param string       $tag    Shortcode name.
+	 * @param array|string $atts   Shortcode attributes.
+	 *
+	 * @return mixed
+	 */
+	public function filter_table_search( $output, string $tag, $atts ) {
+		if ( 'wpdm_all_packages' !== $tag || empty( $atts['jstable'] ) || ! is_string( $output ) ||
+			false === strpos( $output, 'hcaptcha-invisible-disclosure' ) ) {
+			return $output;
+		}
+
+		// DataTables detects data-search on the first row, even when that download is locked.
+		$columns = explode( '|', $atts['cols'] ?? 'page_link|categories|update_date|download_link' );
+		$indexes = [];
+
+		foreach ( $columns as $index => $column ) {
+			if ( array_intersect( explode( ',', $column ), [ 'download_link', 'download_link_extended', 'download_link_popup' ] ) ) {
+				$indexes[] = $index;
+			}
+		}
+
+		if ( ! $indexes ) {
+			return $output;
+		}
+
+		return preg_replace_callback(
+			'~<td\b([^>]*\b__dt_col_(?:' . implode( '|', $indexes ) . ')\b[^>]*)>(.*?)</td>~is',
+			static function ( $matches ) {
+				if ( preg_match( '/\bdata-(?:search|filter)\s*=/i', $matches[1] ) ) {
+					return $matches[0];
+				}
+
+				$content = preg_replace( '~<p class="hcaptcha-invisible-disclosure">.*?</p>~is', ' ', $matches[2] );
+				$search  = wp_strip_all_tags( $content, true );
+
+				return '<td' . $matches[1] . ' data-search="' . esc_attr( $search ) . '">' . $matches[2] . '</td>';
+			},
+			$output
+		) ?? $output;
 	}
 
 	/**
@@ -97,14 +213,7 @@ class DownloadManager {
 					return $matches[0];
 				}
 
-				$widget = HCaptcha::form(
-					[
-						'action' => self::ACTION,
-						'name'   => self::NONCE,
-						'id'     => $this->get_expected_id( $package_id ),
-					]
-				);
-
+				$widget       = $this->table_depth ? "<!--hcaptcha-wpdm-$package_id-->" : $this->get_widget( $package_id );
 				$button_class = implode( ' ', array_diff( $classes, [ 'download-on-click' ] ) );
 
 				return '<form method="post" action="' . esc_url( $url ) . '" class="hcaptcha-download-manager">' . $widget .
@@ -212,6 +321,13 @@ class DownloadManager {
 		$css = '
 	.hcaptcha-download-manager .h-captcha {
 		margin-bottom: 1rem;
+	}
+
+	/* Allow the Panel footer to wrap a normal widget and two 15px gutters. */
+	.w3eden .card-footer .row > .col-6:has(.hcaptcha-download-manager .h-captcha[data-size="normal"]) {
+		flex: 1 0 50%;
+		min-width: min(100%, 332px);
+		max-width: 100%;
 	}
 
 	.w3eden .hcaptcha-download-manager .btn-primary {

@@ -18,6 +18,7 @@ use HCaptcha\EventsManager\Booking;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use Mockery;
+use tad\FunctionMocker\FunctionMocker;
 
 /**
  * Test Booking class.
@@ -87,6 +88,57 @@ class BookingTest extends HCaptchaPluginWPTestCase {
 
 		self::assertStringContainsString( 'api.js', $scripts );
 		self::assertStringNotContainsString( 'hCaptchaFormInteraction', $scripts );
+	}
+
+	/**
+	 * Spaces are not held until the visitor passes hCaptcha, whether Events Manager limits holds or not.
+	 *
+	 * @param bool $has_limits Whether this version of Events Manager limits holds.
+	 *
+	 * @dataProvider dp_test_hold_without_response
+	 * @noinspection PhpUnusedParameterInspection
+	 */
+	public function test_hold_without_response( bool $has_limits ): void {
+		$message = 'Please complete the hCaptcha to hold these spaces while you book.';
+		$booking = Mockery::mock( EM_Booking::class );
+		$booking->shouldReceive( 'get_event_id' )->andReturn( 123 );
+
+		FunctionMocker::replace(
+			'method_exists',
+			static function ( $class_name, string $method ) use ( $has_limits ) {
+				return 'check_limits' === $method ? $has_limits : is_callable( [ $class_name, $method ] );
+			}
+		);
+
+		new Booking();
+
+		self::assertSame( '<input>', apply_filters( 'em_booking_output_intent_html', '<input>', $booking ) );
+
+		// Native reasons stay as they are. Another plugin can return nothing.
+		self::assertSame( [ 'full' ], apply_filters( 'em_booking_intent_availability_errors', [ 'full' ], $booking ) );
+		self::assertSame( $has_limits ? [] : [ $message ], apply_filters( 'em_booking_intent_availability_errors', null, $booking ) );
+
+		if ( $has_limits ) {
+			self::assertSame( 'limited', apply_filters( 'em_booking_intent_limit_message', 'limited', 'event', $booking ) );
+			self::assertSame( $message, apply_filters( 'em_booking_intent_limit_message', null, '', $booking ) );
+		}
+
+		self::assertSame(
+			'<input><input type="hidden" class="hcaptcha-events-manager-hold" value="required">',
+			apply_filters( 'em_booking_output_intent_html', '<input>', $booking )
+		);
+	}
+
+	/**
+	 * Data provider for test_hold_without_response().
+	 *
+	 * @return array
+	 */
+	public function dp_test_hold_without_response(): array {
+		return [
+			'holds are limited'     => [ true ],
+			'holds are not limited' => [ false ],
+		];
 	}
 
 	/**

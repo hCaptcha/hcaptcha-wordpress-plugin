@@ -97,11 +97,24 @@ class Form {
 		$content = (string) $content;
 
 		if ( false !== strpos( $content, '<h-captcha' ) ) {
-			$name  = self::NAME;
-			$value = wp_create_nonce( self::ACTION );
+			// The shortcode emits its own signed identity and an adjacent WordPress nonce.
+			$content = preg_replace_callback(
+				'#<input\b[^>]*\sname="hcaptcha-widget-id"[^>]*>#i',
+				function () use ( $form ): string {
+					return HCaptcha::get_widget( $this->get_expected_id( (int) $form->ID ) );
+				},
+				$content,
+				1
+			);
 
-			// Force nonce name.
-			return preg_replace( '/id=".+?" name=".+?" value=".+?"/', "id=\"$name\" name=\"$name\" value=\"$value\"", $content );
+			return preg_replace_callback(
+				'#(</h-captcha>\s*(?:<p class="hcaptcha-invisible-disclosure">.*?</p>\s*)?)<input type="hidden" id="([^"]+)" name="\2" value="[^"]*"\s*/?>#is',
+				static function ( array $matches ): string {
+					return $matches[1] . wp_nonce_field( self::ACTION, self::NAME, false, false );
+				},
+				$content,
+				1
+			);
 		}
 
 		$args = [
@@ -110,10 +123,11 @@ class Form {
 			'id'     => $this->get_expected_id( (int) $form->ID ),
 		];
 
-		return preg_replace(
-			'/(<input .*?type="submit")/',
-			HCaptcha::form( $args ) . '$1',
-			$content
+		return HCaptcha::insert_before(
+			'/<(?:input|button)\b[^>]*\stype\s*=\s*(?:["\']submit["\']|submit(?=[\s>]))[^>]*>|<button\b(?![^>]*\stype\s*=)[^>]*>/i',
+			HCaptcha::form( $args ),
+			$content,
+			1
 		);
 	}
 
@@ -129,21 +143,22 @@ class Form {
 	public function verify( $errors, MC4WP_Form $form ) {
 		// Do not allow modification of the nonce field in the shortcode.
 		// During preview, we cannot recalculate the nonce field.
-		$error_message = API::verify(
-			[
-				'nonce_name'   => self::NAME,
-				'nonce_action' => self::ACTION,
-				'data'         => EntryData::from_array(
-					(array) $form->get_data(),
-					[
-						'email'      => [ 'EMAIL', 'email' ],
-						'first_name' => [ 'FNAME', 'first_name' ],
-						'last_name'  => [ 'LNAME', 'last_name' ],
-					]
-				),
-				'expected_id'  => $this->get_expected_id( (int) $form->ID ),
-			]
-		);
+		$submitted     = (array) $form->get_data();
+		$entry         = [
+			'nonce_name'   => self::NAME,
+			'nonce_action' => self::ACTION,
+			'data'         => EntryData::from_array(
+				$submitted,
+				[
+					'email'      => [ 'EMAIL', 'email' ],
+					'first_name' => [ 'FNAME', 'first_name' ],
+					'last_name'  => [ 'LNAME', 'last_name' ],
+				]
+			),
+			'expected_id'  => $this->get_expected_id( (int) $form->ID ),
+		];
+		$email         = $submitted['EMAIL'] ?? $submitted['email'] ?? '';
+		$error_message = API::verify( EntryData::with_emails( $entry, [ $email ] ) );
 
 		if ( null !== $error_message ) {
 			$error_code = array_search( $error_message, hcap_get_error_messages(), true ) ?: 'empty';

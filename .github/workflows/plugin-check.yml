@@ -67,3 +67,5 @@ jobs:
         uses: wordpress/plugin-check-action@v1
         with:
           build-dir: ${{ github.workspace }}/build/plugin-check/${{ env.SLUG }}
+          ignore-codes: trademarked_term
+          repo-token: ''

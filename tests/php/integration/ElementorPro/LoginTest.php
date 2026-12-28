@@ -78,7 +78,7 @@ class LoginTest extends HCaptchaPluginWPTestCase {
 		self::assertSame( PHP_INT_MAX, has_filter( 'wp_authenticate_user', [ $subject, 'check_signature' ] ) );
 
 		self::assertSame( 10, has_action( 'wp_login', [ $subject, 'login' ] ) );
-		self::assertSame( 10, has_action( 'wp_login_failed', [ $subject, 'login_failed' ] ) );
+		self::assertSame( PHP_INT_MIN, has_action( 'wp_login_failed', [ $subject, 'login_failed' ] ) );
 
 		self::assertSame( 10, has_action( 'elementor/frontend/widget/before_render', [ $subject, 'before_render' ] ) );
 		self::assertSame( 10, has_action( 'elementor/frontend/widget/after_render', [ $subject, 'add_elementor_login_hcaptcha' ] ) );
@@ -93,6 +93,8 @@ class LoginTest extends HCaptchaPluginWPTestCase {
 	 * @noinspection PhpParamsInspection
 	 */
 	public function test_render(): void {
+		$this->open_page_with_references();
+
 		$element = new ElementorLogin();
 		$form    = <<<'HTML'
 <div class="elementor-element elementor-element-fb88da3 elementor-widget elementor-widget-login" data-id="fb88da3" data-element_type="widget" data-widget_type="login.default">

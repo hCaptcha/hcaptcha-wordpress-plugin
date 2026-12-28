@@ -76,6 +76,7 @@ let consoleClearSpy;
 
 // kaggDialog mock
 beforeEach( () => {
+	jest.useFakeTimers();
 	window.hcaptcha = window.hcaptcha || {};
 	consoleLogSpy = jest.spyOn( console, 'log' ).mockImplementation( () => {} );
 	consoleWarnSpy = jest.spyOn( console, 'warn' ).mockImplementation( () => {} );
@@ -94,6 +95,9 @@ afterEach( () => {
 	consoleInfoSpy?.mockRestore();
 	consoleErrorSpy?.mockRestore();
 	consoleClearSpy?.mockRestore();
+	$( document ).off( '.hcaptchaHelper .hcaptchaThemeEditor .hcaptchaThemeEditorDrag' );
+	$( window ).off( '.hcaptchaThemeEditor' );
+	jest.useRealTimers();
 } );
 
 function getDom() {
@@ -132,6 +136,7 @@ function getDom() {
 		<div class="hcaptcha-theme-editor-launcher">
 			<button type="button" data-theme-editor-open aria-expanded="false">Open</button>
 			<span class="hcaptcha-theme-editor-dirty" hidden></span>
+			<span data-theme-editor-recovery hidden><button type="button" data-theme-editor-restore>Restore</button></span>
 		</div>
 		<div class="hcaptcha-theme-editor" hidden data-theme-editor-preview-only="false" data-default-theme='{"palette":{"mode":"light","grey":{"100":"#fafafa"},"primary":{"main":"#00838f"},"warn":{"main":"#eb5757"},"text":{"heading":"#555555","body":"#555555"}},"component":{"checkbox":{"main":{"fill":"#fafafa","border":"#e0e0e0"},"hover":{"fill":"#f5f5f5"}},"button":{"main":{"fill":"#ffffff","text":"#555555"}},"field":{"label":"#222222","input":{"main":{"border":"#d7d7d7","fill":"#ffffff","text":"#14191f"},"error":{"border":"#bf1722","text":"#bf1722"}}},"task":{"selected":{"badge":"#00838f","outline":"#00838f"},"details":{"heading":"#222222","text":"#222222"}},"verifyButton":{"disabled":{"fill":"#919191","border":"#919191","text":"#ffffff"}},"mfaButton":{"main":{"fill":"#00838f","border":"#00838f","text":"#ffffff"}},"textarea":{"disabled":{"fill":"#919191"}}}}'>
 			<div data-theme-editor-drag-handle>
@@ -215,7 +220,6 @@ function bootGeneral( domOverrides = {}, hCaptchaReady = true, initialState = {}
 }
 
 describe( 'general.js basics', () => {
-	jest.useFakeTimers();
 	let postSpy;
 
 	beforeEach( () => {
@@ -467,7 +471,6 @@ describe( 'deepMerge', () => {
 } );
 
 describe( 'checkConfig done/fail branches', () => {
-	jest.useFakeTimers();
 	let postSpy;
 
 	beforeEach( () => {
@@ -493,6 +496,19 @@ describe( 'checkConfig done/fail branches', () => {
 		await Promise.resolve();
 
 		expect( $( '#hcaptcha-message' ).hasClass( 'notice-error' ) ).toBe( true );
+	} );
+
+	test( 'ignores repeated checks until the pending request fails and permits a retry', () => {
+		const request = $.Deferred();
+		postSpy.mockReturnValue( request );
+		bootGeneral();
+		$( 'textarea[name="h-captcha-response"]' ).val( 'token' );
+		$( '#check_config' ).trigger( 'click' ).trigger( 'click' );
+		expect( postSpy ).toHaveBeenCalledTimes( 1 );
+		request.reject( { statusText: 'Network error' } );
+		expect( $( '#submit' ).prop( 'disabled' ) ).toBe( false );
+		$( '#check_config' ).trigger( 'click' );
+		expect( postSpy ).toHaveBeenCalledTimes( 2 );
 	} );
 
 	test( 'checkConfig .fail shows error with statusText', async () => {
@@ -568,6 +584,15 @@ describe( 'initDisabledKeyInputs helper show/hide', () => {
 		expect( $helper.css( 'display' ) ).toBe( 'none' );
 	} );
 
+	test.each( [ true, false ] )( 'allows Tab through test keys with shift %s', ( shiftKey ) => {
+		$( "select[name='hcaptcha_settings[mode]']" ).val( 'test_pub' ).trigger( 'change' );
+		for ( const id of [ '#site_key', '#secret_key' ] ) {
+			const event = $.Event( 'keydown', { key: 'Tab', shiftKey } );
+			$( id ).trigger( event );
+			expect( event.isDefaultPrevented() ).toBe( false );
+		}
+	} );
+
 	test( 'keydown is prevented on readonly input', () => {
 		$( "select[name='hcaptcha_settings[mode]']" ).val( 'test_pub' ).trigger( 'change' );
 
@@ -608,6 +633,14 @@ describe( 'hCaptchaLoaded event', () => {
 
 		// Re-query after clearMessage() replaces the element.
 		expect( $( '#hcaptcha-message' ).hasClass( 'notice-error' ) ).toBe( true );
+	} );
+
+	test.each( [ 'log', 'info', 'warn', 'error' ] )( 'ignores unrelated console.%s on widget load', ( method ) => {
+		window.__generalTest.interceptConsoleLogs();
+		console[ method ]( 'Editor ready' );
+		document.dispatchEvent( new Event( 'hCaptchaLoaded' ) );
+
+		expect( $( '#hcaptcha-message' ).hasClass( 'notice-error' ) ).toBe( false );
 	} );
 
 	test( 'does not show JQMIGRATE warnings as hCaptcha errors', () => {
@@ -788,6 +821,32 @@ describe( 'advanced theme editor controls', () => {
 		heightSpy.mockRestore();
 	} );
 
+	test( 'reads the textarea before a debounced JSON change reaches Visual', () => {
+		$( "input[name='hcaptcha_settings[custom_themes][]']" ).prop( 'checked', true ).trigger( 'change' );
+		const $cfg = $( "textarea[name='hcaptcha_settings[config_params]']" );
+		$( '[data-theme-editor-tab="json"]' ).trigger( 'click' );
+		$cfg.val( '{"hl":"de","theme":{"palette":{"mode":"light"}}}' );
+		$( '[data-theme-editor-tab="visual"]' ).trigger( 'click' );
+		$( '[data-theme-color-path="palette--primary--main"]' ).val( '#123456' ).trigger( 'input' );
+		expect( JSON.parse( $cfg.val() ) ).toMatchObject( { hl: 'de', theme: { palette: { mode: 'light', primary: { main: '#123456' } } } } );
+	} );
+
+	test.each( [ 'data-theme-editor-tab', 'data-theme-preview-view' ] )( 'navigates the %s tablist with the keyboard', ( attribute ) => {
+		const tabs = $( `[${ attribute }]` ).attr( 'role', 'tab' );
+		tabs.wrapAll( '<div role="tablist"></div>' );
+		tabs.first().trigger( 'focus' );
+
+		for ( const key of [ 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'Home', 'End' ] ) {
+			const next = document.activeElement === tabs.first()[ 0 ] ? 1 : 0;
+			$( document.activeElement ).trigger( $.Event( 'keydown', { key } ) );
+
+			expect( document.activeElement ).toBe( tabs[ next ] );
+			expect( tabs.eq( next ).attr( 'aria-selected' ) ).toBe( 'true' );
+			expect( tabs.eq( next ).prop( 'tabIndex' ) ).toBe( 0 );
+			expect( tabs.eq( 1 - next ).prop( 'tabIndex' ) ).toBe( -1 );
+		}
+	} );
+
 	test( 'tabs switch between visual and JSON panes', () => {
 		$( "input[name='hcaptcha_settings[custom_themes][]']" ).prop( 'checked', true ).trigger( 'change' );
 		$( '[data-theme-editor-tab="json"]' ).trigger( 'click' );
@@ -904,6 +963,15 @@ describe( 'advanced theme editor controls', () => {
 		expect( $( '[data-theme-editor-preview-stage]' ).css( '--hcap-palette-primary' ) ).toBe( '#123456' );
 	} );
 
+	test( 'round trips explicit checkbox colors even when equal to the other palette defaults', () => {
+		const $cfg = $( "textarea[name='hcaptcha_settings[config_params]']" );
+		$cfg.val( '{"theme":{"palette":{"mode":"dark"},"component":{"checkbox":{"main":{"fill":"#FAFAFA"}}}}}' ).trigger( 'input' );
+		$( '[data-theme-editor-mode]' ).val( 'light' ).trigger( 'change' );
+		$( '[data-theme-editor-mode]' ).val( 'dark' ).trigger( 'change' );
+		expect( JSON.parse( $cfg.val() ).theme.component.checkbox.main.fill ).toBe( '#FAFAFA' );
+		expect( $( '[data-theme-editor-preview-stage]' ).css( '--hcap-checkbox-fill' ) ).toBe( '#FAFAFA' );
+	} );
+
 	test( 'palette mode change uses sparse dark defaults in both previews', () => {
 		$( "input[name='hcaptcha_settings[custom_themes][]']" ).prop( 'checked', true ).trigger( 'change' );
 		const $cfg = $( "textarea[name='hcaptcha_settings[config_params]']" );
@@ -913,14 +981,10 @@ describe( 'advanced theme editor controls', () => {
 			theme: {
 				palette: {
 					mode: 'light',
-					grey: {
-						100: '#FAFAFA',
-					},
 				},
 				component: {
 					checkbox: {
 						main: {
-							border: '#E0E0E0',
 							fill: '#123456',
 						},
 					},
@@ -945,9 +1009,16 @@ describe( 'advanced theme editor controls', () => {
 		expect( $( '[data-theme-editor-preview-stage]' ).css( '--hcap-checkbox-fill' ) ).toBe( '#123456' );
 		expect( $( '[data-theme-editor-preview-stage]' ).css( '--hcap-widget-checkbox-fill' ) ).toBe( '#FAFAFA' );
 		expect( $( '[data-theme-editor-preview-stage]' ).css( '--hcap-widget-checkbox-border' ) ).toBe( '#F5F5F5' );
-		expect( $( '[data-theme-editor-preview-stage]' ).css( '--hcap-widget-label' ) ).toBe( '#333333' );
+		expect( $( '[data-theme-editor-preview-stage]' ).css( '--hcap-widget-label' ) ).toBe( '#F5F5F5' );
 		expect( $( '[data-theme-editor-preview-stage]' ).css( '--hcap-modal-fill' ) ).toBe( '#333333' );
 		expect( $( '[data-theme-editor-mode]' ).val() ).toBe( 'dark' );
+	} );
+
+	test( 'keeps a custom widget label color in dark mode', () => {
+		const $cfg = $( "textarea[name='hcaptcha_settings[config_params]']" );
+		$cfg.val( '{"theme":{"palette":{"mode":"dark","text":{"body":"#FFFFFF"}}}}' ).trigger( 'input' );
+
+		expect( $( '[data-theme-editor-preview-stage]' ).css( '--hcap-widget-label' ) ).toBe( '#FFFFFF' );
 	} );
 
 	test( 'legacy config without palette mode uses the same white logo as hCaptcha', () => {
@@ -1037,7 +1108,6 @@ describe( 'advanced theme editor preview-only mode', () => {
 } );
 
 describe( 'remaining branch coverage', () => {
-	jest.useFakeTimers();
 	let postSpy;
 
 	beforeEach( () => {
@@ -1057,7 +1127,7 @@ describe( 'remaining branch coverage', () => {
 	test( 'showMessage with undefined message', () => {
 		bootGeneral();
 		window.__generalTest.interceptConsoleLogs();
-		console.error( 'some error' );
+		console.error( 'hCaptcha: some error' );
 		window.__generalTest.showMessage( undefined, 'notice-error' );
 		expect( $( '#hcaptcha-message' ).hasClass( 'notice-error' ) ).toBe( true );
 	} );
@@ -1065,9 +1135,29 @@ describe( 'remaining branch coverage', () => {
 	test( 'showErrorMessage with no args calls showMessage with defaults', () => {
 		bootGeneral();
 		window.__generalTest.interceptConsoleLogs();
-		console.error( 'err' );
+		console.error( 'hCaptcha: err' );
 		window.__generalTest.showErrorMessage();
 		expect( $( '#hcaptcha-message' ).hasClass( 'notice-error' ) ).toBe( true );
+	} );
+
+	test.each( [ true, false ] )( 'reset checkbox inherits the dark theme (edited: %s)', ( edited ) => {
+		const config = { theme: { palette: { mode: 'dark' } } };
+
+		bootGeneral( {}, true, { configParams: JSON.stringify( config ), customThemes: true } );
+		$( '[data-theme-group="component--checkbox"]' ).trigger( 'click' );
+
+		const hex = '[data-theme-hex-path="component--checkbox--main--fill"]';
+
+		if ( edited ) {
+			$( hex ).val( '#ABCDEF' ).trigger( 'change' );
+			expect( $( hex ).val() ).toBe( '#ABCDEF' );
+		}
+
+		$( '[data-theme-editor-reset-section]' ).trigger( 'click' );
+
+		expect( $( hex ).val() ).toBe( '#333333' );
+		expect( JSON.parse( $( "textarea[name='hcaptcha_settings[config_params]']" ).val() ) ).toEqual( config );
+		expect( $( '.hcaptcha-theme-editor-dirty' ).first().prop( 'hidden' ) ).toBe( true );
 	} );
 
 	test( 'reset section removes its overrides and preserves other params', () => {
@@ -1101,6 +1191,14 @@ describe( 'remaining branch coverage', () => {
 
 		expect( $status.text() ).toBe( '' );
 		expect( $status.prop( 'hidden' ) ).toBe( true );
+	} );
+
+	test( 'an explicit fill overrides the custom fallback shade', () => {
+		bootGeneral( {}, true, { configParams: '{"theme":{"palette":{"grey":{"100":"#123456"}}}}', customThemes: true } );
+		$( "textarea[name='hcaptcha_settings[config_params]']" ).val(
+			'{"theme":{"palette":{"grey":{"100":"#123456"}},"component":{"checkbox":{"main":{"fill":"#FAFAFA"}}}}}',
+		).trigger( 'input' );
+		expect( $( '.hcaptcha-theme-editor-dirty' ).first().prop( 'hidden' ) ).toBe( false );
 	} );
 
 	test( 'dirty comparison normalizes JSON order, formatting, hex case, and explicit defaults', () => {
@@ -1163,6 +1261,28 @@ describe( 'remaining branch coverage', () => {
 		$siteKey.trigger( event );
 		expect( event.isDefaultPrevented() ).toBe( false );
 	} );
+	test( 'double Save starts one scroll and waits for dialog dismissal before retrying', () => {
+		bootGeneral();
+		$( '#site_key' ).val( 'changed' ).trigger( 'change' );
+		$( '.hcaptcha-general-sample-hcaptcha textarea' ).val( '' );
+		const dialog = jest.spyOn( kaggDialog, 'confirm' ).mockImplementation( () => {} );
+		const scroll = $.Deferred();
+		const animate = jest.spyOn( $.fn, 'animate' ).mockReturnValue( { promise: () => scroll } );
+		try {
+			$( '#submit' ).trigger( 'click' ).trigger( 'click' );
+			expect( animate ).toHaveBeenCalledTimes( 1 );
+			scroll.resolve();
+			$( '#submit' ).trigger( 'click' );
+			expect( dialog ).toHaveBeenCalledTimes( 1 );
+			dialog.mock.calls[ 0 ][ 0 ].onAction();
+			$( '#submit' ).trigger( 'click' );
+			expect( dialog ).toHaveBeenCalledTimes( 2 );
+		} finally {
+			animate.mockRestore();
+			dialog.mockRestore();
+		}
+	} );
+
 	test( 'clicking the bottom Save button with changed credentials triggers checkConfig and scrolls', async () => {
 		bootGeneral();
 		const $site = $( "[name='hcaptcha_settings[site_key]']" );
@@ -1212,33 +1332,16 @@ describe( 'getCleanConsoleLogs (isolated)', () => {
 		window.__generalTest.interceptConsoleLogs();
 	} );
 
-	test( 'collects only string args, prefixes with type, filters ignored phrases, and clears buffer after read', () => {
+	test( 'keeps only widget errors and clears the buffer after reading', () => {
 		// Emit mixed console messages
 		console.log( 'hello', { foo: 1 }, 'recaptchacompat disabled', 123 );
 		console.warn( 'warn-msg', [ 1, 2, 3 ] );
 		console.warn( "JQMIGRATE: Boolean attribute 'readonly' is not set to its lowercased name" );
 		console.info( 'info-msg' );
-		console.error( 'err-1', 'Missing sitekey - https://docs.hcaptcha.com/configuration#javascript-api', 'err-2' );
-		// A call with no string arguments should yield an empty line in the aggregated logs
-		console.log( { only: 'object' } );
+		console.error( 'Editor error', null, { foo: 1 } );
+		console.error( 'hCaptcha: invalid value', 'Missing sitekey - https://docs.hcaptcha.com/configuration#javascript-api', 'Invalid sitekey' );
 
-		const out1 = window.__generalTest.getCleanConsoleLogs();
-
-		// Should include only the non-ignored string arguments with proper prefixes
-		expect( out1 ).toContain( 'Console log: hello' );
-		expect( out1 ).toContain( 'Console warn: warn-msg' );
-		expect( out1 ).not.toContain( 'JQMIGRATE:' );
-		expect( out1 ).toContain( 'Console info: info-msg' );
-		// From error: includes the first string, skips the Missing sitekey line, includes trailing string
-		expect( out1 ).toContain( 'Console error: err-1' );
-		expect( out1 ).toContain( 'Console error: err-2' );
-		expect( out1 ).not.toContain( 'Missing sitekey - https://docs.hcaptcha.com/configuration#javascript-api' );
-		expect( out1 ).not.toContain( 'recaptchacompat disabled' );
-
-		// There should be at least one empty line for the non-string-only console call
-		// Split by \n and ensure an empty string exists
-		const lines = out1.split( '\n' );
-		expect( lines ).toEqual( expect.arrayContaining( [ '' ] ) );
+		expect( window.__generalTest.getCleanConsoleLogs() ).toBe( 'Console error: hCaptcha: invalid value\nConsole error: Invalid sitekey' );
 
 		// Later call must return empty because the buffer is cleared
 		const out2 = window.__generalTest.getCleanConsoleLogs();
@@ -1246,7 +1349,7 @@ describe( 'getCleanConsoleLogs (isolated)', () => {
 	} );
 
 	test( 'console.clear empties the internal buffer used by getCleanConsoleLogs', () => {
-		console.log( 'to-be-cleared' );
+		console.error( 'hCaptcha: to-be-cleared' );
 		// clear should reset the internal array and call through
 		console.clear();
 		const out = window.__generalTest.getCleanConsoleLogs();
@@ -1261,7 +1364,6 @@ describe( 'additional general coverage', () => {
 	} );
 
 	afterEach( () => {
-		jest.useRealTimers();
 		$( document ).off( 'mousedown.hcaptchaHelper' );
 	} );
 
@@ -1333,6 +1435,26 @@ describe( 'theme editor edge cases', () => {
 		expect( $( '.hcaptcha-theme-editor-json-error' ).text() ).toContain( 'Config Params must be a JSON object' );
 	} );
 
+	test.each( [ '', '{"saved":true}' ] )( 'recovers the saved theme JSON %s after closing the editor', ( saved ) => {
+		bootGeneral( {}, true, { customThemes: true, configParams: saved } );
+		const $cfg = $( "textarea[name='hcaptcha_settings[config_params]']" );
+		const $enabled = $( "input[name='hcaptcha_settings[custom_themes][]']" );
+
+		$( '[data-theme-editor-open]' ).trigger( 'click' );
+		$cfg.val( '{"unsaved":1}' ).trigger( 'input' );
+		$cfg.val( '{bad' ).trigger( 'input' );
+		$( '[data-theme-editor-close]' ).trigger( 'click' );
+		$enabled.prop( 'checked', false ).trigger( 'change' );
+
+		expect( $( '#submit' ).prop( 'disabled' ) ).toBe( true );
+		expect( $( '[data-theme-editor-recovery]' ).prop( 'hidden' ) ).toBe( false );
+		$( '[data-theme-editor-restore]' ).trigger( 'click' );
+		expect( $cfg.val() ).toBe( saved );
+		expect( $enabled.prop( 'checked' ) ).toBe( false );
+		expect( $( '#submit' ).prop( 'disabled' ) ).toBe( false );
+		expect( $( '[data-theme-editor-recovery]' ).prop( 'hidden' ) ).toBe( true );
+	} );
+
 	test( 'dirty comparison detects invalid JSON after a valid initial config', () => {
 		bootGeneral( {}, true, { customThemes: true } );
 		$( "textarea[name='hcaptcha_settings[config_params]']" ).val( '{bad json' ).trigger( 'input' );
@@ -1397,12 +1519,30 @@ describe( 'theme editor edge cases', () => {
 
 		hex.val( 'bad' ).trigger( 'input' );
 		expect( hex.attr( 'aria-invalid' ) ).toBe( 'true' );
+		expect( hex[ 0 ].form.checkValidity() ).toBe( false );
+		expect( hex[ 0 ].validationMessage ).toContain( '#RRGGBB' );
 
 		hex.val( ' #123abc ' ).trigger( 'input' );
 		expect( hex.attr( 'aria-invalid' ) ).toBe( 'false' );
+		expect( hex[ 0 ].form.checkValidity() ).toBe( true );
 		expect( $( '[data-theme-color-path="palette--primary--main"]' ).val() ).toBe( '#123abc' );
 		expect( JSON.parse( $( "textarea[name='hcaptcha_settings[config_params]']" ).val() ).theme.palette.primary.main )
 			.toBe( '#123ABC' );
+	} );
+
+	test( 'invalid HEX cannot be saved or discarded by switching groups', () => {
+		bootGeneral( {}, true, { customThemes: true } );
+		const hex = $( '[data-theme-hex-path="palette--primary--main"]' );
+		const click = $.Event( 'click' );
+
+		hex.val( '#11223380' ).trigger( 'input' );
+		$( '#submit' ).trigger( click );
+		expect( click.isDefaultPrevented() ).toBe( true );
+		$( '[data-theme-group="component--checkbox"]' ).trigger( 'click' );
+		expect( hex[ 0 ].isConnected ).toBe( true );
+
+		$( '[data-theme-color-path="palette--primary--main"]' ).val( '#ABCDEF' ).trigger( 'input' );
+		expect( hex[ 0 ].form.checkValidity() ).toBe( true );
 	} );
 
 	test( 'format, background and view buttons update the preview', () => {
@@ -1412,6 +1552,23 @@ describe( 'theme editor edge cases', () => {
 		expect( $( '[data-theme-editor-preview-stage]' ).hasClass( 'is-dark' ) ).toBe( true );
 		$( '[data-theme-preview-view="challenge"]' ).trigger( 'click' );
 		expect( $( '[data-theme-preview-pane="challenge"]' ).prop( 'hidden' ) ).toBe( false );
+	} );
+
+	test.each( [ 100, 500 ] )( 'shows the real sample with the editor at %i px', ( left ) => {
+		bootGeneral();
+		const editor = document.querySelector( '.hcaptcha-theme-editor' );
+		const sample = document.querySelector( '.hcaptcha-general-sample-hcaptcha' );
+		const animate = jest.spyOn( $.fn, 'animate' ).mockReturnThis();
+
+		$( '[data-theme-editor-open]' ).trigger( 'click' );
+		editor.getBoundingClientRect = () => ( { left, right: left + 600, top: 50, bottom: 700 } );
+		sample.getBoundingClientRect = () => ( { left: 80, right: 383, top: 70, bottom: 148 } );
+
+		$( '[data-theme-editor-show-sample]' ).trigger( 'click' );
+
+		expect( editor.hidden ).toBe( left === 100 );
+		expect( document.activeElement === sample ).toBe( left === 100 );
+		animate.mockRestore();
 	} );
 
 	test( 'sample button expands keys and scrolls when the sample is present', () => {
@@ -1498,12 +1655,58 @@ describe( 'theme editor edge cases', () => {
 		expect( $( '#hcaptcha-message' ).text() ).toContain( 'Configured' );
 	} );
 
+	test.each( [
+		[ 'escaped text', 'L&#039;h&ocirc;te &amp; la cl&eacute; &lt;b&gt;secr&egrave;te&lt;/b&gt;', 'L\'hôte & la clé <b>secrète</b>' ],
+		[ 'entity in the text', '&amp;lt;', '&lt;' ],
+		[ 'plain text', 'Internal Server Error', 'Internal Server Error' ],
+		[ 'markup', '</textarea><img src="x">', '</textarea><img src="x">' ],
+	] )( 'shows a message of the server as text: %s', ( name, message, expected ) => {
+		const systemError = jest.spyOn( console, 'error' ).mockImplementation( () => {} );
+
+		bootGeneral();
+		console.error( 'hCaptcha &lt;log&gt;' );
+		window.__generalTest.showErrorMessage( message + '\nSecond line' );
+
+		const $lines = $( '#hcaptcha-message p' );
+
+		expect( $lines.toArray().map( ( line ) => line.textContent ) ).toEqual(
+			[ expected, 'Second line', 'Console error: hCaptcha &lt;log&gt;' ],
+		);
+		expect( $lines.children() ).toHaveLength( 0 );
+
+		systemError.mockRestore();
+	} );
+
 	test( 'normalization falls back to light when defaults lack a palette mode', () => {
 		bootGeneral( {}, true, { configParams: '{"theme":{"custom":"value"}}' }, () => {
 			$( '.hcaptcha-theme-editor' ).attr( 'data-default-theme', '{}' );
 		} );
 
 		expect( $( '.hcaptcha-theme-editor-json-status' ).hasClass( 'is-valid' ) ).toBe( true );
+	} );
+
+	test.each( [ true, false ] )( 'removing JSON keys resets preview parameters and attributes (ready: %s)', ( ready ) => {
+		bootGeneral( {}, ready, { customThemes: true } );
+		const $json = $( "textarea[name='hcaptcha_settings[config_params]']" );
+		const $sample = $( '#hcaptcha-options .h-captcha' );
+		$json.val( '{"orientation":"portrait","hl":"de","size":"compact"}' );
+		$( '[data-theme-editor-format]' ).trigger( 'click' );
+		if ( ready ) {
+			expect( $sample.attr( 'data-orientation' ) ).toBe( 'portrait' );
+		}
+
+		$json.val( '{}' );
+		$( '[data-theme-editor-format]' ).trigger( 'click' );
+		if ( ! ready ) {
+			document.dispatchEvent( new CustomEvent( 'hCaptchaLoaded' ) );
+		}
+
+		const params = hCaptcha.setParams.mock.calls.slice( -1 )[ 0 ][ 0 ];
+		expect( params ).toMatchObject( { hl: 'en', size: 'normal' } );
+		expect( params ).not.toHaveProperty( 'orientation' );
+		expect( $sample.attr( 'data-orientation' ) ).toBeUndefined();
+		expect( $sample.attr( 'data-hl' ) ).toBe( 'en' );
+		expect( $sample.attr( 'data-size' ) ).toBe( 'normal' );
 	} );
 
 	test( 'turning Custom Themes off restores the standard preview params', () => {

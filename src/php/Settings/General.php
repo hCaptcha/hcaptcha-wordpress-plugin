@@ -227,7 +227,13 @@ class General extends PluginSettingsBase {
 			$this->update_option( 'antispam', [ 'on' ] );
 		}
 
-		$this->auto_migration();
+		if ( ! $this->auto_migration() ) {
+			$this->update_option( OnboardingWizard::OPTION_NAME, 'step 8' );
+			$url = add_query_arg( 'hcap_review_migration', '1', hcaptcha()->settings()->tab_url( Tools::class ) );
+			$this->redirect_after_onboarding_auto_setup( $url );
+
+			return;
+		}
 
 		$this->update_option( OnboardingWizard::OPTION_NAME, 'step 9' );
 
@@ -239,18 +245,26 @@ class General extends PluginSettingsBase {
 	/**
 	 * Apply the recommended migration wizard setup during onboarding auto-setup.
 	 *
-	 * @return void
+	 * @return bool Whether all checks and requested migrations completed.
 	 */
-	protected function auto_migration(): void {
+	protected function auto_migration(): bool {
 		$migration_wizard = $this->create_migration_wizard();
 		$scan_data        = $migration_wizard->scan();
-		$surfaces         = $this->get_migration_surfaces( $scan_data );
 
-		if ( empty( $surfaces ) ) {
-			return;
+		if ( ! empty( $scan_data['incomplete'] ) ) {
+			return false;
 		}
 
-		$migration_wizard->apply( $surfaces );
+		$surfaces = $this->get_migration_surfaces( $scan_data );
+
+		if ( empty( $surfaces ) ) {
+			return true;
+		}
+
+		$result = $migration_wizard->apply( $surfaces );
+
+		return is_array( $result ) && empty( $result['failed'] ) &&
+			! array_diff( array_column( $surfaces, 'surface' ), $result['enabled'] ?? [] );
 	}
 
 	/**
@@ -276,7 +290,7 @@ class General extends PluginSettingsBase {
 		$already_enabled = (array) ( $scan_data['already_enabled'] ?? [] );
 
 		foreach ( (array) ( $scan_data['results'] ?? [] ) as $result ) {
-			if ( ! is_array( $result ) ) {
+			if ( ! $this->is_recaptcha_result( $result ) ) {
 				continue;
 			}
 
@@ -298,6 +312,17 @@ class General extends PluginSettingsBase {
 		}
 
 		return $surfaces;
+	}
+
+	/**
+	 * Only reCAPTCHA is included in the automatic setup offer.
+	 *
+	 * @param mixed $result Scan result.
+	 *
+	 * @return bool
+	 */
+	private function is_recaptcha_result( $result ): bool {
+		return is_array( $result ) && 'recaptcha' === ( $result['provider'] ?? '' );
 	}
 
 	/**
@@ -606,9 +631,10 @@ class General extends PluginSettingsBase {
 				),
 			],
 			'config_params'        => [
-				'label'   => __( 'Advanced Theme Editor', 'hcaptcha-for-forms-and-more' ),
-				'type'    => 'textarea',
-				'section' => self::SECTION_CUSTOM,
+				'label'         => __( 'Advanced Theme Editor', 'hcaptcha-for-forms-and-more' ),
+				'type'          => 'textarea',
+				'preserve_text' => true,
+				'section'       => self::SECTION_CUSTOM,
 			],
 			'api_host'             => [
 				'label'   => __( 'API Host', 'hcaptcha-for-forms-and-more' ),
@@ -724,7 +750,7 @@ class General extends PluginSettingsBase {
 				'options' => [
 					'on' => __( 'Use network-wide settings', 'hcaptcha-for-forms-and-more' ),
 				],
-				'helper'  => __( 'On multisite, use same settings for all sites of the network.', 'hcaptcha-for-forms-and-more' ),
+				'helper'  => __( 'Enabling this replaces the network settings with the current site settings for all tabs. Disabling it copies the network settings to the current site. Other sites keep their local settings.', 'hcaptcha-for-forms-and-more' ),
 			],
 			'statistics'           => [
 				'label'   => __( 'Statistics', 'hcaptcha-for-forms-and-more' ),
@@ -774,7 +800,7 @@ class General extends PluginSettingsBase {
 	 * Setup settings fields.
 	 */
 	public function setup_fields(): void {
-		if ( ! $this->is_options_screen() ) {
+		if ( ! $this->is_options_screen( 'options' ) ) {
 			return;
 		}
 
@@ -1034,6 +1060,12 @@ class General extends PluginSettingsBase {
 				<?php esc_html_e( 'Open', 'hcaptcha-for-forms-and-more' ); ?>
 			</button>
 			<span class="hcaptcha-theme-editor-dirty" aria-live="polite" hidden></span>
+			<span data-theme-editor-recovery role="alert" hidden>
+				<?php esc_html_e( 'Fix the theme JSON before saving.', 'hcaptcha-for-forms-and-more' ); ?>
+				<button type="button" class="button-link" data-theme-editor-restore>
+					<?php esc_html_e( 'Restore saved JSON', 'hcaptcha-for-forms-and-more' ); ?>
+				</button>
+			</span>
 		</div>
 
 		<div
@@ -1094,6 +1126,7 @@ class General extends PluginSettingsBase {
 						id="hcaptcha-theme-editor-json-tab"
 						role="tab"
 						aria-controls="hcaptcha-theme-editor-json"
+						tabindex="-1"
 						aria-selected="false"
 						data-theme-editor-tab="json">
 					<?php esc_html_e( 'JSON', 'hcaptcha-for-forms-and-more' ); ?>
@@ -1183,15 +1216,18 @@ class General extends PluginSettingsBase {
 						</div>
 					</div>
 					<div class="hcaptcha-theme-editor-preview-switch" role="tablist" aria-label="<?php esc_attr_e( 'Preview type', 'hcaptcha-for-forms-and-more' ); ?>">
-						<button type="button" class="is-active" role="tab" aria-selected="true" data-theme-preview-view="widget">
+						<button type="button" class="is-active" role="tab" aria-selected="true" data-theme-preview-view="widget"
+								id="hcaptcha-theme-widget-tab" aria-controls="hcaptcha-theme-widget">
 							<?php esc_html_e( 'Widget', 'hcaptcha-for-forms-and-more' ); ?>
 						</button>
-						<button type="button" role="tab" aria-selected="false" data-theme-preview-view="challenge">
+						<button type="button" role="tab" aria-selected="false" data-theme-preview-view="challenge"
+								id="hcaptcha-theme-challenge-tab" aria-controls="hcaptcha-theme-challenge" tabindex="-1">
 							<?php esc_html_e( 'Challenge', 'hcaptcha-for-forms-and-more' ); ?>
 						</button>
 					</div>
 					<div class="hcaptcha-theme-editor-preview-stage" data-theme-editor-preview-stage>
-						<div class="hcaptcha-theme-mock-widget" data-theme-preview-pane="widget">
+						<div class="hcaptcha-theme-mock-widget" id="hcaptcha-theme-widget" role="tabpanel"
+								aria-labelledby="hcaptcha-theme-widget-tab" tabindex="0" data-theme-preview-pane="widget">
 							<span class="hcaptcha-theme-mock-checkbox" aria-hidden="true"></span>
 							<span class="hcaptcha-theme-mock-widget-label"><?php esc_html_e( 'I am human', 'hcaptcha-for-forms-and-more' ); ?></span>
 							<span class="hcaptcha-theme-mock-brand">
@@ -1210,7 +1246,8 @@ class General extends PluginSettingsBase {
 							</span>
 						</div>
 
-						<div class="hcaptcha-theme-mock-challenge" data-theme-preview-pane="challenge" hidden>
+						<div class="hcaptcha-theme-mock-challenge" id="hcaptcha-theme-challenge" role="tabpanel"
+								aria-labelledby="hcaptcha-theme-challenge-tab" tabindex="0" data-theme-preview-pane="challenge" hidden>
 							<div class="hcaptcha-theme-mock-prompt">
 								<span><?php esc_html_e( 'Please click on the object that does not belong', 'hcaptcha-for-forms-and-more' ); ?></span>
 							</div>
@@ -1435,6 +1472,35 @@ class General extends PluginSettingsBase {
 		}
 
 		return $value;
+	}
+
+	/**
+	 * Remove markup from incoming theme JSON without HTML-encoding URLs and labels.
+	 *
+	 * @param mixed $settings Incoming settings.
+	 *
+	 * @return array
+	 */
+	public function sanitize_option_callback( $settings ): array {
+		$settings = parent::sanitize_option_callback( $settings );
+		$json     = $settings['config_params'] ?? '';
+
+		if ( ! is_string( $json ) || false === strpos( $json, '<' ) ) {
+			return $settings;
+		}
+
+		// Strip markup from values individually so a tag cannot consume JSON delimiters.
+		$params = json_decode( $json );
+		$params = map_deep(
+			$params,
+			static function ( $value ) {
+				return is_string( $value ) && false !== strpos( $value, '<' ) ? wp_strip_all_tags( $value ) : $value;
+			}
+		);
+
+		$settings['config_params'] = null === $params ? '' : (string) wp_json_encode( $params, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+
+		return $settings;
 	}
 
 	/**

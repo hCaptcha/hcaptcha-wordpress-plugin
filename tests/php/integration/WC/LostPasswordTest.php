@@ -84,72 +84,57 @@ class LostPasswordTest extends WooCommerceTestCase {
 	}
 
 	/**
-	 * Native WooCommerce recovery passes its resolved account to policy.
+	 * The email policy does not stop the owner of an account with a disposable address.
 	 *
-	 * @param bool $blocked Whether the native stored address is disposable.
+	 * @param string $field User field to submit.
 	 *
 	 * @return void
-	 * @dataProvider dp_email_policy
+	 * @dataProvider dp_test_recovery_without_email_policy
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
-	public function test_native_recovery_email_policy( bool $blocked ): void {
-		$email = $blocked ? 'recipient@blocked.test' : 'recipient@allowed.test';
-		$user  = get_userdata( $this->factory()->user->create( [ 'user_email' => $email ] ) );
+	public function test_recovery_without_email_policy( string $field ): void {
+		$user = get_userdata( $this->factory()->user->create( [ 'user_email' => 'recipient@blocked.test' ] ) );
 		$this->prepare_verify_post( 'hcaptcha_wc_lost_password_nonce', 'hcaptcha_wc_lost_password' );
 		$this->prepare_widget_id();
 		hcaptcha()->settings()->set( 'disposable_email', [ 'on' ] );
 		$_POST['wc_reset_password'] = 'true';
-		$_POST['user_login']        = $user->user_login;
-		$_POST['email']             = 'forged@allowed.test';
-		$checked                    = [];
-		add_filter(
-			'hcap_is_disposable_email',
-			static function ( $disposable, string $address ) use ( &$checked ): bool {
-				$checked[] = $address;
-
-				return 'recipient@blocked.test' === $address;
-			},
-			10,
-			2
-		);
+		$_POST['user_login']        = $user->$field;
+		$_POST['email']             = $user->user_email;
+		add_filter( 'hcap_is_disposable_email', '__return_true' );
 		add_filter( 'pre_wp_mail', '__return_true' );
-		$native_recipient = null;
-		$disable_email    = static function ( $enabled, $email_object, $notification ) use ( &$native_recipient ): bool {
-			$native_recipient = $notification->get_recipient();
 
-			// Keep native reset-key generation and recipient selection, without rendering email in the unconfigured test database.
-			return false;
-		};
-		add_filter( 'woocommerce_email_enabled_customer_reset_password', $disable_email, 10, 3 );
+		// Keep native reset-key generation, without rendering email in the unconfigured test database.
+		add_filter( 'woocommerce_email_enabled_customer_reset_password', '__return_false' );
+
+		$notified = '';
+
+		add_action(
+			'woocommerce_reset_password_notification',
+			static function ( $user_login ) use ( &$notified ): void {
+				$notified = $user_login;
+			}
+		);
 		wc_clear_notices();
 		new LostPassword();
 
 		try {
-			self::assertSame( ! $blocked, WC_Shortcode_My_Account::retrieve_password() );
-			self::assertSame( [ $email ], $checked );
-			self::assertSame( $blocked ? null : $email, $native_recipient );
-
-			if ( $blocked ) {
-				self::assertSame( 'Please use a permanent email address.', wc_get_notices( 'error' )[0]['notice'] );
-				self::assertSame( '', get_userdata( $user->ID )->user_activation_key );
-			} else {
-				self::assertNotSame( '', get_userdata( $user->ID )->user_activation_key );
-			}
+			self::assertTrue( WC_Shortcode_My_Account::retrieve_password() );
+			self::assertSame( $user->user_login, $notified );
+			self::assertNotSame( '', get_userdata( $user->ID )->user_activation_key );
 		} finally {
-			remove_filter( 'woocommerce_email_enabled_customer_reset_password', $disable_email );
 			wc_clear_notices();
 		}
 	}
 
 	/**
-	 * Native recipient policy outcomes.
+	 * Data provider for test_recovery_without_email_policy().
 	 *
 	 * @return array
 	 */
-	public function dp_email_policy(): array {
+	public function dp_test_recovery_without_email_policy(): array {
 		return [
-			'blocked recipient' => [ true ],
-			'allowed recipient' => [ false ],
+			'by username' => [ 'user_login' ],
+			'by email'    => [ 'user_email' ],
 		];
 	}
 

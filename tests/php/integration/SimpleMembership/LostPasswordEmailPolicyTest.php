@@ -33,16 +33,15 @@ class LostPasswordEmailPolicyTest extends HCaptchaWPTestCase {
 	}
 
 	/**
-	 * Reject only the authoritative native address when disposable.
+	 * The email policy does not stop the owner of an account with a disposable address.
 	 *
-	 * @dataProvider dp_test_native_email_policy
+	 * @dataProvider dp_test_recovery_without_email_policy
 	 *
-	 * @param string $email   Native address.
-	 * @param bool   $blocked Whether disposal policy rejects it.
+	 * @param string $email Address of the account.
 	 */
-	public function test_native_email_policy( string $email, bool $blocked ): void {
+	public function test_recovery_without_email_policy( string $email ): void {
 		$_POST['swpm_reset_email'] = $email;
-		$_POST['email']            = 'safe@example.com';
+		$_POST['email']            = $email;
 		$this->prepare_verify_post( 'hcaptcha_simple_membership_register_nonce', 'hcaptcha_simple_membership_register' );
 		hcaptcha()->settings()->set( 'disposable_email', [ 'on' ] );
 		hcaptcha()->settings()->set( 'simple_membership_status', [ 'lost_pass' ] );
@@ -55,21 +54,19 @@ class LostPasswordEmailPolicyTest extends HCaptchaWPTestCase {
 			]
 		);
 
-		$result = ( new LostPassword() )->verify();
-
-		self::assertSame( $blocked ? hcap_get_error_messages()['disposable-email'] : '', $result );
+		self::assertSame( '', ( new LostPassword() )->verify() );
 	}
 
 	/**
-	 * Native address controls.
+	 * Data provider for test_recovery_without_email_policy().
 	 *
 	 * @return array
 	 */
-	public function dp_test_native_email_policy(): array {
+	public function dp_test_recovery_without_email_policy(): array {
 		return [
-			'disposable email' => [ 'user@disposable.example', true ],
-			'permanent email'  => [ 'safe@example.com', false ],
-			'email-free data'  => [ '', false ],
+			'disposable email' => [ 'user@disposable.example' ],
+			'permanent email'  => [ 'safe@example.com' ],
+			'email-free data'  => [ '' ],
 		];
 	}
 }

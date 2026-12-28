@@ -37,6 +37,14 @@ class EntryData {
 	public static function registration(): array {
 		$data = self::post_fields( [ 'first_name', 'last_name', 'user_login', 'email' ] );
 
+		// Tutor reads the merged request through input_old() and applies its text sanitizer.
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing -- Protected by the registration verifier.
+		$request = self::native_fields( $_REQUEST + $_POST );
+		$email   = sanitize_text_field( wp_unslash( $request['email'] ?? '' ) );
+		if ( '' !== $email ) {
+			$data['email'] = $email;
+		}
+
 		return self::add_name( $data, 'first_name', 'last_name' );
 	}
 
@@ -55,12 +63,14 @@ class EntryData {
 	 * @return array
 	 */
 	public static function checkout(): array {
-		$data = self::post_fields( [ 'billing_first_name', 'billing_last_name', 'billing_email' ] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Protected by the checkout verifier.
+		$input  = self::native_fields( $_POST );
+		$fields = [ 'billing_first_name', 'billing_last_name', 'billing_email' ];
+		$data   = FormEntryData::from_array( wp_unslash( $input ), array_combine( $fields, $fields ) );
 		unset( $data['email'] );
 
 		// Tutor updates only supplied fields and retains the current customer's other billing values.
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing
-		$email_supplied = array_key_exists( 'billing_email', $_POST );
+		$email_supplied = array_key_exists( 'billing_email', $input );
 
 		if ( class_exists( BillingModel::class ) && ! $email_supplied && get_current_user_id() ) {
 			$billing = ( new BillingModel() )->get_info( get_current_user_id() );
@@ -111,5 +121,21 @@ class EntryData {
 		}
 
 		return $data;
+	}
+
+	/**
+	 * Match Tutor Input::sanitize_array() key handling and overwrite order.
+	 *
+	 * @param array $input Original slashed values.
+	 *
+	 * @return array
+	 */
+	private static function native_fields( array $input ): array {
+		$fields = [];
+		foreach ( $input as $key => $value ) {
+			$fields[ is_array( $value ) ? $key : sanitize_text_field( $key ) ] = $value;
+		}
+
+		return $fields;
 	}
 }

@@ -16,8 +16,10 @@ use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Settings\General;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use HCaptcha\WPForms\Form;
+use HCaptcha\WPForms\Upload;
 use Mockery;
 use ReflectionException;
+use Symfony\Component\DomCrawler\Crawler;
 use tad\FunctionMocker\FunctionMocker;
 use WPForms_Field_Email;
 
@@ -88,6 +90,8 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		hcaptcha()->init_hooks();
 
 		$subject = new Form();
+
+		self::assertSame( $mode_auto || $mode_embed ? 0 : false, has_action( 'wpforms_process_before', [ $subject, 'defer_richtext_cleanup' ] ) );
 
 		if ( ! $mode_auto && ! $mode_embed ) {
 			self::assertFalse(
@@ -523,6 +527,143 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * Test that the WordPress uploader gets an error in its own format.
+	 *
+	 * The entry screen has no widget, so users who can edit entries upload without a proof.
+	 *
+	 * @param string $role    User role.
+	 * @param bool   $blocked Whether the upload is refused.
+	 *
+	 * @return void
+	 * @dataProvider dp_test_verify_richtext_upload
+	 */
+	public function test_verify_richtext_upload( string $role, bool $blocked ): void {
+		wp_set_current_user( self::factory()->user->create( [ 'role' => $role ] ) );
+
+		$form_id = wp_insert_post(
+			[
+				'post_type'    => 'wpforms',
+				'post_status'  => 'publish',
+				'post_content' => '{"fields":[]}',
+			]
+		);
+
+		update_option( 'hcaptcha_settings', [ 'wpforms_status' => [ 'form' ] ] );
+		hcaptcha()->init_hooks();
+
+		// WPForms needs this object to read a form.
+		wpforms()->register(
+			[
+				'name' => 'Access\Capabilities',
+				'id'   => 'access',
+			]
+		);
+		wpforms()->objects();
+
+		new Form();
+
+		$_FILES['async-upload'] = [ 'name' => 'image.png' ];
+
+		$_POST['action']   = 'upload-attachment';
+		$_POST['post_id']  = "wpforms-$form_id-field_7";
+		$_POST['_wpnonce'] = wp_create_nonce( 'media-form' );
+
+		$this->prepare_verify_post( 'hcaptcha_wpforms_nonce', 'hcaptcha_wpforms', false );
+		$this->prepare_widget_id( $form_id );
+
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter(
+			'wp_die_ajax_handler',
+			static function () {
+				return static function () {};
+			}
+		);
+
+		ob_start();
+		apply_filters( 'secure_auth_redirect', false );
+		$response = json_decode( ob_get_clean(), true );
+
+		unset( $_FILES['async-upload'] );
+
+		$expected = $blocked
+			? [
+				'success' => false,
+				'data'    => [ 'message' => 'The hCaptcha is invalid.' ],
+			]
+			: null;
+
+		self::assertSame( $expected, $response );
+	}
+
+	/**
+	 * WPForms deletes uploaded images in a day, unless the entry with them is submitted. An entry can be saved as spam too.
+	 *
+	 * @param string $action Action that WPForms fires after saving.
+	 *
+	 * @return void
+	 * @dataProvider dp_test_defer_richtext_cleanup
+	 */
+	public function test_defer_richtext_cleanup( string $action ): void {
+		$entry     = [ 'fields' => [ 7 => '<img src="image.png" class="wp-image-15">' ] ];
+		$form_data = [
+			'id'     => 5,
+			'fields' => [
+				7 => [
+					'id'   => 7,
+					'type' => 'richtext',
+				],
+			],
+		];
+		$kept      = [];
+		$field     = Mockery::mock( '\WPForms\Pro\Forms\Fields\Richtext\Field' );
+
+		$field->shouldReceive( 'process_submitted_images' )->andReturnUsing(
+			static function ( ...$args ) use ( &$kept ) {
+				$kept[] = $args;
+			}
+		);
+
+		add_action( 'wpforms_process_before', [ $field, 'process_submitted_images' ], 10, 2 );
+		update_option( 'hcaptcha_settings', [ 'wpforms_status' => [ 'form' ] ] );
+		hcaptcha()->init_hooks();
+
+		new Form();
+
+		do_action( 'wpforms_process_before', $entry, $form_data );
+
+		// The entry has not been verified yet.
+		self::assertSame( [], $kept );
+
+		do_action( $action, [], $entry, $form_data, 21, 0 );
+
+		self::assertSame( [ [ $entry, $form_data ] ], $kept );
+	}
+
+	/**
+	 * Data provider for test_defer_richtext_cleanup().
+	 *
+	 * @return array
+	 */
+	public static function dp_test_defer_richtext_cleanup(): array {
+		return [
+			'saved, including spam'           => [ 'wpforms_process_entry_saved' ],
+			'completed, before WPForms 1.7.7' => [ 'wpforms_process_complete' ],
+		];
+	}
+
+	/**
+	 * Data provider for test_verify_richtext_upload().
+	 *
+	 * @return array
+	 */
+	public static function dp_test_verify_richtext_upload(): array {
+		return [
+			'visitor' => [ 'subscriber', true ],
+			'staff'   => [ 'administrator', false ],
+		];
+	}
+
+	/**
 	 * Test print_inline_styles().
 	 *
 	 * @return void
@@ -588,11 +729,12 @@ CSS;
 	 */
 	public function test_wpforms_settings_fields(): void {
 		$fields = [
-			'hcaptcha-heading'    => '<div>Some hCaptcha heading</div>',
-			'hcaptcha-site-key'   => '<div><span class="wpforms-setting-field"><input type="text"></span></div>',
-			'hcaptcha-secret-key' => '<div><span class="wpforms-setting-field"><input type="text"></span></div>',
-			'hcaptcha-fail-msg'   => '<div><span class="wpforms-setting-field"><input type="text"></span></div>',
-			'captcha-preview'     => '<div><div class="wpforms-captcha wpforms-captcha-hcaptcha" data-sitekey="some key" data-theme=""></div></div>',
+			'hcaptcha-heading'     => '<div>Some hCaptcha heading</div>',
+			'hcaptcha-site-key'    => '<div><span class="wpforms-setting-field"><input type="text"></span></div>',
+			'hcaptcha-secret-key'  => '<div><span class="wpforms-setting-field"><input type="text"></span></div>',
+			'hcaptcha-fail-msg'    => '<div><span class="wpforms-setting-field"><input type="text"></span></div>',
+			'recaptcha-noconflict' => '<input type="checkbox" checked>',
+			'captcha-preview'      => '<div><div class="wpforms-captcha wpforms-captcha-hcaptcha" data-sitekey="some key" data-theme=""></div></div>',
 		];
 
 		$general_page_url = esc_url( admin_url( 'options-general.php?page=hcaptcha&tab=general' ) );
@@ -619,12 +761,13 @@ CSS;
 
 		$hcap_form = $this->get_hcap_form();
 		$expected  = [
-			'hcaptcha-heading'    =>
+			'hcaptcha-heading'     =>
 				'<div>Some hCaptcha heading</div>' . $notice_content,
-			'hcaptcha-site-key'   => '<div><span style="opacity: 0.4;" class="wpforms-setting-field"><input disabled type="text"></span></div>',
-			'hcaptcha-secret-key' => '<div><span style="opacity: 0.4;" class="wpforms-setting-field"><input disabled type="text"></span></div>',
-			'hcaptcha-fail-msg'   => '<div><span style="opacity: 0.4;" class="wpforms-setting-field"><input disabled type="text"></span></div>',
-			'captcha-preview'     => '<div>' . $hcap_form . '</div>',
+			'hcaptcha-site-key'    => '<div><span style="opacity: 0.4;" class="wpforms-setting-field"><input readonly type="text"></span></div>',
+			'hcaptcha-secret-key'  => '<div><span style="opacity: 0.4;" class="wpforms-setting-field"><input disabled type="text"></span></div>',
+			'hcaptcha-fail-msg'    => $fields['hcaptcha-fail-msg'],
+			'recaptcha-noconflict' => $fields['recaptcha-noconflict'],
+			'captcha-preview'      => '<div>' . $hcap_form . '</div>',
 		];
 
 		$subject = new Form();
@@ -634,6 +777,31 @@ CSS;
 		$expected = str_replace( [ '&#038;', '&#38;' ], '&amp;', $expected );
 		$actual   = str_replace( [ '&#038;', '&#38;' ], '&amp;', $actual );
 		self::assertSame( $expected, $actual );
+	}
+
+	/**
+	 * Test that the locked WPForms site key is submitted when saving CAPTCHA settings.
+	 *
+	 * @return void
+	 */
+	public function test_wpforms_settings_submit_site_key(): void {
+		require_once WP_PLUGIN_DIR . '/' . dirname( static::$plugin ) . '/includes/admin/settings-api.php';
+
+		$settings = [ 'hcaptcha-site-key' => 'wpforms-public-key' ];
+		update_option( 'wpforms_settings', $settings );
+
+		$input = wpforms_settings_text_callback(
+			[
+				'id'   => 'hcaptcha-site-key',
+				'type' => 'text',
+			]
+		);
+
+		$subject = new Form();
+		$fields  = $subject->wpforms_settings_fields( [ 'hcaptcha-site-key' => $input ], 'captcha' );
+		$crawler = new Crawler( '<form method="post">' . $fields['hcaptcha-site-key'] . '</form>', admin_url() );
+
+		self::assertSame( $settings, $crawler->filterXPath( '//form' )->form()->getValues() );
 	}
 
 	/**
@@ -991,11 +1159,18 @@ CSS;
 		hcaptcha()->init_hooks();
 
 		$subject = new Form();
+		hcaptcha()->settings()->set( 'theme', 'dark' );
 
 		// The process_hcaptcha() is true.
 		ob_start();
 		$subject->wpforms_frontend_output( $form_data, $deprecated, $title, $description, $errors );
 		self::assertSame( $expected, ob_get_clean() );
+		self::assertSame( 'dark', hcaptcha()->settings()->get_theme() );
+
+		$form_data['settings']['recaptcha'] = '0';
+		ob_start();
+		$subject->wpforms_frontend_output( $form_data, $deprecated, $title, $description, $errors );
+		self::assertStringContainsString( 'data-theme="dark"', ob_get_clean() );
 	}
 
 	/**
@@ -1225,5 +1400,206 @@ CSS;
 			'disposable' => [ true ],
 			'permanent'  => [ false ],
 		];
+	}
+
+	/** Require a separate initialization per file and enforce the visitor allowance. */
+	public function test_upload_grants(): void {
+		FunctionMocker::replace( 'hcap_get_user_ip', '8.8.8.8' );
+		$key = 'hcap_wpf_' . wp_hash( hcap_get_user_ip() );
+		delete_transient( $key );
+		$id     = wp_generate_uuid4();
+		$init   = 'wpforms_upload_chunk_init';
+		$chunk  = 'wpforms_upload_chunk';
+		$finish = 'wpforms_file_chunks_uploaded';
+		$upload = Upload::class;
+		self::assertFalse( $upload::allow( 3, 7, $id, $chunk, 8 ) );
+		self::assertFalse( $upload::allow( 3, 7, $id, $finish, 0 ) );
+		self::assertTrue( $upload::allow( 3, 7, $id, $init, 8 ) );
+		self::assertFalse( $upload::allow( 3, 7, $id, $init, 8 ) );
+		self::assertFalse( $upload::allow( 4, 7, $id, $chunk, 8 ) );
+		self::assertFalse( $upload::allow( 3, 7, $id, $chunk, 9 ) );
+		self::assertTrue( $upload::allow( 3, 7, $id, $chunk, 8 ) );
+		self::assertTrue( $upload::allow( 3, 7, $id, $finish, 0 ) );
+
+		// WPForms repeats the completion when it gets no answer, but does not add to the file.
+		self::assertTrue( $upload::allow( 3, 7, $id, $finish, 0 ) );
+		self::assertFalse( $upload::allow( 3, 7, $id, $chunk, 8 ) );
+		self::assertFalse( $upload::allow( 3, 7, $id, $init, 8 ) );
+		self::assertFalse( $upload::allow( 3, 7, wp_generate_uuid4(), $init, GB_IN_BYTES ) );
+		self::assertTrue( $upload::allow( 3, 7, wp_generate_uuid4(), $init, GB_IN_BYTES - 8 ) );
+		delete_transient( $key );
+	}
+
+	/**
+	 * The browser sends a chunk again after a network failure.
+	 */
+	public function test_upload_of_repeated_chunks(): void {
+		FunctionMocker::replace( 'hcap_get_user_ip', '8.8.8.8' );
+
+		$file = wp_generate_uuid4();
+
+		self::assertTrue( Upload::allow( 3, 7, $file, 'wpforms_upload_chunk_init', 20 ) );
+
+		foreach ( [ 0, 0, 0, 8, 8, 16 ] as $offset ) {
+			self::assertTrue( Upload::allow( 3, 7, $file, 'wpforms_upload_chunk', 16 === $offset ? 4 : 8, $offset ) );
+		}
+
+		// Chunks at other offsets would take more space than declared.
+		self::assertFalse( Upload::allow( 3, 7, $file, 'wpforms_upload_chunk', 8, 4 ) );
+		self::assertTrue( Upload::allow( 3, 7, $file, 'wpforms_file_chunks_uploaded', 0 ) );
+	}
+
+	/**
+	 * A long queue of files can be sent much later than the files are added. Old files do not count in the allowance.
+	 */
+	public function test_long_upload(): void {
+		FunctionMocker::replace( 'hcap_get_user_ip', '8.8.8.8' );
+
+		$key  = 'hcap_wpf_' . wp_hash( '8.8.8.8' );
+		$file = wp_generate_uuid4();
+		$init = 'wpforms_upload_chunk_init';
+
+		self::assertTrue( Upload::allow( 3, 7, $file, $init, GB_IN_BYTES ) );
+		self::assertFalse( Upload::allow( 3, 7, wp_generate_uuid4(), $init, 1 ) );
+
+		$this->move_uploads_to_past( $key, 20 * MINUTE_IN_SECONDS );
+
+		self::assertTrue( Upload::allow( 3, 7, wp_generate_uuid4(), $init, 1 ) );
+		self::assertTrue( Upload::allow( 3, 7, $file, 'wpforms_upload_chunk', 8 ) );
+
+		$this->move_uploads_to_past( $key, 4 * HOUR_IN_SECONDS );
+
+		self::assertFalse( Upload::allow( 3, 7, $file, 'wpforms_upload_chunk', 8, 8 ) );
+	}
+
+	/**
+	 * The allowance is never smaller than several visitors with the same address need for the field.
+	 */
+	public function test_upload_limits(): void {
+		FunctionMocker::replace( 'hcap_get_user_ip', '8.8.8.8' );
+
+		add_filter(
+			'upload_size_limit',
+			static function () {
+				return 64 * MB_IN_BYTES;
+			}
+		);
+
+		$limits   = [];
+		$settings = [
+			'max_file_number' => '50',
+			'max_size'        => '10MB',
+		];
+
+		// Only two files may be started when the filter says so.
+		add_filter(
+			'hcap_wpforms_upload_limits',
+			static function ( $defaults, $form, $field ) use ( &$limits ) {
+				$limits[ "$form:$field" ] = $defaults;
+
+				return 5 === $form ? [ 'files' => 2 ] : $defaults;
+			},
+			10,
+			3
+		);
+
+		self::assertTrue( Upload::allow( 3, 7, wp_generate_uuid4(), 'wpforms_upload_chunk_init', 1 ) );
+		self::assertTrue( Upload::allow( 4, 7, wp_generate_uuid4(), 'wpforms_upload_chunk_init', 1, 0, $settings ) );
+		self::assertFalse( Upload::allow( 5, 7, wp_generate_uuid4(), 'wpforms_upload_chunk_init', 1 ) );
+		self::assertEquals(
+			[
+				'3:7' => [
+					'files' => 100,
+					'size'  => GB_IN_BYTES,
+				],
+				'4:7' => [
+					'files' => 150,
+					'size'  => 1500 * MB_IN_BYTES,
+				],
+				'5:7' => [
+					'files' => 100,
+					'size'  => GB_IN_BYTES,
+				],
+			],
+			$limits
+		);
+	}
+
+	/**
+	 * Test an upload with different answers of the database to the request of a lock.
+	 *
+	 * @param string $answer  SQL query giving the answer.
+	 * @param bool   $allowed Whether the upload is allowed.
+	 *
+	 * @dataProvider dp_test_upload_lock
+	 */
+	public function test_upload_lock( string $answer, bool $allowed ): void {
+		FunctionMocker::replace( 'hcap_get_user_ip', '8.8.8.8' );
+
+		add_filter(
+			'query',
+			static function ( $query ) use ( $answer ) {
+				return false === strpos( $query, 'GET_LOCK' ) ? $query : $answer;
+			}
+		);
+
+		self::assertSame( $allowed, Upload::allow( 3, 7, wp_generate_uuid4(), 'wpforms_upload_chunk_init', 1 ) );
+	}
+
+	/**
+	 * Data provider for test_upload_lock().
+	 *
+	 * @return array
+	 */
+	public static function dp_test_upload_lock(): array {
+		return [
+			'acquired'                  => [ 'SELECT 1', true ],
+			'taken by another request'  => [ 'SELECT 0', false ],
+			'error'                     => [ 'SELECT NULL', true ],
+			'SQLite, without the locks' => [ "SELECT '1=1'", true ],
+		];
+	}
+
+	/**
+	 * Make all uploads of a visitor older.
+	 *
+	 * @param string $key     Transient name.
+	 * @param int    $seconds Seconds.
+	 */
+	private function move_uploads_to_past( string $key, int $seconds ): void {
+		$files = get_transient( $key );
+
+		foreach ( $files as &$file ) {
+			$file['created'] -= $seconds;
+			$file['expires'] -= $seconds;
+		}
+
+		unset( $file );
+		set_transient( $key, $files, HOUR_IN_SECONDS );
+	}
+
+	/** Abandoned reservations follow a signed anonymous session when the public IP is unknown. */
+	public function test_upload_sessions_without_ip(): void {
+		wp_set_current_user( 0 );
+		FunctionMocker::replace( 'hcap_get_user_ip', false );
+		FunctionMocker::replace( 'setcookie', true );
+		$name   = 'hcap_wpf_session_' . get_current_blog_id();
+		$upload = Upload::class;
+		$init   = 'wpforms_upload_chunk_init';
+		$chunk  = 'wpforms_upload_chunk';
+		$file   = wp_generate_uuid4();
+
+		unset( $_COOKIE[ $name ] );
+		self::assertTrue( $upload::allow( 3, 7, $file, $init, GB_IN_BYTES ) );
+		$first = sanitize_text_field( wp_unslash( $_COOKIE[ $name ] ?? '' ) );
+		self::assertFalse( $upload::allow( 3, 7, wp_generate_uuid4(), $init, 1 ) );
+		unset( $_COOKIE[ $name ] );
+		self::assertTrue( $upload::allow( 3, 7, wp_generate_uuid4(), $init, 1 ) );
+		self::assertFalse( $upload::allow( 3, 7, $file, $chunk, 1 ) );
+		$_COOKIE[ $name ] = $first . 'x';
+		self::assertFalse( $upload::allow( 3, 7, $file, $chunk, 1 ) );
+		$_COOKIE[ $name ] = $first;
+		self::assertTrue( $upload::allow( 3, 7, $file, $chunk, 1 ) );
+		unset( $_COOKIE[ $name ] );
 	}
 }

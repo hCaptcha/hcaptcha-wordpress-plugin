@@ -82,7 +82,7 @@
 	align-self: center;
 }
 
-#hcaptcha-navigation a {
+#hcaptcha-navigation button {
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -98,22 +98,22 @@
 	box-sizing: border-box;
 }
 
-#hcaptcha-navigation a.disabled {
+#hcaptcha-navigation button.disabled {
 	color: #a7aaad;
 	border-color: #dcdcde;
 	background: #f6f7f7;
 	cursor: default;
 }
 
-#hcaptcha-navigation a.prev::after,
-#hcaptcha-navigation a.next::after {
+#hcaptcha-navigation button.prev::after,
+#hcaptcha-navigation button.next::after {
 	font-size: 12px;
 }
 
-#hcaptcha-navigation a.prev::after {
+#hcaptcha-navigation button.prev::after {
 	content: '<'
 }
 
-#hcaptcha-navigation a.next::after {
+#hcaptcha-navigation button.next::after {
 	content: '>';
 }

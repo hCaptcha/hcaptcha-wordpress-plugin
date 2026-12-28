@@ -769,6 +769,65 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * A LearnDash registration of an older version must not lock the WordPress login.
+	 *
+	 * @noinspection PhpArrayWriteIsNotUsedInspection
+	 */
+	public function test_legacy_learn_dash_registration_does_not_lock_login(): void {
+		$path  = '/wp-login.php';
+		$forms = $this->get_test_registered_forms();
+		$form  = $forms[ array_key_first( $forms ) ][0];
+
+		$form['trusted']    = true;
+		$form['args']['id'] = [
+			'source'  => [ 'sfwd-lms/sfwd_lms.php' ],
+			'form_id' => 'lost_password',
+		];
+		update_option( 'hcaptcha_auto_verify_form_' . hash( 'sha256', $path ), [ $form ], false );
+
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_SERVER['REQUEST_URI']    = $path;
+		$_POST                     = [
+			'log' => 'admin',
+			'pwd' => 'password',
+		];
+
+		$subject = new AutoVerify();
+		$method  = $this->set_method_accessibility( $subject, 'get_registered_form_for_request' );
+
+		self::assertNull( $method->invoke( $subject ) );
+
+		// Other trusted registrations keep their protection.
+		$form['args']['id']['form_id'] = 'other';
+		update_option( 'hcaptcha_auto_verify_form_' . hash( 'sha256', $path ), [ $form ], false );
+
+		self::assertSame( [], $method->invoke( $subject ) );
+	}
+
+	/**
+	 * Query variants must share one registration and leave stable options untouched.
+	 */
+	public function test_non_post_registration_ignores_query_variants(): void {
+		$subject = new AutoVerify();
+		$subject->init();
+		$path   = '/empty-search';
+		$option = 'hcaptcha_auto_verify_form_' . hash( 'sha256', $path );
+		foreach ( [ 'first', 'second', 'third' ] as $variant ) {
+			$_SERVER['REQUEST_URI'] = $path . '/?s=no-results&variant=' . $variant;
+			apply_filters( 'the_content', $this->get_test_content() );
+			$rows = $this->get_registered_action_forms( $path );
+			self::assertSame( [ $path ], wp_list_pluck( $rows, 'source' ) );
+		}
+		self::assertSame( 0, did_action( 'update_option_' . $option ) );
+
+		$old            = $rows[0];
+		$old['source'] .= '/?old=1';
+		update_option( $option, [ $old, $rows[0] ], false );
+		apply_filters( 'the_content', $this->get_test_content() );
+		self::assertSame( $rows, $this->get_registered_action_forms( $path ) );
+	}
+
+	/**
 	 * Rendering several forms persists them without creating a transient.
 	 */
 	public function test_content_filter_does_not_write_transient(): void {
@@ -1113,7 +1172,7 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 
 		$updated = $this->get_registered_action_forms( $path );
 		self::assertCount( 1, $updated );
-		self::assertSame( $request_uri, $updated[0]['source'] );
+		self::assertSame( $path, $updated[0]['source'] );
 		self::assertFalse( get_transient( AutoVerify::TRANSIENT ) );
 
 		$regular_form = '<form method="post" class="h-captcha">' .
@@ -1298,7 +1357,8 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 		$form = $this->get_registered_action_forms( '/default-auto-form' )[0];
 
 		self::assertSame( [ AutoVerify::class ], $form['args']['id']['source'] );
-		self::assertFalse( hcaptcha()->settings()->is_on( 'set_min_submit_time' ) );
+		self::assertFalse( HCaptcha::allow_honeypot_and_fst( $form['args']['id'] ) );
+		self::assertTrue( hcaptcha()->settings()->is_on( 'set_min_submit_time' ) );
 		self::assertSame( [ 'on' ], get_option( 'hcaptcha_settings' )['set_min_submit_time'] );
 
 		// Reload persisted settings as a new submission request would.
@@ -1764,9 +1824,295 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 						],
 						'args'      => $args,
 						'widget_id' => $this->get_test_widget_id(),
-						'source'    => $source,
+						'source'    => untrailingslashit( $request_uri ),
 					],
 				],
+		];
+	}
+
+	/** Unknown widget paths cannot grow storage or displace previously protected forms. */
+	public function test_widget_path_budget(): void {
+		global $wp_query;
+
+		$subject = new AutoVerify();
+		$subject->init();
+		$content                = $this->get_test_content();
+		$_SERVER['REQUEST_URI'] = '/known-search';
+		apply_filters( 'the_content', $content );
+		self::assertCount( 1, $this->get_registered_action_forms( '/known-search' ) );
+
+		$old                    = $wp_query->is_404;
+		$wp_query->is_404       = true;
+		$_SERVER['REQUEST_URI'] = '/missing-search';
+		apply_filters( 'the_content', $content );
+		$wp_query->is_404 = $old;
+		self::assertEmpty( $this->get_registered_action_forms( '/missing-search' ) );
+
+		update_option( 'hcaptcha_auto_verify_form_paths', array_fill( 0, 256, true ), false );
+		$_SERVER['REQUEST_URI'] = '/new-search';
+		apply_filters( 'the_content', $content );
+		self::assertEmpty( $this->get_registered_action_forms( '/new-search' ) );
+		self::assertCount( 1, $this->get_registered_action_forms( '/known-search' ) );
+	}
+
+	/**
+	 * Test a form on a page without a post with different answers of the database to the request of a lock.
+	 *
+	 * @param string $answer     SQL query giving the answer.
+	 * @param int    $registered Number of registered forms.
+	 *
+	 * @dataProvider dp_test_widget_path_lock
+	 */
+	public function test_widget_path_lock( string $answer, int $registered ): void {
+		add_filter(
+			'query',
+			static function ( $query ) use ( $answer ) {
+				return false === strpos( $query, 'GET_LOCK' ) ? $query : $answer;
+			}
+		);
+
+		$subject = new AutoVerify();
+		$subject->init();
+
+		$_SERVER['REQUEST_URI'] = '/known-search';
+		apply_filters( 'the_content', $this->get_test_content() );
+
+		self::assertCount( $registered, $this->get_registered_action_forms( '/known-search' ) );
+	}
+
+	/**
+	 * Data provider for test_widget_path_lock().
+	 *
+	 * @return array
+	 */
+	public static function dp_test_widget_path_lock(): array {
+		return [
+			'acquired'                  => [ 'SELECT 1', 1 ],
+			'taken by another request'  => [ 'SELECT 0', 0 ],
+			'error'                     => [ 'SELECT NULL', 1 ],
+			'SQLite, without the locks' => [ "SELECT '1=1'", 1 ],
+		];
+	}
+
+	/**
+	 * A form in a widget on a list of posts is verified, wherever it is sent.
+	 *
+	 * @param string $request_uri Address that the form is sent to.
+	 * @param string $widget_id   Submitted widget ID, empty for the ID of the form.
+	 * @param string $response    Submitted hCaptcha response.
+	 * @param string $expected    Expected error message.
+	 *
+	 * @dataProvider dp_test_widget_on_list_of_posts
+	 */
+	public function test_widget_on_list_of_posts( string $request_uri, string $widget_id, string $response, string $expected ): void {
+		$category = self::factory()->category->create( [ 'slug' => 'some-category' ] );
+
+		self::factory()->post->create_many( 2, [ 'post_category' => [ $category ] ] );
+		wp_set_current_user( self::factory()->user->create() );
+		$this->go_to( get_category_link( $category ) );
+
+		$subject = new AutoVerify();
+
+		$subject->init();
+
+		$form = apply_filters(
+			'widget_block_content',
+			'<form method="post"><input type="text" name="email">[hcaptcha auto="true" name="some_name" action="some_action"]</form>',
+			[],
+			Mockery::mock( 'WP_Widget_Block' )
+		);
+
+		self::assertSame( 1, preg_match( '/name="hcaptcha-widget-id"\s+value="(.+?)"/', $form, $matches ) );
+
+		if ( $response ) {
+			$this->prepare_verify_request( $response );
+		}
+
+		$_SERVER['REQUEST_METHOD']   = 'POST';
+		$_SERVER['REQUEST_URI']      = $request_uri;
+		$_POST['email']              = 'visitor@test.test';
+		$_POST['hcaptcha-widget-id'] = $widget_id ?: $matches[1];
+
+		$post    = $_POST; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$message = '';
+
+		add_filter(
+			'wp_die_handler',
+			static function () use ( &$message ) {
+				return static function ( $error ) use ( &$message ) {
+					$message = $error;
+				};
+			}
+		);
+
+		$subject->verify();
+
+		self::assertSame( $expected, $message );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		self::assertSame( $expected ? [] : $post, $_POST );
+	}
+
+	/**
+	 * Data provider for test_widget_on_list_of_posts().
+	 *
+	 * @return array
+	 */
+	public function dp_test_widget_on_list_of_posts(): array {
+		$empty = 'Please complete the hCaptcha.';
+		$other = HCaptcha::widget_id_value( [ 'source' => [ 'some/plugin.php' ] ] );
+
+		return [
+			'the same list'            => [ '/category/some-category/', '', '', $empty ],
+			'search results'           => [ '/?s=text', '', '', $empty ],
+			'404 page'                 => [ '/missing/page/', '', '', $empty ],
+			'solved'                   => [ '/category/some-category/', '', 'some response', '' ],
+			'widget of another plugin' => [ '/category/some-category/', $other, '', '' ],
+			'forged widget'            => [ '/category/some-category/', 'some-id', '', '' ],
+		];
+	}
+
+	/** Only the configured front page may claim the plain home action. */
+	public function test_static_front_page_registration(): void {
+		$content = $this->get_test_content();
+		$page    = self::factory()->post->create(
+			[
+				'post_type'    => 'page',
+				'post_content' => $content,
+			]
+		);
+		update_option( 'show_on_front', 'page' );
+		update_option( 'page_on_front', $page );
+		$this->go_to( home_url( '/' ) );
+		$subject = new AutoVerify();
+		$subject->init();
+		apply_filters( 'the_content', $content );
+		self::assertCount( 1, $this->get_registered_action_forms( '/' ) );
+
+		$owns = $this->set_method_accessibility( $subject, 'owns_action' );
+		self::assertFalse( $owns->invoke( $subject, 'post:' . $page, '/wp-login.php' ) );
+		self::assertFalse( $owns->invoke( $subject, 'post:' . self::factory()->post->create(), '/' ) );
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_POST                     = [ 'test_input' => 'value' ];
+		$status                    = 0;
+		add_filter(
+			'wp_die_handler',
+			static function () use ( &$status ) {
+				return static function ( $message, $title, $args ) use ( &$status ) {
+					$status = $args['response'];
+				};
+			}
+		);
+		$subject->verify();
+		self::assertSame( 403, $status );
+
+		update_option( 'show_on_front', 'posts' );
+		self::assertFalse( $owns->invoke( $subject, 'post:' . $page, '/' ) );
+	}
+
+	/**
+	 * A form on the static front page must not claim requests of other handlers to the site address.
+	 *
+	 * @param string $form     Form fields.
+	 * @param string $query    Request query.
+	 * @param array  $post     Submitted data.
+	 * @param array  $files    Uploaded files.
+	 * @param string $source   Source of the submitted widget, if any.
+	 * @param int    $expected Expected response code, 0 when the request is not claimed.
+	 *
+	 * @dataProvider dp_test_static_front_page_requests
+	 * @noinspection PhpArrayWriteIsNotUsedInspection
+	 */
+	public function test_static_front_page_requests( string $form, string $query, array $post, array $files, string $source, int $expected ): void {
+		$content = '<form method="post" name="contact">' . $form . '[hcaptcha auto="true"]</form>';
+		$page    = self::factory()->post->create(
+			[
+				'post_type'    => 'page',
+				'post_content' => $content,
+			]
+		);
+
+		update_option( 'show_on_front', 'page' );
+		update_option( 'page_on_front', $page );
+		$this->go_to( home_url( '/' ) );
+
+		$subject = new AutoVerify();
+
+		$subject->init();
+		apply_filters( 'the_content', $content );
+		self::assertCount( 1, $this->get_registered_action_forms( '/' ) );
+
+		if ( $source ) {
+			$post['hcaptcha-widget-id'] = HCaptcha::widget_id_value(
+				[
+					'source'  => [ $source ],
+					'form_id' => $page,
+				]
+			);
+			$post['h-captcha-response'] = 'some response';
+		}
+
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_SERVER['REQUEST_URI']    = '/?' . $query;
+		$_POST                     = $post;
+		$_FILES                    = $files;
+		$status                    = 0;
+
+		wp_parse_str( $query, $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		add_filter(
+			'wp_die_handler',
+			static function () use ( &$status ) {
+				return static function ( $message, $title, $args ) use ( &$status ) {
+					$status = $args['response'];
+				};
+			}
+		);
+
+		$subject->verify();
+
+		$_GET   = [];
+		$_FILES = [];
+
+		self::assertSame( $expected, $status );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		self::assertSame( $expected ? [] : $post, $_POST );
+	}
+
+	/**
+	 * Data provider for test_static_front_page_requests().
+	 *
+	 * @return array
+	 */
+	public function dp_test_static_front_page_requests(): array {
+		$form     = '
+<input type="hidden" name="contact_action" value="send">
+<input type="text" name="contact[email]">
+<textarea name=\'your message\'></textarea>
+<select name=topic><option>1</option></select>
+<input type="file" name="docs[]">
+<button name="send_contact">Send</button>
+';
+		$checkout = [
+			'billing_email'                      => 'buyer@test.test',
+			'woocommerce-process-checkout-nonce' => 'nonce',
+			'_wp_http_referer'                   => '/checkout/',
+		];
+
+		return [
+			'WooCommerce AJAX'                      => [ $form, 'wc-ajax=add_to_cart', [ 'product_id' => '5' ], [], '', 0 ],
+			'WooCommerce checkout with own widget'  => [ $form, 'wc-ajax=checkout', $checkout, [], 'woocommerce/woocommerce.php', 0 ],
+			'WooCommerce API with a JSON body'      => [ $form, 'wc-api=webhook', [], [], '', 0 ],
+			'Gravity Forms upload'                  => [ $form, 'gf_page=upload', [ 'form_id' => '1' ], [ 'file' => [ 'name' => 'a.txt' ] ], '', 0 ],
+			'Hidden field'                          => [ $form, '', [ 'contact_action' => 'send' ], [], '', 403 ],
+			'Part of an array field'                => [ $form, '', [ 'contact' => [ 'name' => 'some' ] ], [], '', 403 ],
+			'Textarea'                              => [ $form, '', [ 'your_message' => 'some' ], [], '', 403 ],
+			'Select'                                => [ $form, '', [ 'topic' => '1' ], [], '', 403 ],
+			'Button'                                => [ $form, '', [ 'send_contact' => '' ], [], '', 403 ],
+			'File'                                  => [ $form, '', [], [ 'docs' => [ 'name' => [ 'a.txt' ] ] ], '', 403 ],
+			'Field in the query'                    => [ $form, 'topic=1', [], [], '', 403 ],
+			'Field with WooCommerce AJAX parameter' => [ $form, 'wc-ajax=add_to_cart', [ 'topic' => '1' ], [], '', 403 ],
+			'Field with a widget of another form'   => [ $form, '', [ 'topic' => '1' ], [], 'woocommerce/woocommerce.php', 403 ],
+			'Widget without fields'                 => [ $form, '', [], [], AutoVerify::class, 403 ],
+			'Form without named fields'             => [ '<button>Like</button>', 'wc-ajax=add_to_cart', [ 'product_id' => '5' ], [], '', 403 ],
 		];
 	}
 }

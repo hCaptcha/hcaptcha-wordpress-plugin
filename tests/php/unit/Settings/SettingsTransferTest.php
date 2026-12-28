@@ -206,14 +206,17 @@ class SettingsTransferTest extends HCaptchaTestCase {
 	 */
 	public function test_apply_import_payload_reports_save_failure(): void {
 		$payload      = $this->get_payload( [ 'theme' => 'dark' ] );
-		$old_settings = [ 'theme' => 'light' ];
+		$old_settings = [
+			'theme'         => 'light',
+			'config_params' => '{"label":"R&D"}',
+		];
 		$imported     = [
 			'theme'         => 'dark',
 			'_network_wide' => [],
 		];
 		$general      = Mockery::mock( General::class );
 		$general->shouldReceive( 'is_network_wide' )->once()->andReturn( false );
-		$general->shouldReceive( 'pre_update_option_filter' )->with( $imported, $old_settings )
+		$general->shouldReceive( 'pre_update_option_filter' )->with( array_replace( $old_settings, $imported ), $old_settings, true )
 			->once()->andReturn( [ 'theme' => 'dark' ] );
 		$tab = Mockery::mock( PluginSettingsBase::class );
 		$tab->shouldReceive( 'sanitize_option_callback' )->with( $imported )
@@ -228,6 +231,8 @@ class SettingsTransferTest extends HCaptchaTestCase {
 
 		WP_Mock::userFunction( 'hcaptcha' )->twice()->andReturn( $main );
 		WP_Mock::userFunction( 'is_wp_error' )->with( null )->once()->andReturn( false );
+		WP_Mock::userFunction( 'get_current_blog_id' )->andReturn( 1 );
+		WP_Mock::userFunction( 'get_current_network_id' )->andReturn( 1 );
 		WP_Mock::userFunction( 'update_option' )
 			->with( PluginSettingsBase::OPTION_NAME, [ 'theme' => 'dark' ] )->once()->andReturn( false );
 		$error = Mockery::mock( 'overload:WP_Error' );
@@ -297,7 +302,28 @@ class SettingsTransferTest extends HCaptchaTestCase {
 	}
 
 	/**
-	 * The exporting site's network-wide mode is not exported, and an imported marker is ignored.
+	 * Map registration across site types, preserving the login selection.
+	 *
+	 * @throws ReflectionException ReflectionException.
+	 */
+	public function test_registration_import(): void {
+		$transfer = new SettingsTransfer();
+		$method   = $this->set_method_accessibility( $transfer, 'get_import_settings' );
+		WP_Mock::userFunction( 'is_multisite' )->twice()->andReturn( true, false );
+
+		$cases = [
+			'register' => 'signup',
+			'signup'   => 'register',
+		];
+
+		foreach ( $cases as $from => $to ) {
+			$payload = $this->get_payload( [ 'theme_my_login_status' => [ 'login', $from ] ] );
+			self::assertSame( [ 'login', $to ], $method->invoke( $transfer, $payload, false )['theme_my_login_status'] );
+		}
+	}
+
+	/**
+	 * License level and network-wide mode belong to the destination.
 	 */
 	public function test_network_wide_mode_is_not_transferred(): void {
 		$settings = Mockery::mock( Settings::class );
@@ -307,6 +333,7 @@ class SettingsTransferTest extends HCaptchaTestCase {
 		$settings->shouldReceive( 'get_raw_settings' )->once()->andReturn(
 			[
 				'_network_wide' => [],
+				'license'       => 'enterprise',
 				'theme'         => 'dark',
 			]
 		);
@@ -324,6 +351,7 @@ class SettingsTransferTest extends HCaptchaTestCase {
 			$payload = $this->get_payload(
 				[
 					'_network_wide' => $marker,
+					'license'       => 'free',
 					'theme'         => 'dark',
 				]
 			);
@@ -393,6 +421,8 @@ class SettingsTransferTest extends HCaptchaTestCase {
 		WP_Mock::userFunction( 'is_wp_error' )->with( null )->once()->andReturn( false );
 		WP_Mock::userFunction( 'current_user_can' )
 			->with( 'manage_network_options' )->once()->andReturn( false );
+		WP_Mock::userFunction( 'get_current_blog_id' )->andReturn( 1 );
+		WP_Mock::userFunction( 'get_current_network_id' )->andReturn( 1 );
 		WP_Mock::userFunction( 'update_option' )->never();
 		FunctionMocker::replace( '\\' . Request::class . '::is_cli', false );
 
@@ -458,17 +488,20 @@ class SettingsTransferTest extends HCaptchaTestCase {
 
 		$general->shouldReceive( 'is_network_wide' )->withNoArgs()->once()->andReturn( $network_wide );
 		$general->shouldReceive( 'pre_update_option_filter' )
-			->with( array_merge( $imported_settings, [ '_network_wide' => $prepared_settings['_network_wide'] ] ), $old_settings )
+			->with( array_merge( $imported_settings, [ '_network_wide' => $prepared_settings['_network_wide'] ] ), $old_settings, true )
 			->once()->andReturn( $prepared_settings );
 		$settings->shouldReceive( 'get_plugin_name' )->withNoArgs()->once()->andReturn( 'hCaptcha for WP' );
 		$settings->shouldReceive( 'get_tab' )->with( General::class )->once()->andReturn( $general );
 		$settings->shouldReceive( 'get_raw_settings' )->withNoArgs()->once()->andReturn( $old_settings );
 		$settings->shouldReceive( 'get_tabs' )->withNoArgs()->once()->andReturn( [] );
 		$settings->shouldReceive( 'init' )->withNoArgs()->once();
+		$settings->shouldReceive( 'refresh_settings' )->withNoArgs()->once();
 		$main->shouldReceive( 'settings' )->withNoArgs()->twice()->andReturn( $settings );
 
 		WP_Mock::userFunction( 'hcaptcha' )->withNoArgs()->twice()->andReturn( $main );
 		WP_Mock::userFunction( 'is_wp_error' )->with( null )->once()->andReturn( false );
+		WP_Mock::userFunction( 'get_current_blog_id' )->andReturn( 1 );
+		WP_Mock::userFunction( 'get_current_network_id' )->andReturn( 1 );
 		WP_Mock::userFunction( 'update_option' )
 			->with( PluginSettingsBase::OPTION_NAME, $prepared_settings )->once()->andReturn( true );
 
@@ -504,9 +537,9 @@ class SettingsTransferTest extends HCaptchaTestCase {
 	}
 
 	/**
-	 * Test that WP-CLI preserves active network-wide settings without a WordPress user.
+	 * Test that a failed network write is reported to WP-CLI without touching local settings.
 	 */
-	public function test_wp_cli_preserves_network_wide_settings_without_user(): void {
+	public function test_wp_cli_reports_network_write_failure(): void {
 		$old_settings      = [
 			'_network_wide' => [ 'on' ],
 			'theme'         => 'light',
@@ -523,7 +556,7 @@ class SettingsTransferTest extends HCaptchaTestCase {
 		$main     = Mockery::mock( Main::class );
 
 		$general->shouldReceive( 'get_network_wide' )->withNoArgs()->andReturn( [ 'on' ] );
-		$general->shouldReceive( 'form_fields' )->withNoArgs()->twice()->andReturn( [] );
+		$general->shouldReceive( 'form_fields' )->withNoArgs()->twice()->andReturn( [ 'theme' => [ 'type' => 'text' ] ] );
 		$general->shouldReceive( 'option_name' )
 			->withNoArgs()->andReturn( PluginSettingsBase::OPTION_NAME );
 		$settings->shouldReceive( 'get_plugin_name' )->withNoArgs()->once()->andReturn( 'hCaptcha for WP' );
@@ -534,7 +567,7 @@ class SettingsTransferTest extends HCaptchaTestCase {
 
 		WP_Mock::userFunction( 'hcaptcha' )->withNoArgs()->twice()->andReturn( $main );
 		WP_Mock::userFunction( 'is_wp_error' )->with( null )->once()->andReturn( false );
-		WP_Mock::userFunction( 'is_multisite' )->withNoArgs()->once()->andReturn( true );
+		WP_Mock::userFunction( 'is_multisite' )->withNoArgs()->twice()->andReturn( true );
 		WP_Mock::userFunction( 'current_user_can' )
 			->with( 'manage_network_options' )->once()->andReturn( false );
 		WP_Mock::userFunction( 'get_site_option' )
@@ -559,11 +592,41 @@ class SettingsTransferTest extends HCaptchaTestCase {
 			2
 		);
 		WP_Mock::userFunction( 'update_site_option' )
-			->with( PluginSettingsBase::OPTION_NAME, $new_settings )->once();
+			->with( PluginSettingsBase::OPTION_NAME, $new_settings )->once()->andReturn( false );
+		WP_Mock::userFunction( 'get_current_blog_id' )->andReturn( 1 );
+		WP_Mock::userFunction( 'get_current_network_id' )->andReturn( 1 );
 		WP_Mock::userFunction( 'update_option' )->never();
 		FunctionMocker::replace( '\\' . Request::class . '::is_cli', true );
 
+		Mockery::mock( 'overload:WP_Error' );
 		$result = ( new SettingsTransfer() )->apply_import_payload( $payload );
+
+		self::assertInstanceOf( WP_Error::class, $result );
+	}
+
+	/** An identical network import needs no write. */
+	public function test_unchanged_network_import(): void {
+		$old_settings = [
+			'_network_wide' => [ 'on' ],
+			'theme'         => 'light',
+		];
+		$general      = Mockery::mock( General::class )->makePartial();
+		$general->shouldReceive( 'is_network_wide' )->andReturn( true );
+		$settings = Mockery::mock( Settings::class );
+		$settings->shouldReceive( 'get_plugin_name' )->andReturn( 'hCaptcha for WP' );
+		$settings->shouldReceive( 'get_tab' )->with( General::class )->andReturn( $general );
+		$settings->shouldReceive( 'get_raw_settings' )->andReturn( $old_settings );
+		$settings->shouldReceive( 'get_tabs' )->andReturn( [] );
+		$main = Mockery::mock( Main::class );
+		$main->shouldReceive( 'settings' )->andReturn( $settings );
+		WP_Mock::userFunction( 'hcaptcha' )->andReturn( $main );
+		WP_Mock::userFunction( 'is_wp_error' )->with( null )->andReturn( false );
+		WP_Mock::userFunction( 'get_site_option' )->with( PluginSettingsBase::OPTION_NAME, [] )->andReturn( $old_settings );
+		WP_Mock::userFunction( 'update_site_option' )->never();
+		WP_Mock::userFunction( 'update_option' )->never();
+		FunctionMocker::replace( '\\' . Request::class . '::is_cli', true );
+
+		$result = ( new SettingsTransfer() )->apply_import_payload( $this->get_payload( [ 'theme' => 'light' ] ) );
 
 		self::assertSame( 'Current and imported hCaptcha settings are the same.', $result );
 	}
@@ -582,7 +645,7 @@ class SettingsTransferTest extends HCaptchaTestCase {
 		$payload['keys'] = [ 'maxmind_key' => 'new-key' ];
 		$general         = Mockery::mock( General::class );
 		$general->shouldReceive( 'is_network_wide' )->once()->andReturn( true );
-		$general->shouldReceive( 'pre_update_option_filter' )->with( $new_settings, $old_settings )
+		$general->shouldReceive( 'pre_update_option_filter' )->with( $new_settings, $old_settings, true )
 			->once()->andReturn( $old_settings );
 		$anti_spam = Mockery::mock( AntiSpamPage::class );
 		$anti_spam->shouldReceive( 'maybe_load_maxmind_db' )->with( $new_settings, $old_settings )->once();
@@ -593,6 +656,7 @@ class SettingsTransferTest extends HCaptchaTestCase {
 		$settings->shouldReceive( 'get_raw_settings' )->once()->andReturn( $old_settings );
 		$settings->shouldReceive( 'get_tabs' )->once()->andReturn( [] );
 		$settings->shouldReceive( 'init' )->once();
+		$settings->shouldReceive( 'refresh_settings' )->once();
 		$main = Mockery::mock( Main::class );
 		$main->shouldReceive( 'settings' )->twice()->andReturn( $settings );
 		$main->shouldReceive( 'get' )->with( MaxMindDb::class )->once()->andReturn( new \stdClass() );

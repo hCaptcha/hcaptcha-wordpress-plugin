@@ -19,6 +19,10 @@ use LP_Request;
  * Class Register
  */
 class Register {
+	use RestVerification;
+
+	/** JWT customer registration. */
+	private const REST_ROUTE = '@^/learnpress/v1/token/register/?$@i';
 
 	/**
 	 * Nonce action.
@@ -43,7 +47,8 @@ class Register {
 	 * @return void
 	 */
 	private function init_hooks(): void {
-		add_action( 'register_form', [ $this, 'add_hcaptcha' ] );
+		add_filter( 'rest_request_before_callbacks', [ $this, 'verify_rest' ], 10, 3 );
+		add_action( 'learn-press/after-form-register-fields', [ $this, 'add_hcaptcha' ], 20 );
 		add_action( 'wp_loaded', [ $this, 'verify' ], 0 );
 	}
 
@@ -54,7 +59,7 @@ class Register {
 	 */
 	public function add_hcaptcha(): void {
 		if (
-			! did_action( 'learn-press/after-form-register-fields' ) ||
+			! doing_action( 'learn-press/after-form-register-fields' ) ||
 			doing_action( 'learn-press/after-checkout-form' )
 		) {
 			return;

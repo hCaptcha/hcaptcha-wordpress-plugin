@@ -40,7 +40,7 @@ class JSTest extends HCaptchaWPTestCase {
 	}
 
 	/**
-	 * Test canImportFile().
+	 * Inline JavaScript and readable paths must both be treated as literal input.
 	 *
 	 * @return void
 	 */
@@ -49,10 +49,7 @@ class JSTest extends HCaptchaWPTestCase {
 
 		$subject->shouldAllowMockingProtectedMethods();
 
-		// Some CSS.
 		self::assertFalse( $subject->canImportFile( '<script>const a = "some js";</script>' ) );
-
-		// Some file.
-		self::assertTrue( $subject->canImportFile( __FILE__ ) );
+		self::assertFalse( $subject->canImportFile( __FILE__ ) );
 	}
 }

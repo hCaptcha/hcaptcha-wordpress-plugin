@@ -91,6 +91,7 @@ class Integrations extends PluginSettingsBase {
 			'blocksy-companion/blocksy-companion.php',
 		],
 		'acf-extended-pro/acf-extended.php'                                 => 'advanced-custom-fields-pro/acf.php',
+		'acf-extended/acf-extended.php'                                     => 'advanced-custom-fields-pro/acf.php',
 		'back-in-stock-notifier-for-woocommerce/cwginstocknotifier.php'     => 'woocommerce/woocommerce.php',
 		'customer-reviews-woocommerce/ivole.php'                            => 'woocommerce/woocommerce.php',
 		'elementor-pro/elementor-pro.php'                                   => 'elementor/elementor.php',
@@ -908,14 +909,18 @@ class Integrations extends PluginSettingsBase {
 	}
 
 	/**
-	 * Get logo image.
+	 * Render logos only in the settings UI, keeping plain labels for reports.
 	 *
-	 * @param array $form_field Label.
+	 * @param array $form_field Integration field.
 	 *
 	 * @return string
 	 * @noinspection HtmlUnknownTarget
 	 */
-	private function logo( array $form_field ): string {
+	protected function get_field_title( array $form_field ): string {
+		if ( self::SECTION_HEADER === ( $form_field['section'] ?? '' ) ) {
+			return parent::get_field_title( $form_field );
+		}
+
 		$label     = $form_field['label'];
 		$logo_type = $form_field['logo'] ?? 'png';
 		$logo_file = sanitize_file_name( strtolower( $label ) . '.' . $logo_type );
@@ -945,7 +950,7 @@ class Integrations extends PluginSettingsBase {
 	 * Setup settings fields.
 	 */
 	public function setup_fields(): void {
-		if ( ! $this->is_options_screen() ) {
+		if ( ! $this->is_options_screen( 'options' ) ) {
 			return;
 		}
 
@@ -1323,7 +1328,7 @@ class Integrations extends PluginSettingsBase {
 		$manager       = $this->get_dependency_manager();
 		$include_roots = 'theme' === $this->entity;
 		$plugins       = $include_roots
-			? $manager->get_additional_dependencies( $entity_name )
+			? $this->filter_activate_plugins( $this->get_theme_dependencies( $entity_name ), false )
 			: $this->filter_activate_plugins( $this->get_status_plugins( $status ) );
 
 		return $manager->get_activation_plan(
@@ -1484,11 +1489,28 @@ class Integrations extends PluginSettingsBase {
 			$external_consumers = $this->get_current_theme_consumer();
 		}
 
+		// Keep out-of-scope consumers in the dependency checks, but never offer to deactivate them.
+		$available = $active_plugins;
+
+		if ( is_multisite() ) {
+			$available = $this->get_scoped_plugins( $active_plugins, $this->is_network_wide() );
+
+			if ( ! $include_roots ) {
+				$plugins = array_values( array_intersect( $plugins, $available ) );
+			}
+		}
+
 		$plan               = $manager->get_deactivation_plan(
 			$plugins,
 			$active_plugins,
 			$include_roots,
 			$external_consumers
+		);
+		$plan['items']      = array_values(
+			array_filter(
+				$plan['items'],
+				static fn( $item ) => in_array( $item['plugin'], $available, true )
+			)
 		);
 		$permission_message = '';
 
@@ -1684,7 +1706,7 @@ class Integrations extends PluginSettingsBase {
 			);
 		}
 
-		$plugins = $this->get_dependency_manager()->get_additional_dependencies( $theme );
+		$plugins = $this->get_theme_dependencies( $theme );
 
 		return $plugins ? $this->get_plugin_activation_error() : null;
 	}
@@ -1756,8 +1778,15 @@ class Integrations extends PluginSettingsBase {
 			return; // For testing purposes.
 		}
 
-		$this->deactivate_plugins( $plugins );
-		$message = $this->get_plugins_deactivated_message( $plugins, $plugin_name );
+		$deactivated = $this->deactivate_plugins( $plugins );
+
+		if ( ! $deactivated ) {
+			$this->send_json_error( __( 'No plugins were deactivated in the current settings scope.', 'hcaptcha-for-forms-and-more' ) );
+
+			return;
+		}
+
+		$message = $this->get_plugins_deactivated_message( $deactivated, $plugin_name );
 
 		$this->send_json_success( esc_html( $message ) );
 	}
@@ -1812,9 +1841,7 @@ class Integrations extends PluginSettingsBase {
 			return '';
 		}
 
-		$this->deactivate_plugins( $plugins );
-
-		return $this->get_plugins_deactivated_message( $plugins );
+		return $this->get_plugins_deactivated_message( $this->deactivate_plugins( $plugins ) );
 	}
 
 	/**
@@ -1897,18 +1924,16 @@ class Integrations extends PluginSettingsBase {
 		$plugin_names = $this->plugin_names_from_trees();
 
 		if ( $plugin_names ) {
-			$message .=
-				' Also, dependent ' .
-				sprintf(
-				/* translators: 1: Plugin name. */
-					_n(
-						'%s plugin is activated.',
-						'%s plugins are activated.',
-						count( $plugin_names ),
-						'hcaptcha-for-forms-and-more'
-					),
-					implode( ', ', $plugin_names )
-				);
+			$message .= ' ' . sprintf(
+				/* translators: %s: Comma-separated list of plugin names. */
+				_n(
+					'The dependent plugin %s is also activated.',
+					'The dependent plugins %s are also activated.',
+					count( $plugin_names ),
+					'hcaptcha-for-forms-and-more'
+				),
+				implode( ', ', $plugin_names )
+			);
 		}
 
 		if ( $deactivation_message ) {
@@ -1919,6 +1944,21 @@ class Integrations extends PluginSettingsBase {
 	}
 
 	/**
+	 * Use the same theme identifiers as dependency checks on deactivation.
+	 *
+	 * @param string $theme Theme stylesheet.
+	 *
+	 * @return string[]
+	 */
+	private function get_theme_dependencies( string $theme ): array {
+		if ( ! isset( $this->themes[ $theme ] ) ) {
+			return $this->get_dependency_manager()->get_additional_dependencies( $theme );
+		}
+
+		return array_merge( [], ...array_values( $this->get_theme_consumer( $theme ) ) );
+	}
+
+	/**
 	 * Activate the dependencies for a theme.
 	 *
 	 * @param string $theme Theme name.
@@ -1926,7 +1966,15 @@ class Integrations extends PluginSettingsBase {
 	 * @return null|WP_Error Permission or activation error, or null on success.
 	 */
 	protected function activate_theme_dependencies( string $theme ) {
-		$plugins = $this->get_dependency_manager()->get_additional_dependencies( $theme );
+		if ( isset( $this->themes[ $theme ] ) ) {
+			$requirements = validate_theme_requirements( $theme );
+
+			if ( is_wp_error( $requirements ) ) {
+				return $requirements;
+			}
+		}
+
+		$plugins = $this->get_theme_dependencies( $theme );
 
 		if ( ! $plugins ) {
 			return null;
@@ -2115,7 +2163,14 @@ class Integrations extends PluginSettingsBase {
 			return $permission_error;
 		}
 
-		$network_wide = is_multisite() && $this->is_network_wide();
+		$network_wide = is_multisite() && ( $this->is_network_wide() || is_network_only_plugin( $plugin ) );
+
+		if ( $network_wide && ! current_user_can( 'manage_network_plugins' ) ) {
+			return new WP_Error(
+				'not_allowed',
+				__( 'You are not allowed to manage plugins for this network.', 'hcaptcha-for-forms-and-more' )
+			);
+		}
 
 		// Block redirects upon plugin activation.
 		add_filter( 'wp_redirect', '__return_false' );
@@ -2206,7 +2261,8 @@ class Integrations extends PluginSettingsBase {
 			$plugin_names = array_merge( [], ...$plugin_names );
 		}
 
-		if ( isset( $node['result'] ) && is_wp_error( $node['result'] ) ) {
+		// A failed dependency can leave the parent unvisited. A successful activation returns null.
+		if ( ! array_key_exists( 'result', $node ) || ( isset( $node['result'] ) && is_wp_error( $node['result'] ) ) ) {
 			return array_unique( array_merge( [], $plugin_names ) );
 		}
 
@@ -2232,16 +2288,46 @@ class Integrations extends PluginSettingsBase {
 	}
 
 	/**
+	 * Get plugins active in the requested scope. Network activation takes precedence.
+	 *
+	 * @param string[] $plugins      Plugin files.
+	 * @param bool     $network_wide Whether to manage network activations.
+	 *
+	 * @return string[]
+	 */
+	private function get_scoped_plugins( array $plugins, bool $network_wide ): array {
+		return array_values(
+			array_filter(
+				$plugins,
+				static fn( $plugin ) => is_plugin_active_for_network( $plugin ) === $network_wide && is_plugin_active( $plugin )
+			)
+		);
+	}
+
+	/**
 	 * Deactivate plugins.
 	 *
 	 * @param array $plugins Plugins to deactivate.
 	 *
-	 * @return void
+	 * @return string[] Plugins actually deactivated in this scope.
 	 */
-	protected function deactivate_plugins( array $plugins ): void {
+	protected function deactivate_plugins( array $plugins ): array {
 		$network_wide = is_multisite() && $this->is_network_wide();
+		$plugins      = $this->get_scoped_plugins( $plugins, $network_wide );
 
-		deactivate_plugins( $plugins, true, $network_wide );
+		if ( ! $plugins ) {
+			return [];
+		}
+
+		// Block redirects upon plugin deactivation.
+		add_filter( 'wp_redirect', '__return_false' );
+
+		// Output of the deactivation hooks must not get into the JSON response.
+		ob_start();
+		deactivate_plugins( $plugins, false, $network_wide );
+		ob_end_clean();
+
+		return array_values( array_diff( $plugins, $this->get_scoped_plugins( $plugins, $network_wide ) ) );
 	}
 
 	/**
@@ -2704,10 +2790,6 @@ class Integrations extends PluginSettingsBase {
 			$form_field['installed'] = in_array( $status, $installed, true );
 			$form_field['section']   = $form_field['disabled'] ? self::SECTION_DISABLED : self::SECTION_ENABLED;
 
-			if ( isset( $form_field['label'] ) ) {
-				$form_field['label'] = $this->logo( $form_field );
-			}
-
 			$entity              = $form_field['entity'] ?? '';
 			$theme               = 'theme' === $entity ? ' ' . $prefix . 'theme' : '';
 			$form_field['class'] = str_replace( '_', '-', $prefix . $status . $theme );
@@ -2745,7 +2827,7 @@ class Integrations extends PluginSettingsBase {
 		$this->form_fields['paypal_payments_status']['supplemental'] = sprintf(
 			/* translators: 1: WooCommerce Checkout integration link. */
 			__(
-				'Checkout PayPal buttons use WooCommerce Checkout hCaptcha. Enable %1$s to protect them.',
+				'PayPal buttons on the checkout page have their own hCaptcha. If you enable %1$s, the buttons share the checkout widget.',
 				'hcaptcha-for-forms-and-more'
 			),
 			$checkout_link

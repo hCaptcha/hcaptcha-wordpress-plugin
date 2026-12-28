@@ -334,8 +334,11 @@ class Form {
 				continue;
 			}
 
-			if ( 'email' === $type && is_string( $value ) ) {
-				$emails[] = $value;
+			// Otter accepts the entire input descriptor from the browser, including its ID and type.
+			// Screen complete addresses even if the sender relabels or omits the field metadata.
+			if ( is_string( $value ) && ( 'email' === $type || is_email( trim( $value ) ) ) ) {
+				$emails[] = trim( $value );
+				$emails[] = EntryData::ascii_mailbox( trim( $value ) );
 			}
 
 			$key = $label ?: $id;
@@ -372,7 +375,7 @@ class Form {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function filter_response( $response, array $handler, WP_REST_Request $request ) {
-		if ( '/otter/v1/form/frontend' !== $request->get_route() ) {
+		if ( ! preg_match( '#^/otter/v1/form/frontend$#i', $request->get_route() ) ) {
 			return $response;
 		}
 

@@ -63,7 +63,7 @@ class CoBlocksDetector extends AbstractDetector {
 					'recaptcha',
 					'coblocks_form',
 					DetectionResult::CONFIDENCE_HIGH,
-					'CoBlocks has reCAPTCHA v3 keys configured. CoBlocks forms may use reCAPTCHA.'
+					__( 'CoBlocks has reCAPTCHA v3 keys configured. CoBlocks forms may use reCAPTCHA.', 'hcaptcha-for-forms-and-more' )
 				),
 			];
 		}

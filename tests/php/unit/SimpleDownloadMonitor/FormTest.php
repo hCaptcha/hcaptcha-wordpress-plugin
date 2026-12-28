@@ -109,7 +109,16 @@ class FormTest extends HCaptchaTestCase {
 			}
 		);
 
-		self::assertSame( 'captcha' . $output, $subject->add_captcha( $output, [ 'id' => '00123' ] ) );
+		$expected = '<div class="sdm_download_link">captchaDownload</div>';
+		$fancy    = '<div class="sdm_fancy2_download_link">Download</div>';
+		self::assertSame( 'No link', $subject->add_captcha( 'No link', [] ) );
+		self::assertSame( [], $args );
+		self::assertSame( $output . str_replace( '>Download', '>captchaDownload', $fancy ), $subject->add_captcha( $output . $fancy, [ 'id' => '00123' ] ) );
+		self::assertSame( $expected, $subject->add_captcha( $output, [ 'id' => '00123' ] ) );
+		$nested = '<div class="sdm_download_link">innerDownload</div>';
+		self::assertSame( $nested . $expected, $subject->add_captcha( $nested . $output, [ 'id' => '00123' ] ) );
+		$terms = '<div class="sdm_download_link"><form method="post" class="sdm-download-form"><input name="download_id" value="123"></form></div>';
+		self::assertSame( str_replace( '><input', '>captcha<input', $terms ), $subject->add_captcha( $terms, [ 'id' => '00123' ] ) );
 		self::assertSame(
 			[
 				'action' => 'hcaptcha_simple_download_monitor',

@@ -63,7 +63,7 @@ class OtterDetector extends AbstractDetector {
 					'recaptcha',
 					'otter_form',
 					DetectionResult::CONFIDENCE_HIGH,
-					'Otter Blocks has reCAPTCHA keys configured. Otter Blocks forms may use reCAPTCHA.'
+					__( 'Otter Blocks has reCAPTCHA keys configured. Otter Blocks forms may use reCAPTCHA.', 'hcaptcha-for-forms-and-more' )
 				),
 			];
 		}

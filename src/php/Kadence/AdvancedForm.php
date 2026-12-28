@@ -72,16 +72,13 @@ class AdvancedForm extends Base {
 
 		add_action( 'wp_ajax_kb_process_advanced_form_submit', [ $this, 'process_ajax' ], 9 );
 		add_action( 'wp_ajax_nopriv_kb_process_advanced_form_submit', [ $this, 'process_ajax' ], 9 );
+
+		// The block editor needs the site key to show the preview. Never provide the secret key here:
+		// Kadence returns these options via the REST API, and it does not need the secret key to process the form.
 		add_filter(
 			'pre_option_kadence_blocks_hcaptcha_site_key',
 			static function () use ( $settings ) {
 				return $settings->get_site_key();
-			}
-		);
-		add_filter(
-			'pre_option_kadence_blocks_hcaptcha_secret_key',
-			static function () use ( $settings ) {
-				return $settings->get_secret_key();
 			}
 		);
 		add_action( 'enqueue_block_editor_assets', [ $this, 'editor_assets' ] );
@@ -144,6 +141,10 @@ class AdvancedForm extends Base {
 
 		BlockParser::$form_id = (int) ( $parsed_block['attrs']['id'] ?? 0 );
 
+		// Each form needs its own widget, but the scripts of Kadence are common for the page.
+		$this->had_captcha = $this->had_captcha || $this->has_captcha;
+		$this->has_captcha = false;
+
 		return $parsed_block;
 	}
 
@@ -159,9 +160,10 @@ class AdvancedForm extends Base {
 		$error = API::verify( $this->get_entry( $_POST ) );
 
 		if ( null === $error ) {
-			// Disable reCAPTCHA and Turnstile validation.
+			// Disable native validation. The hCaptcha token is already verified and cannot be used again.
 			add_filter( 'pre_option_kadence_blocks_recaptcha_site_key', '__return_empty_string' );
 			add_filter( 'pre_option_kadence_blocks_turnstile_site_key', '__return_empty_string' );
+			add_filter( 'pre_option_kadence_blocks_hcaptcha_site_key', '__return_empty_string' );
 
 			return;
 		}

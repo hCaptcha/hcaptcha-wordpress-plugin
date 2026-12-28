@@ -49,6 +49,23 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		self::assertSame( $once, $form->markup );
 	}
 
+	/** Saving today's preview must not freeze its theme, widget ID or proof fields. */
+	public function test_round_trip_editor_preview(): void {
+		$subject = new Form();
+		$form    = new \HTML_Forms\Form( 42 );
+		$markup  = '<p>Keep</p><p><input type="submit" value="Save"></p>';
+		$preview = $subject->add_captcha( $markup, $form );
+		$data    = $subject->insert_post_data( [ 'post_content' => wp_slash( $preview ) ], [ 'post_type' => 'html-form' ], [], true );
+		$saved   = wp_unslash( $data['post_content'] );
+
+		self::assertStringNotContainsString( 'h-captcha', $saved );
+		self::assertStringNotContainsString( 'hcaptcha-widget-id', $saved );
+		self::assertStringNotContainsString( 'hcap_hp_', $saved );
+		self::assertStringNotContainsString( 'html_forms_form_nonce', $saved );
+		self::assertSame( $markup, preg_replace( '/>\s+</', '><', $saved ) );
+		self::assertSame( 1, substr_count( $subject->add_captcha( $preview, $form ), 'name="hcaptcha-widget-id"' ) );
+	}
+
 	/**
 	 * Editor saves strip generated challenge and nonce fields from HTML Forms posts.
 	 */
@@ -86,6 +103,56 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		hcaptcha()->settings()->set( 'set_min_submit_time', 'on' );
 		hcaptcha()->settings()->set( 'html_forms_status', 'form' );
 		$this->set_protected_property( hcaptcha(), 'supported_forms', null );
+	}
+
+	/** All three HTML Forms wrapper choices should yield a single widget. */
+	public function test_submit_wrappers(): void {
+		$this->open_page_with_references();
+
+		$form    = new \HTML_Forms\Form( 42 );
+		$subject = new Form();
+		foreach ( [ 'p', 'div', 'span' ] as $tag ) {
+			$submit = "<$tag><input type=\"submit\" value=\"Send\"></$tag>";
+			$result = $subject->add_captcha( '<form>' . $submit . '</form>', $form );
+			self::assertSame( 1, substr_count( $result, 'name="hcaptcha-widget-id"' ) );
+			self::assertStringContainsString( wp_referer_field( false ), $result );
+			self::assertStringEndsWith( $submit . '</form>', $result );
+		}
+	}
+
+	/**
+	 * The widget is in the form whatever stands next to the button.
+	 *
+	 * @param string $before Fields before the widget.
+	 * @param string $after  Fields after the widget.
+	 *
+	 * @dataProvider dp_test_widget_position
+	 */
+	public function test_widget_position( string $before, string $after ): void {
+		$result = ( new Form() )->add_captcha( "<form>$before$after</form>", new \HTML_Forms\Form( 42 ) );
+
+		self::assertSame( 1, substr_count( $result, 'name="hcaptcha-widget-id"' ) );
+		self::assertMatchesRegularExpression( '~^' . preg_quote( "<form>$before", '~' ) . '\s*<input\s+type="hidden"~', $result );
+		self::assertStringEndsWith( "\n$after</form>", $result );
+	}
+
+	/**
+	 * Data provider for test_widget_position().
+	 *
+	 * @return array
+	 */
+	public function dp_test_widget_position(): array {
+		$submit  = '<input type="submit" value="Send">';
+		$consent = '<label><input type="checkbox" name="AGREE" value="1"> I agree</label> ';
+
+		return [
+			'consent in the same paragraph' => [ "<p>$consent", "$submit</p>" ],
+			'button without a wrapper'      => [ '<p><input type="text" name="NAME"></p>', $submit ],
+			'button element'                => [ '', '<p><button type="submit">Send</button></p>' ],
+			'button without a type'         => [ '', '<div><button class="wide">Send</button></div>' ],
+			'another button before it'      => [ '<p><button type="button">Clear</button></p>', "<p>$submit</p>" ],
+			'button outside of the form'    => [ '<p><input type="text" name="NAME"></p>', '' ],
+		];
 	}
 
 	/**

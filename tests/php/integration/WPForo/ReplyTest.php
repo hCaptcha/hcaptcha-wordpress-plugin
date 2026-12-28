@@ -131,7 +131,9 @@ class ReplyTest extends HCaptchaPluginWPTestCase {
 		WPF()->session_token = '23';
 
 		self::assertSame( '', WPF()->notice->get_notices() );
+		$_FILES['attachfile'] = [ 'name' => [ 'reply.txt' ] ];
 		self::assertFalse( $subject->verify( [ 'topicid' => 21 ] ) );
+		self::assertArrayNotHasKey( 'attachfile', $_FILES ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Inspect the rejected upload.
 
 		WPF()->session_token = '';
 

@@ -13,6 +13,9 @@ use HCaptcha\MigrationWizard\DetectionResult;
  * Detects reCAPTCHA on the donor dashboard email access form.
  */
 class GiveWPDetector extends AbstractDetector {
+	/** GiveWP also accepts boolean true stored by give_update_option(). */
+	private const ENABLED_VALUES = [ 'enabled', 'on', 'yes', true ];
+
 	/**
 	 * Get the source plugin slug.
 	 *
@@ -49,10 +52,11 @@ class GiveWPDetector extends AbstractDetector {
 		$options = get_option( 'give_settings', [] );
 
 		if (
-			empty( $options['recaptcha_secret'] )
+			! is_array( $options )
+			|| empty( $options['recaptcha_secret'] )
 			|| empty( $options['recaptcha_key'] )
-			|| ! is_array( $options )
-			|| ! in_array( $options['enable_recaptcha'] ?? '', [ 'enabled', 'on', 'yes' ], true )
+			|| ! in_array( $options['email_access'] ?? '', self::ENABLED_VALUES, true )
+			|| ! in_array( $options['enable_recaptcha'] ?? '', self::ENABLED_VALUES, true )
 		) {
 			return [];
 		}

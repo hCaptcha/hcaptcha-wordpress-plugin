@@ -88,7 +88,7 @@ class LoginTest extends WooCommerceTestCase {
 		self::assertSame( 100, has_filter( 'authenticate', [ $subject, 'hide_login_error' ] ) );
 
 		self::assertSame( 10, has_action( 'wp_login', [ $subject, 'login' ] ) );
-		self::assertSame( 10, has_action( 'wp_login_failed', [ $subject, 'login_failed' ] ) );
+		self::assertSame( PHP_INT_MIN, has_action( 'wp_login_failed', [ $subject, 'login_failed' ] ) );
 
 		self::assertSame( 0, has_action( 'hcap_delay_api', [ $subject, 'delay_api' ] ) );
 
@@ -398,6 +398,8 @@ class LoginTest extends WooCommerceTestCase {
 		);
 
 		add_filter( 'wp_doing_ajax', '__return_true' );
+		// The test handler returns from wp_die(), so prevent the fallback from sending headers.
+		add_filter( 'wp_redirect', '__return_false' );
 		add_filter(
 			'wp_die_ajax_handler',
 			static function () use ( &$die_arr ) {

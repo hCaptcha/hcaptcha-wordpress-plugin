@@ -181,16 +181,12 @@ class SignupEmailPolicyTest extends HCaptchaWPTestCase {
 	}
 
 	/**
-	 * The shared recovery hook accepts the resolved native recipient.
-	 *
-	 * @param bool $blocked Whether the stored recipient is disposable.
+	 * The email policy does not stop the owner of an account with a disposable address.
 	 *
 	 * @return void
-	 * @dataProvider dp_email_policy
 	 */
-	public function test_recovery_callback_email_policy( bool $blocked ): void {
-		$email = $blocked ? 'native@blocked.test' : 'native@allowed.test';
-		$user  = get_userdata( $this->factory()->user->create( [ 'user_email' => $email ] ) );
+	public function test_recovery_without_email_policy(): void {
+		$user = get_userdata( $this->factory()->user->create( [ 'user_email' => 'native@blocked.test' ] ) );
 		$this->prepare_verify_post( 'hcaptcha_theme_my_login_lost_password_nonce', 'hcaptcha_theme_my_login_lost_password' );
 		hcaptcha()->settings()->set( 'disposable_email', [ 'on' ] );
 		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
@@ -199,20 +195,10 @@ class SignupEmailPolicyTest extends HCaptchaWPTestCase {
 				'form_id' => 'lost_password',
 			]
 		);
-		$_POST['user_login']                   = $user->user_login;
-		$_POST['email']                        = 'forged@allowed.test';
+		$_POST['user_login']                   = $user->user_email;
+		$_POST['email']                        = $user->user_email;
 		$_SERVER['REQUEST_METHOD']             = 'POST';
-		$checked                               = [];
-		add_filter(
-			'hcap_is_disposable_email',
-			static function ( $disposable, string $address ) use ( &$checked ): bool {
-				$checked[] = $address;
-
-				return 'native@blocked.test' === $address;
-			},
-			10,
-			2
-		);
+		add_filter( 'hcap_is_disposable_email', '__return_true' );
 		new LostPassword();
 		$errors = new WP_Error();
 		// The native TML handler invokes this WordPress hook inside its action.
@@ -226,8 +212,7 @@ class SignupEmailPolicyTest extends HCaptchaWPTestCase {
 			unset( $_SERVER['REQUEST_METHOD'] );
 		}
 
-		self::assertSame( $blocked, $errors->has_errors() );
-		self::assertSame( [ $email ], $checked );
+		self::assertFalse( $errors->has_errors() );
 	}
 
 	/**

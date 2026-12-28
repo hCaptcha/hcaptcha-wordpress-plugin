@@ -146,4 +146,74 @@ class RegisterTest extends HCaptchaWPTestCase {
 			'no native email field'    => [ [ [ 'field' => 'Input' ] ], 'user@disposable.example', false, false ],
 		];
 	}
+
+	/**
+	 * Profile Builder shows its fields to guests at the WooCommerce checkout too.
+	 *
+	 * @return void
+	 */
+	public function test_upload_outside_registration_form(): void {
+		$subject = new Register();
+		$footer  = static function (): string {
+			ob_start();
+			do_action( 'wp_footer' );
+
+			return (string) ob_get_clean();
+		};
+		$widget  = '<div id="hcaptcha-profile-builder-upload" style="display: none;">';
+
+		// This core callback is deprecated.
+		remove_action( 'wp_footer', 'the_block_template_skip_link' );
+		wp_dequeue_script( 'hcaptcha-form-upload' );
+
+		wp_set_current_user( 0 );
+		self::assertStringNotContainsString( $widget, $footer() );
+		self::assertFalse( wp_script_is( 'hcaptcha-form-upload' ) );
+
+		wp_enqueue_script( 'wppb-upload-script', 'https://test.test/upload.js', [], '1', true );
+		$output = $footer();
+
+		self::assertSame( 1, substr_count( $output, $widget ) );
+		self::assertStringContainsString(
+			HCaptcha::widget_id_value(
+				[
+					'source'  => [ 'profile-builder/index.php' ],
+					'form_id' => 'register',
+				]
+			),
+			$output
+		);
+		self::assertStringContainsString( 'name="hcaptcha_profile_builder_register_nonce"', $output );
+		self::assertStringContainsString( 'name="hcap_hp_test"', $output );
+		self::assertStringContainsString( 'name="hcap_fst_token"', $output );
+		self::assertTrue( wp_script_is( 'hcaptcha-form-upload' ) );
+
+		// Only uploads of guests are verified.
+		wp_set_current_user( 1 );
+		self::assertStringNotContainsString( $widget, $footer() );
+
+		// The registration form has its own widget.
+		wp_set_current_user( 0 );
+		$subject->add_captcha( '<form><p class="form-submit">Submit</p></form>' );
+		self::assertStringNotContainsString( $widget, $footer() );
+	}
+
+	/** Verify that unverified uploads stop before native handlers. */
+	public function test_guest_upload_protection(): void {
+		$subject = new Register();
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter(
+			'wp_die_ajax_handler',
+			static function () {
+				return static function () {};
+			}
+		);
+		self::assertSame( 0, has_action( 'wp_ajax_nopriv_wppb_ajax_simple_avatar', [ $subject, 'verify_upload' ] ) );
+
+		ob_start();
+		$subject->verify_upload();
+		$response = json_decode( (string) ob_get_clean(), true );
+
+		self::assertNotEmpty( $response['errors']['hcaptcha'][0] );
+	}
 }

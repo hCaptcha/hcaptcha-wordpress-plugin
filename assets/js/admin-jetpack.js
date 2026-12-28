@@ -30,14 +30,15 @@ const jetpack = window.hCaptchaJetpack || ( function( document, window, wp ) {
 
 		// Handle hCaptchaBeforeBindEvents event.
 		beforeBindEvents() {
-			const buttons = [ ...document.querySelectorAll( '.wp-block .jetpack-contact-form .wp-block-jetpack-button' ) ];
+			document.querySelectorAll( '.wp-block .jetpack-contact-form' ).forEach( ( form ) => {
+				const button = form.querySelector( '.wp-block-jetpack-button, .wp-block-button' );
+				if ( ! button || form.querySelector( '.h-captcha, h-captcha' ) ) {
+					return;
+				}
 
-			buttons.map( ( button ) => {
 				const newElement = document.createElement( 'div' );
 				newElement.innerHTML = HCaptchaJetpackObject.hCaptcha;
 				button.parentNode.insertBefore( newElement, button );
-
-				return button;
 			} );
 		},
 	};

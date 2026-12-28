@@ -28,23 +28,27 @@ document.addEventListener( 'DOMContentLoaded', () => {
 		document.querySelector( '.hcaptcha-native-settings-notice' )?.remove();
 	};
 
-	const lockTextFields = ( selectors, locked ) => {
+	const lockTextFields = ( selectors, locked, requireValue = false ) => {
 		selectors.forEach( ( selector ) => {
 			document.querySelectorAll( selector ).forEach( ( field ) => {
-				field.readOnly = locked;
-				field.style.opacity = locked ? '0.5' : '';
+				// Some providers reject empty keys even when hCaptcha manages the integration.
+				field.readOnly = locked && ( ! requireValue || !! field.value.trim() );
+				field.style.opacity = field.readOnly ? '0.5' : '';
 			} );
 		} );
 	};
 
-	if ( integrations.customerReviews ) {
-		const provider = document.getElementById( 'cr_captcha_type' );
+	for ( const [ enabled, prefix ] of [
+		[ integrations.customerReviews, 'cr_captcha_' ],
+		[ integrations.customerReviewsQna, 'ivole_qna_captcha_' ],
+	] ) {
+		const provider = enabled && document.getElementById( prefix + 'type' );
 
 		if ( provider ) {
 			const update = () => {
 				const locked = provider.value === 'hcaptcha';
 
-				lockTextFields( [ '#cr_captcha_site_key', '#cr_captcha_secret_key' ], locked );
+				lockTextFields( [ '#' + prefix + 'site_key', '#' + prefix + 'secret_key' ], locked, true );
 
 				if ( locked ) {
 					showNotice( provider );
@@ -69,8 +73,8 @@ document.addEventListener( 'DOMContentLoaded', () => {
 				lockTextFields( [
 					'[name="awsm_jobs_hcaptcha_site_key"]',
 					'[name="awsm_jobs_hcaptcha_secret_key"]',
-					'[name="awsm_jobs_hcaptcha_fail_message"]',
-				], locked );
+				], locked, true );
+				lockTextFields( [ '[name="awsm_jobs_hcaptcha_fail_message"]' ], locked );
 
 				if ( locked ) {
 					showNotice( selected.closest( '.awsm-captcha-wrapper' ) );

@@ -5,12 +5,21 @@
  * @package hcaptcha-wp
  */
 
+use HCaptcha\Abilities\Abilities;
+use HCaptcha\Admin\Notifications;
 use HCaptcha\AutoVerify\AutoVerify;
+use HCaptcha\EasyDigitalDownloads\CheckoutGrant;
+use HCaptcha\EventsManager\BookingGrant;
 use HCaptcha\Forminator\PaymentGrant;
+use HCaptcha\GiveWP\DonationGrant;
 use HCaptcha\GiveWP\PayPalGrant;
 use HCaptcha\Helpers\FormSubmitTimeStore;
 use HCaptcha\Helpers\LoginAttempts;
+use HCaptcha\Helpers\Playground;
+use HCaptcha\MemberPress\SignupGrant;
 use HCaptcha\Migrations\Migrations;
+use HCaptcha\NF\UploadGrant;
+use HCaptcha\Passster\UnlockGrant;
 use HCaptcha\ProtectContent\ProtectContent;
 use HCaptcha\Settings\PluginSettingsBase;
 use HCaptcha\Settings\SettingsStorage;
@@ -70,6 +79,44 @@ function hcap_delete_events_table(): void {
 }
 
 /**
+ * Cancel pending actions on the current site without starting a queue runner during uninstall.
+ */
+function hcap_cancel_scheduled_actions(): void {
+	global $wpdb;
+
+	if ( function_exists( 'as_unschedule_all_actions' ) ) {
+		as_unschedule_all_actions( '', [], 'hcaptcha' );
+
+		return;
+	}
+
+	// WordPress can load uninstall.php without any active Action Scheduler provider.
+	// Only touch an existing store. Some sites in a network have never used the queue.
+	foreach ( [ 'actionscheduler_actions', 'actionscheduler_groups' ] as $suffix ) {
+		$table = $wpdb->prefix . $suffix;
+
+		// A store may already have registered its tables without loading the procedural API.
+		if ( ( $wpdb->$suffix ?? null ) === $table ) {
+			continue;
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		if ( $table !== $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ) ) {
+			return;
+		}
+	}
+
+	// Match ActionScheduler_DBStore::cancel_actions_by_group(), including actions with arguments.
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+	$wpdb->query(
+		"UPDATE `{$wpdb->prefix}actionscheduler_actions` a
+		INNER JOIN `{$wpdb->prefix}actionscheduler_groups` g ON g.group_id = a.group_id
+		SET a.status = 'canceled'
+		WHERE a.status = 'pending' AND g.slug = 'hcaptcha'"
+	);
+}
+
+/**
  * Cleanup site data.
  *
  * @param array $options Options.
@@ -77,16 +124,49 @@ function hcap_delete_events_table(): void {
  * @return void
  */
 function hcap_cleanup_site_data( array $options ): void {
+	hcap_cancel_scheduled_actions();
 	hcap_delete_options( $options );
 	AutoVerify::delete_all();
 	ProtectContent::delete_index();
 	FormSubmitTimeStore::delete_all();
 	LoginAttempts::delete_all();
+	BookingGrant::delete_all();
+	CheckoutGrant::delete_all();
+	DonationGrant::delete_all();
 	LoginGrant::delete_all();
 	PaymentGrant::delete_all();
 	PayPalGrant::delete_all();
 	OrderPayGrant::delete_all();
+	SignupGrant::delete_all();
+	UnlockGrant::delete_all();
+	UploadGrant::delete_all();
 	hcap_delete_events_table();
+}
+
+/**
+ * Stream site IDs in a stable order without loading an entire network into memory.
+ *
+ * @return Generator
+ */
+function hcap_uninstall_site_ids(): Generator {
+	$offset = 0;
+	$limit  = 100;
+
+	do {
+		$ids = get_sites(
+			[
+				'fields'  => 'ids',
+				'orderby' => 'id',
+				'order'   => 'ASC',
+				'number'  => $limit,
+				'offset'  => $offset,
+			]
+		);
+
+		yield from $ids;
+		$count   = count( $ids );
+		$offset += $count;
+	} while ( $count === $limit );
 }
 
 /**
@@ -104,9 +184,19 @@ function hcap_cleanup_data(): void {
 	}
 
 	// Perform plugin cleanup tasks.
+	delete_metadata( 'user', 0, PluginSettingsBase::USER_SETTINGS_META, '', true );
+	delete_metadata( 'user', 0, Notifications::HCAPTCHA_DISMISSED_META_KEY, '', true );
+
 	$settings    = [ PluginSettingsBase::OPTION_NAME, PluginSettingsBase::OPTION_NAME . SettingsBase::NETWORK_WIDE ];
-	$other       = [ Migrations::MIGRATED_VERSIONS_OPTION_NAME, Migrations::LEGACY_OPTIONS_CHECKED, Migrations::LEGACY_IMPORT_FIELDS ];
-	$all_options = array_merge( $settings, $other );
+	$other       = [
+		Abilities::OPTION_OFFENDER_BLOCKS,
+		Migrations::MIGRATED_VERSIONS_OPTION_NAME,
+		Migrations::LEGACY_OPTIONS_CHECKED,
+		Migrations::LEGACY_IMPORT_FIELDS,
+		Migrations::LEGACY_IMPORT_COMPLETE,
+		Playground::SETUP_OPTION,
+	];
+	$all_options = array_merge( $settings, $other, Migrations::get_legacy_option_names() );
 
 	if ( ! is_multisite() ) {
 		// If not multisite, just delete the option from the single site.
@@ -118,14 +208,14 @@ function hcap_cleanup_data(): void {
 	// Delete site meta options.
 	hcap_delete_site_meta_options( $settings );
 
-	// Get all sites.
-	$sites = get_sites();
-
-	foreach ( $sites as $site ) {
+	foreach ( hcap_uninstall_site_ids() as $site_id ) {
 		// Switch to each site and delete options.
-		switch_to_blog( (int) $site->blog_id );
-		hcap_cleanup_site_data( $all_options );
-		restore_current_blog();
+		switch_to_blog( (int) $site_id );
+		try {
+			hcap_cleanup_site_data( $all_options );
+		} finally {
+			restore_current_blog();
+		}
 	}
 }
 

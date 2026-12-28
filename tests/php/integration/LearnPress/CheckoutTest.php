@@ -199,9 +199,12 @@ class CheckoutTest extends HCaptchaPluginWPTestCase {
 
 		// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Third-party hook name.
 		do_action( 'learn-press/after-form-register-fields' );
+		$output = (string) ob_get_clean();
+
+		ob_start();
 		do_action( 'register_form' );
 
-		$output = (string) ob_get_clean();
+		self::assertStringNotContainsString( 'hcaptcha_learn_press_register_nonce', (string) ob_get_clean() );
 
 		self::assertSame( 1, substr_count( $output, 'class="h-captcha"' ) );
 		self::assertStringContainsString( 'hcaptcha_learn_press_register_nonce', $output );
@@ -402,6 +405,35 @@ class CheckoutTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * The login mode of the checkout does not tell about the account before the challenge is verified.
+	 *
+	 * @return void
+	 */
+	public function test_login_mode_does_not_disclose_account(): void {
+		add_filter(
+			'hcap_disposable_email_domains',
+			static function (): array {
+				return [ 'disposable.example' => true ];
+			}
+		);
+		wp_set_current_user( 0 );
+
+		$user = get_userdata( $this->factory()->user->create( [ 'user_email' => 'user@disposable.example' ] ) );
+
+		$_POST['username']    = $user->user_login;
+		$_REQUEST['username'] = $user->user_login;
+
+		$this->prepare_verify_post( 'hcaptcha_learn_press_checkout_nonce', 'hcaptcha_learn_press_checkout', false );
+		hcaptcha()->settings()->set( 'disposable_email', [ 'on' ] );
+		$this->prepare_widget_id();
+
+		$this->expectException( Exception::class );
+		$this->expectExceptionMessage( hcap_get_error_messages()['fail'] );
+
+		( new Checkout() )->verify();
+	}
+
+	/**
 	 * Native checkout address controls.
 	 *
 	 * @return array
@@ -417,5 +449,31 @@ class CheckoutTest extends HCaptchaPluginWPTestCase {
 			'disposable current user'          => [ 'current', 'user@disposable.example', true ],
 			'permanent current user'           => [ 'current', 'safe@example.com', false ],
 		];
+	}
+
+	/** Registration must use its own proof even when dispatched inside another request. */
+	public function test_jwt_registration(): void {
+		$subject = new Register();
+		$request = new \WP_REST_Request( 'POST', '/learnpress/v1/token/register' );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Test global restoration.
+		$original = $_POST;
+		self::assertSame( 10, has_filter( 'rest_request_before_callbacks', [ $subject, 'verify_rest' ] ) );
+		self::assertWPError( $subject->verify_rest( null, [], $request ) );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Test global restoration.
+		self::assertSame( $original, $_POST );
+		$request->set_route( '/learnpress/v1/token' );
+		self::assertNull( $subject->verify_rest( null, [], $request ) );
+	}
+
+	/** Verify order creation before the native REST callback, without blocking capture. */
+	public function test_jwt_checkout(): void {
+		$subject = new Checkout();
+		$request = new \WP_REST_Request( 'POST', '/learnpress/v1/checkout' );
+		self::assertSame( 10, has_filter( 'rest_request_before_callbacks', [ $subject, 'verify_rest' ] ) );
+		self::assertWPError( $subject->verify_rest( null, [], $request ) );
+		$request->set_route( '/learnpress/v1/checkout/paypal/create-order' );
+		self::assertWPError( $subject->verify_rest( null, [], $request ) );
+		$request->set_route( '/learnpress/v1/checkout/paypal/capture' );
+		self::assertNull( $subject->verify_rest( null, [], $request ) );
 	}
 }

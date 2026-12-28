@@ -140,13 +140,31 @@ class SystemInfo extends PluginSettingsBase {
 		$data .= $this->integration_info();
 		$data .= $this->site_info();
 		$data .= $this->wp_info();
-		$data .= $this->uploads_info();
-		$data .= $this->plugins_info();
-		$data .= $this->server_info();
+
+		if ( $this->can_view_network_info() ) {
+			$data .= $this->uploads_info();
+			$data .= $this->plugins_info();
+			$data .= $this->server_info();
+		} else {
+			$data .= $this->site_plugins_info();
+			$data .= $this->header( '-- Network Info --' );
+			$data .= "Only a network administrator can see the paths, network plugins, and server configuration.\n";
+		}
 
 		$data .= $this->header( '### End System Info ###' );
 
 		return $data;
+	}
+
+	/**
+	 * Whether the current user can see information about the whole installation.
+	 *
+	 * The administrator of a site in a network manages neither the server nor the network plugins.
+	 *
+	 * @return bool
+	 */
+	private function can_view_network_info(): bool {
+		return ! is_multisite() || current_user_can( 'manage_network_options' );
 	}
 
 	/**
@@ -210,7 +228,7 @@ class SystemInfo extends PluginSettingsBase {
 					$value = 'Not required';
 					break;
 				default:
-					$value = gmdate( $format, $timestamp );
+					$value = wp_date( $format . ' P', $timestamp );
 					break;
 			}
 
@@ -330,21 +348,32 @@ class SystemInfo extends PluginSettingsBase {
 			$data .= $this->data( 'Page For Posts', $blog_page );
 		}
 
-		$data .= $this->data( 'ABSPATH', constant( 'ABSPATH' ) );
-		$data .= $this->data( 'Table Prefix', 'Length: ' . strlen( $wpdb->prefix ) . '   Status: ' . ( strlen( $wpdb->prefix ) > 16 ? 'ERROR: Too long' : 'Acceptable' ) );
+		if ( $this->can_view_network_info() ) {
+			$data .= $this->data( 'ABSPATH', constant( 'ABSPATH' ) );
+		}
+
+		$data .= $this->data( 'Table Prefix', 'Length: ' . strlen( $wpdb->prefix ) );
 		$data .= $this->data( 'WP_DEBUG', defined( 'WP_DEBUG' ) ? constant( 'WP_DEBUG' ) ? 'Enabled' : 'Disabled' : 'Not set' );
 		$data .= $this->data( 'Memory Limit', constant( 'WP_MEMORY_LIMIT' ) );
 		$data .= $this->data( 'Registered Post Stati', implode( ', ', get_post_stati() ) );
-		$data .= $this->data(
-			'Revisions',
-			constant( 'WP_POST_REVISIONS' ) ?
-				constant( 'WP_POST_REVISIONS' ) > 1 ?
-					'Limited to ' . constant( 'WP_POST_REVISIONS' ) :
-					'Enabled' :
-				'Disabled'
-		);
+		$data .= $this->data( 'Revisions', $this->get_revisions_status() );
 
 		return $data;
+	}
+
+	/**
+	 * Report a numeric revision limit separately from the boolean switch.
+	 *
+	 * @return string
+	 */
+	private function get_revisions_status(): string {
+		$limit = constant( 'WP_POST_REVISIONS' );
+
+		if ( true === $limit || (int) $limit < 0 ) {
+			return 'Enabled';
+		}
+
+		return (int) $limit > 0 ? 'Limited to ' . (int) $limit : 'Disabled';
 	}
 
 	/**
@@ -360,12 +389,16 @@ class SystemInfo extends PluginSettingsBase {
 		$data .= $this->data( 'WP_CONTENT_URL', defined( 'WP_CONTENT_URL' ) ? constant( 'WP_CONTENT_URL' ) ?: 'Disabled' : 'Not set' );
 		$data .= $this->data( 'UPLOADS', defined( 'UPLOADS' ) ? constant( 'UPLOADS' ) ?: 'Disabled' : 'Not set' );
 
-		$uploads_dir = wp_upload_dir();
+		$uploads_dir = wp_get_upload_dir();
 
-		$data .= $this->data( 'wp_uploads_dir() path', $uploads_dir['path'] );
-		$data .= $this->data( 'wp_uploads_dir() url', $uploads_dir['url'] );
-		$data .= $this->data( 'wp_uploads_dir() basedir', $uploads_dir['basedir'] );
-		$data .= $this->data( 'wp_uploads_dir() baseurl', $uploads_dir['baseurl'] );
+		if ( ! empty( $uploads_dir['error'] ) ) {
+			$data .= $this->data( 'Uploads error', $uploads_dir['error'] );
+		}
+
+		$data .= $this->data( 'wp_get_upload_dir() path', $uploads_dir['path'] );
+		$data .= $this->data( 'wp_get_upload_dir() url', $uploads_dir['url'] );
+		$data .= $this->data( 'wp_get_upload_dir() basedir', $uploads_dir['basedir'] );
+		$data .= $this->data( 'wp_get_upload_dir() baseurl', $uploads_dir['baseurl'] );
 
 		return $data;
 	}
@@ -383,6 +416,17 @@ class SystemInfo extends PluginSettingsBase {
 		$data .= $this->multisite_plugins();
 
 		return $data;
+	}
+
+	/**
+	 * Get info on plugins for the administrator of a site in a network.
+	 *
+	 * WordPress shows plugins to this user only if the network has enabled the Plugins menu.
+	 *
+	 * @return string
+	 */
+	private function site_plugins_info(): string {
+		return current_user_can( 'activate_plugins' ) ? $this->installed_plugins() : '';
 	}
 
 	/**
@@ -427,6 +471,11 @@ class SystemInfo extends PluginSettingsBase {
 
 		$plugins        = get_plugins();
 		$active_plugins = get_option( 'active_plugins', [] );
+
+		if ( is_multisite() ) {
+			// Network plugins have their own section, even when also listed as locally active.
+			$plugins = array_diff_key( $plugins, (array) get_site_option( 'active_sitewide_plugins', [] ) );
+		}
 
 		$key_length = $this->get_max_key_length( $plugins, 'Name' );
 
@@ -485,11 +534,11 @@ class SystemInfo extends PluginSettingsBase {
 			}
 
 			$plugin                                 = get_plugin_data( $plugin_path );
-			$plugin_data[ $plugin_path ]['Name']    = $plugin['Name'];
-			$plugin_data[ $plugin_path ]['Version'] = $plugin['Version'];
+			$plugin_data[ $plugin_base ]['Name']    = $plugin['Name'];
+			$plugin_data[ $plugin_base ]['Version'] = $plugin['Version'];
 		}
 
-		$key_length = $this->get_max_key_length( $plugins, 'Name' );
+		$key_length = $this->get_max_key_length( $plugin_data, 'Name' );
 
 		foreach ( $plugin_data as $plugin_path => $plugin_datum ) {
 			$update = array_key_exists( $plugin_path, $updates ) ? ' (needs update - ' . $updates[ $plugin_path ]->update->new_version . ')' : '';
@@ -518,7 +567,7 @@ class SystemInfo extends PluginSettingsBase {
 		// PHP configs... now we're getting to the important stuff.
 		$data .= $this->header( '-- PHP Configuration --' );
 		$data .= $this->data( 'Memory Limit', ini_get( 'memory_limit' ) );
-		$data .= $this->data( 'Upload Max Size', ini_get( 'upload_max_filesize' ) );
+		$data .= $this->data( 'Upload Max Size', size_format( wp_max_upload_size() ) );
 		$data .= $this->data( 'Post Max Size', ini_get( 'post_max_size' ) );
 		$data .= $this->data( 'Upload Max Filesize', ini_get( 'upload_max_filesize' ) );
 		$data .= $this->data( 'Time Limit', ini_get( 'max_execution_time' ) );

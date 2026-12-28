@@ -62,6 +62,33 @@ class APITest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * The first of two requests can log in a visitor, who still has a form signed for a guest.
+	 */
+	public function test_verify_preverified_after_login(): void {
+		$expected_id = [
+			'source'  => [],
+			'form_id' => 42,
+		];
+		$entry       = [ 'expected_id' => $expected_id ];
+		$proof       = [ 'success' => true ];
+		$spam        = hcap_get_error_messages()['spam'];
+
+		$this->prepare_verify_request( 'some response' );
+
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value( $expected_id );
+
+		wp_set_current_user( self::factory()->user->create() );
+
+		self::assertSame( $spam, API::verify( $entry ) );
+		self::assertNull( API::verify_preverified( $entry, $proof ) );
+
+		// The honeypot must be empty in the second request too.
+		$_POST['hcap_hp_test'] = 'bot value';
+
+		self::assertSame( $spam, API::verify_preverified( $entry, $proof ) );
+	}
+
+	/**
 	 * No request result can be reused before a verification has completed.
 	 */
 	public function test_can_reuse_request_result_without_prior_verification(): void {
@@ -263,6 +290,77 @@ class APITest extends HCaptchaWPTestCase {
 			remove_filter( 'hcap_blacklist_ip', '__return_true' );
 			FormSubmitTimeStore::delete_all();
 		}
+	}
+
+	/**
+	 * Test that files check the timing token, but leave it to their form.
+	 *
+	 * @param array $version Version of the token.
+	 *
+	 * @throws ReflectionException Reflection exception.
+	 * @dataProvider dp_test_verify_upload_keeps_fst_token
+	 */
+	public function test_verify_upload_keeps_fst_token( array $version ): void {
+		$now       = time();
+		$payload   = [
+			'post_id'   => '0',
+			'issued_at' => $now - 5,
+			'ttl'       => FormSubmitTime::DEFAULT_TOKEN_TTL,
+			'token_id'  => wp_generate_password( 32, false ),
+		] + $version;
+		$fst       = new FormSubmitTime();
+		$method    = $this->set_method_accessibility( $fst, 'token_from_payload' );
+		$token     = (string) $method->invoke( $fst, $payload );
+		$signature = explode( '-', $token, 2 )[1];
+		$settings  = (array) get_option( 'hcaptcha_settings', [] );
+
+		$settings['set_min_submit_time'] = 'on';
+		$settings['min_submit_time']     = '5';
+
+		update_option( 'hcaptcha_settings', $settings );
+		hcaptcha()->init_hooks();
+		FormSubmitTimeStore::delete_all();
+
+		if ( ! $version ) {
+			( new FormSubmitTimeStore() )->reserve( $signature, $payload, 'test-client', $now + MINUTE_IN_SECONDS, $now );
+		}
+
+		$this->prepare_verify_request( 'some response' );
+		remove_filter( 'hcap_verify_fst_token', '__return_true' );
+		$_POST['hcap_fst_token'] = $token;
+
+		$results = [];
+
+		foreach ( [ 'verify_upload', 'verify_upload', 'verify_post', 'verify_upload' ] as $verify ) {
+			// Each of them is a request of its own.
+			hcaptcha()->has_result = false;
+
+			$results[] = API::$verify( HCAPTCHA_NONCE, HCAPTCHA_ACTION, [] );
+		}
+
+		$payload['issued_at']    = $now;
+		$_POST['hcap_fst_token'] = (string) $method->invoke( $fst, $payload + [ 'version' => 2 ] );
+		hcaptcha()->has_result   = false;
+		$too_fast                = API::verify_upload( HCAPTCHA_NONCE, HCAPTCHA_ACTION, [] );
+
+		FormSubmitTimeStore::delete_all();
+
+		$messages = hcap_get_error_messages();
+
+		self::assertSame( [ null, null, null, $messages['fst-replayed-or-expired'] ], $results );
+		self::assertSame( $messages['fst-too-fast'], $too_fast );
+	}
+
+	/**
+	 * Data provider for test_verify_upload_keeps_fst_token().
+	 *
+	 * @return array
+	 */
+	public static function dp_test_verify_upload_keeps_fst_token(): array {
+		return [
+			'registered token' => [ [] ],
+			'stateless token'  => [ [ 'version' => 2 ] ],
+		];
 	}
 
 	/**
@@ -486,6 +584,7 @@ class APITest extends HCaptchaWPTestCase {
 			$request_checked = true;
 
 			self::assertSame( $local_ip, $parsed_args['body']['remoteip'] ?? null );
+			self::assertSame( 0, $parsed_args['redirection'] );
 
 			return [
 				'response' => [ 'code' => 200 ],
@@ -528,6 +627,41 @@ class APITest extends HCaptchaWPTestCase {
 			'publisher test mode'           => [ General::MODE_TEST_PUBLISHER ],
 			'enterprise safe end user mode' => [ General::MODE_TEST_ENTERPRISE_SAFE_END_USER ],
 			'enterprise bot detected mode'  => [ General::MODE_TEST_ENTERPRISE_BOT_DETECTED ],
+		];
+	}
+
+	/**
+	 * Test that verify_request() reaches a host that WordPress cannot check itself.
+	 *
+	 * @param string $host Verification host.
+	 *
+	 * @dataProvider dp_test_verify_request_reaches_host
+	 */
+	public function test_verify_request_reaches_host( string $host ): void {
+		add_filter(
+			'hcap_verify_host',
+			static function () use ( $host ) {
+				return $host;
+			}
+		);
+
+		$_POST['h-captcha-response'] = 'some response';
+		$_POST['hcap_hp_test']       = '';
+		$_POST['hcap_hp_sig']        = wp_create_nonce( 'hcap_hp_test' );
+
+		// WordPress has accepted the URL, and WP_HTTP_BLOCK_EXTERNAL has stopped the request in the test environment.
+		self::assertStringStartsWith( 'User has blocked requests through HTTP', (string) API::verify_request( 'some response' ) );
+	}
+
+	/**
+	 * Data provider for test_verify_request_reaches_host().
+	 *
+	 * @return array
+	 */
+	public function dp_test_verify_request_reaches_host(): array {
+		return [
+			'host resolved by an outgoing proxy' => [ 'proxy-only.invalid' ],
+			'private address of own backend'     => [ '10.1.2.3' ],
 		];
 	}
 
@@ -959,6 +1093,78 @@ class APITest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Test verify_sender().
+	 *
+	 * @param bool        $denylisted Whether the sender's IP is denylisted.
+	 * @param bool        $policy     Whether the email policy is on.
+	 * @param bool        $protect    Whether the form is protected.
+	 * @param string|null $expected   Expected error message.
+	 * @param array       $codes      Expected error codes.
+	 *
+	 * @dataProvider dp_test_verify_sender
+	 */
+	public function test_verify_sender( bool $denylisted, bool $policy, bool $protect, ?string $expected, array $codes ): void {
+		$expected_id = [
+			'source'  => [ 'some-plugin/some-plugin.php' ],
+			'form_id' => 23,
+		];
+		$entry       = EntryData::with_emails( [ 'expected_id' => $expected_id ], [ 'person@disposable.test' ] );
+		$reported    = [];
+
+		hcaptcha()->settings()->set( 'disposable_email', $policy ? [ 'on' ] : [] );
+		add_filter( 'hcap_is_disposable_email', '__return_true' );
+
+		add_filter(
+			'hcap_blacklist_ip',
+			static function () use ( $denylisted ) {
+				return $denylisted;
+			}
+		);
+		add_filter(
+			'hcap_protect_form',
+			static function ( $value, $source, $form_id ) use ( $protect, $expected_id ) {
+				return compact( 'source', 'form_id' ) === $expected_id ? $protect : $value;
+			},
+			10,
+			3
+		);
+		add_filter(
+			'hcap_verify_request',
+			static function ( $result, $deprecated, $error_info ) use ( &$reported ) {
+				$reported[] = [ $result, $error_info->codes, $error_info->expected_id ];
+
+				return $result;
+			},
+			10,
+			3
+		);
+
+		self::assertSame( $expected, API::verify_sender( $entry ) );
+
+		// Only a rejection is reported, as no hCaptcha response is verified here.
+		self::assertSame( null === $expected ? [] : [ [ $expected, $codes, $expected_id ] ], $reported );
+	}
+
+	/**
+	 * Data provider for test_verify_sender().
+	 *
+	 * @return array
+	 */
+	public function dp_test_verify_sender(): array {
+		$fail  = 'The hCaptcha is invalid.';
+		$email = 'Please use a permanent email address.';
+
+		return [
+			'allowed sender'                      => [ false, false, true, null, [] ],
+			'denylisted sender'                   => [ true, false, true, $fail, [ 'fail' ] ],
+			'disposable email'                    => [ false, true, true, $email, [ 'disposable-email' ] ],
+			'denylisted sender, disposable email' => [ true, true, true, $fail, [ 'fail' ] ],
+			'disposable email in an exempt form'  => [ false, true, false, null, [] ],
+			'denylisted sender in an exempt form' => [ true, true, false, $fail, [ 'fail' ] ],
+		];
+	}
+
+	/**
 	 * Test verify_request() with a failed honeypot.
 	 */
 	public function test_verify_request_honeypot_failure(): void {
@@ -977,9 +1183,9 @@ class APITest extends HCaptchaWPTestCase {
 	}
 
 	/**
-	 * Test verify_request() with honeypot disabled by the signed widget id.
+	 * A signed widget without an expected identity cannot disable the honeypot.
 	 */
-	public function test_verify_request_honeypot_disabled_by_widget_id(): void {
+	public function test_verify_request_unbound_widget_cannot_disable_honeypot(): void {
 		$hcaptcha_response = 'some response';
 
 		$this->prepare_verify_request( $hcaptcha_response );
@@ -993,7 +1199,67 @@ class APITest extends HCaptchaWPTestCase {
 		);
 		$_POST['hcap_hp_test']                 = 'bot value';
 
-		self::assertNull( API::verify_request( $hcaptcha_response ) );
+		self::assertSame( 'Anti-spam check failed.', API::verify_request( $hcaptcha_response ) );
+	}
+
+	/**
+	 * A custom handler has no expected identity. It accepts forms that are rendered without the additional fields.
+	 *
+	 * @param array       $id       Identity of the rendered form.
+	 * @param string|null $expected Expected result.
+	 *
+	 * @dataProvider dp_test_verify_request_without_additional_fields
+	 */
+	public function test_verify_request_without_additional_fields( array $id, ?string $expected ): void {
+		$hcaptcha_response = 'some response';
+
+		$this->prepare_verify_request( $hcaptcha_response );
+		$this->set_protected_property( hcaptcha(), 'supported_forms', null );
+		hcaptcha()->settings()->set( 'honeypot', 'on' );
+
+		unset( $_POST['hcap_hp_test'], $_POST['hcap_hp_sig'] );
+
+		if ( $id['source'] ) {
+			hcaptcha()->settings()->set( 'set_min_submit_time', 'on' );
+			remove_filter( 'hcap_verify_fst_token', '__return_true' );
+			unset( $_POST['hcap_fst_token'] );
+		}
+
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value( $id );
+
+		self::assertSame( $expected, API::verify_request( $hcaptcha_response ) );
+	}
+
+	/**
+	 * Data provider for test_verify_request_without_additional_fields().
+	 *
+	 * @return array
+	 */
+	public function dp_test_verify_request_without_additional_fields(): array {
+		return [
+			'shortcode'                       => [
+				[
+					'source'  => [],
+					'form_id' => 0,
+				],
+				'Anti-spam check failed.',
+			],
+			'shortcode with honeypot="false"' => [
+				[
+					'source'   => [],
+					'form_id'  => 0,
+					'honeypot' => false,
+				],
+				null,
+			],
+			'form of another plugin'          => [
+				[
+					'source'  => [ 'some-plugin/some-plugin.php' ],
+					'form_id' => 1,
+				],
+				null,
+			],
+		];
 	}
 
 	/**

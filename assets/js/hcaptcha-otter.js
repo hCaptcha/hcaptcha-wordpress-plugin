@@ -4,6 +4,12 @@ const hCaptchaOtter = window.hCaptchaOtter || ( function( window ) {
 	const app = {
 		init() {
 			wp.hooks.addFilter(
+				'hcaptcha.formSelector',
+				'hcaptcha-otter',
+				( selector ) => selector + ', div.otter-form__container',
+			);
+
+			wp.hooks.addFilter(
 				'hcaptcha.ajaxSubmitButton',
 				'hcaptcha',
 				( isAjaxSubmitButton, submitButtonElement ) => {

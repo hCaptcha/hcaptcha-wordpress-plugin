@@ -69,7 +69,7 @@ class EventsTable extends TableBase {
 
 		return [
 			'name'     => [
-				'name',
+				'source',
 				false,
 				__( 'Source', 'hcaptcha-for-forms-and-more' ),
 				__( 'Table ordered by Source.', 'hcaptcha-for-forms-and-more' ),
@@ -187,12 +187,12 @@ class EventsTable extends TableBase {
 	 * @noinspection PhpUnused PhpUnused.
 	 */
 	protected function column_date_gmt( object $item ): string {
-		$date    = $item->date_gmt;
-		$wp_date = wp_date( $this->datetime_format['date'] . ' ' . $this->datetime_format['time'], strtotime( $date ) );
+		$timestamp = strtotime( $item->date_gmt . ' UTC' );
+		$wp_date   = wp_date( $this->datetime_format['date'] . ' ' . $this->datetime_format['time'], $timestamp );
 
 		return sprintf(
 			'<time datetime="%s">%s</time>',
-			esc_attr( $date ),
+			esc_attr( gmdate( 'Y-m-d\TH:i:s\Z', $timestamp ) ),
 			esc_html( $wp_date )
 		);
 	}

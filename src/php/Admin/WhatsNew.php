@@ -9,6 +9,7 @@ namespace HCaptcha\Admin;
 
 use HCaptcha\Helpers\Request;
 use HCaptcha\Settings\General;
+use HCaptcha\Settings\SettingsStorage;
 
 /**
  * Class WhatsNew.
@@ -40,7 +41,7 @@ class WhatsNew extends NotificationsBase {
 	/**
 	 * Settings key for a last shown What's New version.
 	 */
-	private const WHATS_NEW_KEY = 'whats_new_last_shown_version';
+	public const WHATS_NEW_KEY = 'whats_new_last_shown_version';
 
 	/**
 	 * Method prefix.
@@ -267,8 +268,9 @@ class WhatsNew extends NotificationsBase {
 				id="hcaptcha-whats-new-modal" class="hcaptcha-whats-new-modal"
 				style="display: <?php echo esc_attr( $display_attr ); ?>;">
 			<div class="hcaptcha-whats-new-modal-bg"></div>
-			<div class="hcaptcha-whats-new-modal-popup">
-				<button id="hcaptcha-whats-new-close" class="hcaptcha-whats-new-close"></button>
+			<div class="hcaptcha-whats-new-modal-popup" role="dialog" aria-modal="true" aria-labelledby="hcaptcha-whats-new-title">
+				<button id="hcaptcha-whats-new-close" class="hcaptcha-whats-new-close" type="button"
+						aria-label="<?php esc_attr_e( 'Close', 'hcaptcha-for-forms-and-more' ); ?>"></button>
 				<div class="hcaptcha-whats-new-header">
 					<div class="hcaptcha-whats-new-icon">
 						<img
@@ -276,7 +278,7 @@ class WhatsNew extends NotificationsBase {
 								alt="Icon">
 					</div>
 					<div class="hcaptcha-whats-new-title">
-						<h1>
+						<h1 id="hcaptcha-whats-new-title">
 							<?php esc_html_e( "What's New in hCaptcha", 'hcaptcha-for-forms-and-more' ); ?>
 							<?php $this->render_version_selector( $version ); ?>
 						</h1>
@@ -373,7 +375,7 @@ class WhatsNew extends NotificationsBase {
 			'title'   => __( 'Friction-Free “No CAPTCHA” & 99.9% Passive Modes', 'hcaptcha-for-forms-and-more' ),
 			'message' =>
 				sprintf(
-				/* translators: 1: Pro link, 2: size select link. */
+				/* translators: 1: Pro link, 2: Size select link. */
 					__( '%1$s and use %2$s. The hCaptcha widget will not appear, and the Challenge popup will be shown only to bots.', 'hcaptcha-for-forms-and-more' ),
 					sprintf(
 						'<a href="%1$s" target="_blank">%2$s</a>',
@@ -688,7 +690,7 @@ class WhatsNew extends NotificationsBase {
 		$urls = $this->prepare_urls();
 
 		$block_events_dashboard = [
-			'type'    => 'left',
+			'type'    => 'center',
 			'badge'   => __( 'New Feature', 'hcaptcha-for-forms-and-more' ),
 			'title'   => __( 'Events Dashboard', 'hcaptcha-for-forms-and-more' ),
 			'message' => sprintf(
@@ -700,10 +702,6 @@ class WhatsNew extends NotificationsBase {
 			'button'  => [
 				'url'  => $urls['events'],
 				'text' => __( 'Open Events', 'hcaptcha-for-forms-and-more' ),
-			],
-			'image'   => [
-				'url'      => $urls['events_dashboard_img'],
-				'lightbox' => true,
 			],
 		];
 
@@ -936,6 +934,14 @@ class WhatsNew extends NotificationsBase {
 	 */
 	protected function update_whats_new( string $version ): void {
 		if ( ! $this->is_valid_version( $version ) ) {
+			return;
+		}
+
+		// Another settings tab may already have dismissed a newer release.
+		$shown = SettingsStorage::get()[ self::WHATS_NEW_KEY ] ?? '';
+		$shown = is_string( $shown ) ? $this->normalize_version( $shown ) : '';
+
+		if ( '' !== $shown && version_compare( $shown, $this->normalize_version( $version ), '>=' ) ) {
 			return;
 		}
 

@@ -15,11 +15,13 @@ use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Kadence\BlockParser;
 use HCaptcha\Kadence\AdvancedForm;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
+use Kadence_Blocks_Form_Captcha_Settings;
 use KB_Ajax_Advanced_Form;
 use Mockery;
 use ReflectionException;
 use ReflectionMethod;
 use ReflectionProperty;
+use WP_REST_Request;
 
 /**
  * Test Kadence AdvancedForm.
@@ -104,7 +106,7 @@ class AdvancedFormTest extends HCaptchaPluginWPTestCase {
 			self::assertSame( 9, has_action( 'wp_ajax_kb_process_advanced_form_submit', [ $subject, 'process_ajax' ] ) );
 			self::assertSame( 9, has_action( 'wp_ajax_nopriv_kb_process_advanced_form_submit', [ $subject, 'process_ajax' ] ) );
 			self::assertTrue( has_filter( 'pre_option_kadence_blocks_hcaptcha_site_key' ) );
-			self::assertTrue( has_filter( 'pre_option_kadence_blocks_hcaptcha_secret_key' ) );
+			self::assertFalse( has_filter( 'pre_option_kadence_blocks_hcaptcha_secret_key' ) );
 			self::assertSame( 10, has_action( 'enqueue_block_editor_assets', [ $subject, 'editor_assets' ] ) );
 		}
 	}
@@ -173,6 +175,16 @@ class AdvancedFormTest extends HCaptchaPluginWPTestCase {
 		self::assertFalse( $this->get_protected_property( $subject, 'has_captcha' ) );
 		self::assertSame( $expected, $subject->render_block( $block_content, $block, $instance ) );
 		self::assertTrue( $this->get_protected_property( $subject, 'has_captcha' ) );
+
+		$subject->render_block_data(
+			[
+				'blockName' => 'kadence/advanced-form',
+				'attrs'     => [ 'id' => 6 ],
+			]
+		);
+		$block['blockName'] = 'kadence/advanced-form-submit';
+		$next               = $subject->render_block( $search . '"></div>', $block, $instance );
+		self::assertStringContainsString( 'name="hcaptcha-widget-id"', $next );
 	}
 
 	/**
@@ -241,6 +253,67 @@ class AdvancedFormTest extends HCaptchaPluginWPTestCase {
 		self::assertStringContainsString( 'class="wp-block-kadence-advanced-form', $output );
 		self::assertStringContainsString( 'class="kb-button kt-button button kb-adv-form-submit-button', $output );
 		self::assertSame( end( $form_ids ), BlockParser::$form_id );
+	}
+
+	/**
+	 * Kadence scripts are removed also when only an earlier form on the page has a native CAPTCHA.
+	 *
+	 * @param string   $provider Native provider in the option names.
+	 * @param string   $handle   Native script handle.
+	 * @param string[] $captchas Native CAPTCHA blocks of the forms.
+	 *
+	 * @dataProvider dp_test_native_scripts_of_several_forms
+	 */
+	public function test_native_scripts_of_several_forms( string $provider, string $handle, array $captchas ): void {
+		update_option( "kadence_blocks_{$provider}_site_key", 'native-site-key' );
+		update_option( "kadence_blocks_{$provider}_secret_key", 'native-secret-key' );
+		hcaptcha()->settings()->set( 'kadence_status', [ 'advanced_form' ] );
+		wp_dequeue_script( $handle );
+
+		$document = '';
+
+		foreach ( $captchas as $index => $captcha ) {
+			$form_id = wp_insert_post(
+				[
+					'post_type'    => 'kadence_form',
+					'post_status'  => 'publish',
+					'post_title'   => 'Form ' . $index,
+					'post_content' => '<!-- wp:kadence/advanced-form -->' . $captcha . '<!-- wp:kadence/advanced-form-submit {"uniqueID":"scripts-submit-' . $index . '","text":"Submit"} /--><!-- /wp:kadence/advanced-form -->',
+				]
+			);
+
+			$document .= '<!-- wp:kadence/advanced-form {"id":' . $form_id . ',"uniqueID":"scripts-' . $index . '"} /-->';
+		}
+
+		$subject = new AdvancedForm();
+		$output  = do_blocks( $document );
+
+		self::assertSame( count( $captchas ), substr_count( $output, 'name="hcaptcha-widget-id"' ) );
+		self::assertStringNotContainsString( 'native-site-key', $output );
+		self::assertTrue( wp_script_is( $handle ) );
+
+		$subject->dequeue_kadence_captcha_api();
+
+		self::assertFalse( wp_script_is( $handle ) );
+		self::assertFalse( wp_script_is( $handle, 'registered' ) );
+	}
+
+	/**
+	 * Data provider for test_native_scripts_of_several_forms().
+	 *
+	 * @return array
+	 */
+	public function dp_test_native_scripts_of_several_forms(): array {
+		$recaptcha = '<!-- wp:kadence/advanced-form-captcha {"uniqueID":"scripts-captcha","type":"googlev2"} /-->';
+		// The parser removes only the direct hCaptcha blocks of the form.
+		$hcaptcha = '<!-- wp:group --><div class="wp-block-group"><!-- wp:kadence/advanced-form-captcha {"uniqueID":"scripts-captcha","type":"hcaptcha"} /--></div><!-- /wp:group -->';
+
+		return [
+			'reCAPTCHA in the first form' => [ 'recaptcha', 'kadence-blocks-recaptcha', [ $recaptcha, '' ] ],
+			'reCAPTCHA in the last form'  => [ 'recaptcha', 'kadence-blocks-recaptcha', [ '', $recaptcha ] ],
+			'hCaptcha in the first form'  => [ 'hcaptcha', 'kadence-blocks-hcaptcha', [ $hcaptcha, '', '' ] ],
+			'hCaptcha in the last form'   => [ 'hcaptcha', 'kadence-blocks-hcaptcha', [ '', $hcaptcha ] ],
+		];
 	}
 
 	/**
@@ -326,6 +399,49 @@ HTML;
 		self::assertSame( 'john@example.com', $entry['data']['Email'] );
 		self::assertSame( 'john@example.com', $entry['data']['email'] );
 		self::assertSame( 'Hello there', $entry['data']['Message'] );
+	}
+
+	/**
+	 * Test that process_ajax() turns off the native validation of the verified form.
+	 *
+	 * @param string $type Native captcha type.
+	 * @param string $name Native option name part.
+	 *
+	 * @return void
+	 * @dataProvider dp_test_process_ajax_disables_native_validation
+	 */
+	public function test_process_ajax_disables_native_validation( string $type, string $name ): void {
+		$attributes = [ 'type' => $type ];
+
+		update_option( "kadence_blocks_{$name}_site_key", 'native site key' );
+		update_option( "kadence_blocks_{$name}_secret_key", 'native secret key' );
+
+		$this->prepare_verify_request( 'some response' );
+		$this->prepare_widget_id( 0 );
+
+		set_current_screen( 'some' );
+
+		$subject = new AdvancedForm();
+
+		self::assertTrue( ( new Kadence_Blocks_Form_Captcha_Settings( $attributes ) )->is_valid );
+
+		$subject->process_ajax();
+
+		self::assertFalse( ( new Kadence_Blocks_Form_Captcha_Settings( $attributes ) )->is_valid );
+	}
+
+	/**
+	 * Data provider for test_process_ajax_disables_native_validation().
+	 *
+	 * @return array
+	 */
+	public function dp_test_process_ajax_disables_native_validation(): array {
+		return [
+			'reCAPTCHA v2' => [ 'googlev2', 'recaptcha' ],
+			'reCAPTCHA v3' => [ 'googlev3', 'recaptcha' ],
+			'Turnstile'    => [ 'turnstile', 'turnstile' ],
+			'hCaptcha'     => [ 'hcaptcha', 'hcaptcha' ],
+		];
 	}
 
 	/**
@@ -565,8 +681,43 @@ HTML;
 		new AdvancedForm();
 
 		self::assertSame( $site_key, apply_filters( 'pre_option_kadence_blocks_hcaptcha_site_key', 'some' ) );
-		self::assertSame( $secret_key, apply_filters( 'pre_option_kadence_blocks_hcaptcha_secret_key', 'some' ) );
+		self::assertSame( 'some', apply_filters( 'pre_option_kadence_blocks_hcaptcha_secret_key', 'some' ) );
 	}
+
+	/**
+	 * Test that the REST API settings route shows the site key only.
+	 *
+	 * @return void
+	 */
+	public function test_settings_route_does_not_show_secret_key(): void {
+		add_filter(
+			'hcap_site_key',
+			static function () {
+				return 'some site key';
+			}
+		);
+		add_filter(
+			'hcap_secret_key',
+			static function () {
+				return 'some secret key';
+			}
+		);
+		update_option( 'kadence_blocks_hcaptcha_secret_key', 'native secret key' );
+		wp_set_current_user( 1 );
+		set_current_screen( 'some' );
+
+		// Kadence Blocks before 3.9.3 returns secret keys unmasked.
+		remove_all_filters( 'rest_pre_get_setting' );
+
+		new AdvancedForm();
+
+		$data = rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/settings' ) )->get_data();
+
+		self::assertSame( 'some site key', $data['kadence_blocks_hcaptcha_site_key'] );
+		self::assertSame( 'native secret key', $data['kadence_blocks_hcaptcha_secret_key'] );
+		self::assertNotContains( 'some secret key', $data );
+	}
+
 	/**
 	 * Apply email policy to every trusted advanced email field.
 	 *

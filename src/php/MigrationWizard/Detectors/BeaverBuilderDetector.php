@@ -17,9 +17,6 @@ use HCaptcha\MigrationWizard\DetectionResult;
  * as a serialized flat array of node objects, each containing a 'settings' object.
  */
 class BeaverBuilderDetector extends AbstractDetector {
-	/** Layouts loaded per database query. */
-	private const LAYOUT_BATCH_SIZE = 100;
-
 
 	/**
 	 * Beaver Builder plugin slug.
@@ -79,22 +76,35 @@ class BeaverBuilderDetector extends AbstractDetector {
 
 		$has_key = '%' . $wpdb->esc_like( 'recaptcha_site_key' ) . '%';
 
-		$found = [];
+		$found   = [];
+		$last_id = 0;
 
-		for ( $offset = 0; ; $offset += self::LAYOUT_BATCH_SIZE ) {
+		for ( $remaining = static::SCAN_MAX_POSTS; $remaining > 0; $remaining -= $batch_size ) {
+			$batch_size = min( $remaining, static::SCAN_BATCH_SIZE );
+
+			// Look ahead on the last page to distinguish a complete scan from a truncated one.
+			$limit = $remaining === $batch_size ? $batch_size + 1 : $batch_size;
+
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-			$meta_values = $wpdb->get_col(
+			$layouts = $wpdb->get_results(
 				$wpdb->prepare(
-					"SELECT pm.meta_value FROM $wpdb->postmeta pm INNER JOIN $wpdb->posts p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND pm.meta_value LIKE %s AND p.post_status IN ('publish', 'private') ORDER BY pm.meta_id ASC LIMIT %d OFFSET %d",
+					"SELECT pm.meta_id, pm.meta_value FROM $wpdb->postmeta pm INNER JOIN $wpdb->posts p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND pm.meta_value LIKE %s AND p.post_status IN ('publish', 'private') AND pm.meta_id > %d ORDER BY pm.meta_id ASC LIMIT %d",
 					'_fl_builder_data',
 					$has_key,
-					self::LAYOUT_BATCH_SIZE,
-					$offset
+					$last_id,
+					$limit
 				)
 			);
 
-			foreach ( $meta_values as $meta_value ) {
-				$data = maybe_unserialize( $meta_value );
+			foreach ( $layouts as $index => $layout ) {
+				if ( $index === $batch_size ) {
+					$this->limit_reached = true;
+
+					break;
+				}
+
+				$last_id = (int) $layout->meta_id;
+				$data    = maybe_unserialize( $layout->meta_value );
 
 				if ( ! is_array( $data ) ) {
 					continue;
@@ -113,7 +123,7 @@ class BeaverBuilderDetector extends AbstractDetector {
 				}
 			}
 
-			if ( count( $meta_values ) < self::LAYOUT_BATCH_SIZE ) {
+			if ( count( $layouts ) < $batch_size ) {
 				break;
 			}
 		}

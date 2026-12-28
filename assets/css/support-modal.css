@@ -172,8 +172,12 @@ body.hcaptcha-support-modal-open {
 	background: #f6f7f7;
 }
 
-.hcaptcha-support-status {
-	min-height: 20px;
+.hcaptcha-support-modal-footer > .description {
+	margin: 0 0 10px;
+}
+
+.hcaptcha-support-status:not(:empty) {
+	margin-top: 8px;
 	line-height: 1.4;
 }
 
@@ -187,7 +191,7 @@ body.hcaptcha-support-modal-open {
 
 .hcaptcha-support-actions {
 	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
+	grid-template-columns: repeat(2, minmax(0, 1fr));
 	align-items: flex-start;
 	gap: 14px 12px;
 	width: 100%;
@@ -200,11 +204,6 @@ body.hcaptcha-support-modal-open {
 	align-items: center;
 	gap: 6px 8px;
 	min-width: 0;
-}
-
-.hcaptcha-support-copy-action .hcaptcha-support-status {
-	flex-basis: 100%;
-	margin: 0;
 }
 
 .hcaptcha-support-action-description {
@@ -231,8 +230,6 @@ body.hcaptcha-support-modal-open {
 	border-color: #5c6f8a transparent transparent;
 }
 
-.hcaptcha-support-action:hover .hcaptcha-support-action-description,
-.hcaptcha-support-action:focus-within .hcaptcha-support-action-description,
 .hcaptcha-support-action.is-description-open .hcaptcha-support-action-description {
 	display: block;
 }
@@ -339,9 +336,5 @@ body.hcaptcha-support-modal-open {
 
 	.hcaptcha-support-actions {
 		gap: 10px;
-	}
-
-	.hcaptcha-support-status {
-		min-height: 0;
 	}
 }

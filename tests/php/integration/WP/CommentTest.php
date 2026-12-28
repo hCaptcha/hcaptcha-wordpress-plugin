@@ -13,12 +13,14 @@
 namespace HCaptcha\Tests\Integration\WP;
 
 use HCaptcha\Blocksy\ProductReview;
+use HCaptcha\Divi\Comment as DiviComment;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
 use HCaptcha\WP\Comment;
 use Mockery;
 use ReflectionException;
 use tad\FunctionMocker\FunctionMocker;
+use WP_Comment;
 use WP_Error;
 use WP_REST_Request;
 
@@ -31,11 +33,33 @@ use WP_REST_Request;
 class CommentTest extends HCaptchaWPTestCase {
 
 	/**
+	 * Classes loaded before the test.
+	 *
+	 * @var array
+	 */
+	private array $loaded_classes = [];
+
+	/**
+	 * Set up the test.
+	 *
+	 * @throws ReflectionException ReflectionException.
+	 */
+	public function setUp(): void {
+		parent::setUp();
+
+		$this->loaded_classes = $this->get_protected_property( hcaptcha(), 'loaded_classes' );
+	}
+
+	/**
 	 * Tear down the test.
+	 *
+	 * @throws ReflectionException ReflectionException.
 	 */
 	public function tearDown(): void {
+		$this->set_protected_property( hcaptcha(), 'loaded_classes', $this->loaded_classes );
+
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing
-		unset( $GLOBALS['current_screen'], $_GET['rest_route'] );
+		unset( $GLOBALS['current_screen'], $GLOBALS['et_pb_comments_print'], $_GET['rest_route'] );
 
 		parent::tearDown();
 	}
@@ -61,7 +85,7 @@ class CommentTest extends HCaptchaWPTestCase {
 		self::assertSame( 20, has_filter( 'pre_comment_approved', [ $subject, 'pre_comment_approved' ] ) );
 		self::assertSame( 10, has_filter( 'rest_preprocess_comment', [ $subject, 'verify_rest_comment' ] ) );
 		$blocksy = new ProductReview();
-		self::assertFalse( has_filter( 'rest_preprocess_comment', [ $blocksy, 'verify_rest_comment' ] ) );
+		self::assertSame( 10, has_filter( 'rest_preprocess_comment', [ $blocksy, 'verify_rest_comment' ] ) );
 	}
 
 	/**
@@ -274,6 +298,11 @@ class CommentTest extends HCaptchaWPTestCase {
 		ob_start();
 		$subject->display_signature();
 		self::assertSame( $echo_output, ob_get_clean() );
+
+		// WordPress passes an empty string to an action without arguments.
+		ob_start();
+		$subject->display_signature( '' );
+		self::assertSame( $echo_output, ob_get_clean() );
 	}
 
 	/**
@@ -365,7 +394,7 @@ class CommentTest extends HCaptchaWPTestCase {
 	/**
 	 * Test add_captcha() when not active.
 	 *
-	 * @throws ReflectionException ReflectionException.
+	 * The form gets only the signatures, which tell every comment integration that there is no widget.
 	 */
 	public function test_add_captcha_when_NOT_active(): void {
 		$form_id      = 1;
@@ -374,21 +403,161 @@ class CommentTest extends HCaptchaWPTestCase {
 			"<input type='hidden' name='comment_post_ID' value='$form_id' id='comment_post_ID' />" .
 			"<input type='hidden' name='comment_parent' id='comment_parent' value='0' />" .
 			'</p>';
-		$hcap_widget  = $this->get_hcap_widget(
+		$expected     =
+			HCaptcha::get_signature( ProductReview::class, $form_id, false ) .
+			HCaptcha::get_signature( Comment::class, $form_id, false ) .
+			$submit_field;
+
+		new ProductReview();
+
+		self::assertSame( $expected, ( new Comment() )->add_captcha( $submit_field, [] ) );
+		self::assertFalse( hcaptcha()->form_shown );
+	}
+
+	/**
+	 * Other comment forms work without hCaptcha when only Divi comments are protected.
+	 *
+	 * @param string $post_type    Post type.
+	 * @param bool   $with_reviews Whether product reviews are protected.
+	 * @param bool   $after_module Whether the form follows the Comments module of Divi on the page.
+	 *
+	 * @throws ReflectionException ReflectionException.
+	 *
+	 * @dataProvider dp_test_form_without_widget
+	 */
+	public function test_form_without_widget( string $post_type, bool $with_reviews, bool $after_module ): void {
+		$this->load_comment_classes( array_merge( [ DiviComment::class, Comment::class ], $with_reviews ? [ ProductReview::class ] : [] ) );
+
+		if ( $after_module ) {
+			$GLOBALS['et_pb_comments_print'] = false; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound
+		}
+
+		$form = $this->get_comment_form( $post_type, $after_module );
+
+		self::assertInstanceOf( WP_Comment::class, $this->send_comment_form( $form ) );
+		self::assertStringNotContainsString( '<h-captcha', $form );
+		self::assertStringNotContainsString( 'name="hcaptcha-widget-id"', $form );
+	}
+
+	/**
+	 * Data provider for test_form_without_widget().
+	 *
+	 * @return array
+	 */
+	public function dp_test_form_without_widget(): array {
+		return [
+			'post'                                => [ 'post', false, false ],
+			'post, product reviews are protected' => [ 'post', true, false ],
+			'product'                             => [ 'product', false, false ],
+			'product, form after the Divi module' => [ 'product', false, true ],
+		];
+	}
+
+	/**
+	 * The form of the Divi Comments module requires hCaptcha. Its widget comes from the Divi integration, when it is on.
+	 *
+	 * @param bool $wp_active   Whether WordPress comments are protected.
+	 * @param bool $divi_active Whether Divi comments are protected.
+	 *
+	 * @throws ReflectionException ReflectionException.
+	 *
+	 * @dataProvider dp_test_divi_form
+	 */
+	public function test_divi_form( bool $wp_active, bool $divi_active ): void {
+		hcaptcha()->settings()->set( 'wp_status', $wp_active ? [ 'comment' ] : [] );
+		$this->load_comment_classes( $divi_active ? [ DiviComment::class, Comment::class ] : [ Comment::class ] );
+
+		$form = $this->get_comment_form( 'post', true );
+
+		self::assertSame( $divi_active ? 0 : 1, substr_count( $form, '<h-captcha' ) );
+		self::assertWPError( $this->send_comment_form( $form ) );
+		self::assertInstanceOf( WP_Comment::class, $this->send_comment_form( $form, true ) );
+	}
+
+	/**
+	 * Data provider for test_divi_form().
+	 *
+	 * @return array
+	 */
+	public function dp_test_divi_form(): array {
+		return [
+			'only Divi comments are protected'      => [ false, true ],
+			'only WordPress comments are protected' => [ true, false ],
+			'both are protected'                    => [ true, true ],
+		];
+	}
+
+	/**
+	 * Load classes of comment integrations.
+	 *
+	 * @param string[] $classes Class names.
+	 *
+	 * @throws ReflectionException ReflectionException.
+	 */
+	private function load_comment_classes( array $classes ): void {
+		$loaded_classes = array_diff_key( $this->loaded_classes, array_flip( [ DiviComment::class, Comment::class, ProductReview::class ] ) );
+
+		foreach ( $classes as $class ) {
+			$loaded_classes[ $class ] = new $class();
+		}
+
+		$this->set_protected_property( hcaptcha(), 'loaded_classes', $loaded_classes );
+	}
+
+	/**
+	 * Get the comment form of a new post.
+	 *
+	 * @param string $post_type Post type.
+	 * @param bool   $is_divi   Whether the form has the submit button of Divi.
+	 *
+	 * @return string
+	 */
+	private function get_comment_form( string $post_type, bool $is_divi = false ): string {
+		$post_id = self::factory()->post->create(
 			[
-				'source'  => [ 'WordPress' ],
-				'form_id' => $form_id,
+				'post_type'      => $post_type,
+				'comment_status' => 'open',
 			]
 		);
-		$expected     = $hcap_widget . '
-		' . $submit_field;
 
-		$subject = Mockery::mock( Comment::class )->makePartial();
+		ob_start();
+		comment_form( $is_divi ? [ 'id_submit' => 'et_pb_submit' ] : [], $post_id );
 
-		// Test when the hCaptcha plugin is not active.
-		$this->set_protected_property( $subject, 'active', false );
+		return (string) ob_get_clean();
+	}
 
-		self::assertSame( $expected, $subject->add_captcha( $submit_field, [] ) );
+	/**
+	 * Send the comment form, as the page does.
+	 *
+	 * @param string $form   Comment form.
+	 * @param bool   $solved Whether the visitor has solved hCaptcha.
+	 *
+	 * @return WP_Comment|WP_Error
+	 */
+	private function send_comment_form( string $form, bool $solved = false ) {
+		preg_match_all( '/<input[^>]+?name=["\']([^"\']+)["\'][^>]+?value=["\']([^"\']*)["\']/', $form, $fields );
+
+		$data  = array_merge(
+			array_combine( $fields[1], $fields[2] ),
+			[
+				'author'  => 'Author',
+				'email'   => 'author@example.com',
+				'comment' => wp_generate_password(),
+			]
+		);
+		$_POST = $data;
+
+		hcaptcha()->has_result = false;
+
+		if ( $solved ) {
+			$this->prepare_verify_request( 'some response' );
+		}
+
+		// Notifications look up the domain of the visitor.
+		add_filter( 'notify_moderator', '__return_false' );
+		add_filter( 'notify_post_author', '__return_false' );
+
+		return wp_handle_comment_submission( $data );
 	}
 
 	/**
@@ -697,5 +866,51 @@ class CommentTest extends HCaptchaWPTestCase {
 		];
 
 		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value( $id );
+	}
+
+	/** A signed handoff cannot outlive the review verifier or its approval hook. */
+	public function test_review_delegation_requires_active_owner(): void {
+		$id      = self::factory()->post->create( [ 'post_type' => 'product' ] );
+		$data    = [
+			'comment_post_ID'      => $id,
+			'comment_author'       => 'Reviewer',
+			'comment_author_email' => 'reviewer@example.org',
+			'comment_author_url'   => '',
+			'comment_content'      => 'Review',
+			'comment_agent'        => '',
+		];
+		$review  = new ProductReview();
+		$subject = new Comment();
+		$this->set_protected_property( $subject, 'active', true );
+		$loaded = $this->get_protected_property( hcaptcha(), 'loaded_classes' );
+
+		try {
+			$this->set_protected_property( hcaptcha(), 'loaded_classes', [ ProductReview::class => $review ] + $loaded );
+
+			foreach ( [ Comment::class, ProductReview::class ] as $class ) {
+				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
+				$name           = HCaptcha::HCAPTCHA_SIGNATURE . '-' . base64_encode( $class );
+				$_POST[ $name ] = $this->get_encoded_signature( $class, HCaptcha::get_class_source( $class ), $id, ProductReview::class === $class );
+			}
+
+			$subject->verify( $data );
+			self::assertTrue( $subject->pre_comment_approved( true, $data ) );
+
+			// The review verifier skips AJAX requests.
+			add_filter( 'wp_doing_ajax', '__return_true' );
+			$subject->verify_submission( $data );
+			self::assertWPError( $subject->pre_comment_approved( true, $data ) );
+			remove_filter( 'wp_doing_ajax', '__return_true' );
+
+			remove_filter( 'preprocess_comment', [ $review, 'verify' ], - PHP_INT_MAX );
+			$subject->verify( $data );
+			self::assertWPError( $subject->pre_comment_approved( true, $data ) );
+
+			$this->set_protected_property( hcaptcha(), 'loaded_classes', array_diff_key( $loaded, [ ProductReview::class => true ] ) );
+			$subject->verify( $data );
+			self::assertWPError( $subject->pre_comment_approved( true, $data ) );
+		} finally {
+			$this->set_protected_property( hcaptcha(), 'loaded_classes', $loaded );
+		}
 	}
 }

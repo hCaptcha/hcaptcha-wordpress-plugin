@@ -1,5 +1,5 @@
 /**
- * Pass the Pay for Order hCaptcha to gateway REST payments of the order.
+ * Pass the Pay for Order or Add Payment Method challenge to gateway REST requests.
  *
  * Payment Plugins for Stripe sends the solved token to its REST route, which spends it.
  * After a declined card, the visitor needs a new token for the next attempt. A successful
@@ -8,17 +8,22 @@
  * Express payments of WooPayments and WooCommerce Stripe pay the order through the
  * Store API without the form fields. The widget fields are added to that request, and
  * the widget is reset when the payment fails.
+ *
+ * The same is done for the requests of WooPayments and WooCommerce Stripe that confirm
+ * a new card of the account before its form is submitted.
  */
 ( function() {
 	const stripeRoute = '/wc-stripe/v1/order/pay';
 	const storeApiRoute = /^\/wc\/store(?:\/v1)?\/checkout\/\d+\/?$/i;
-	const settings = window.HCaptchaWCOrderPayObject || {};
+	const setup = window.HCaptchaWCSetupObject;
+	const settings = setup || window.HCaptchaWCOrderPayObject || {};
+	const formId = setup?.formId || 'order_review';
 	const nonceName = settings.nonceName || 'hcaptcha_wc_order_pay_nonce';
 	let pendingPayment;
 
 	// An async express challenge must not also resume a previous native submit.
 	wp.hooks.addFilter( 'hcaptcha.renderParams', 'hcaptcha/wc-order-pay', ( params, widget ) => {
-		if ( ! widget.closest( '#order_review' ) ) {
+		if ( ! widget.closest( `#${ formId }` ) ) {
 			return params;
 		}
 
@@ -73,12 +78,12 @@
 	}
 
 	/**
-	 * Get the order payment form.
+	 * Get the order payment or payment method form.
 	 *
 	 * @return {HTMLElement|null} Form.
 	 */
 	function getForm() {
-		return document.getElementById( 'order_review' );
+		return document.getElementById( formId );
 	}
 
 	/**
@@ -219,6 +224,117 @@
 		} );
 	}
 
+	// Official Stripe uses jQuery for authenticated setup confirmation.
+	if ( setup && window.jQuery ) {
+		window.jQuery.ajaxPrefilter( ( options, original, request ) => {
+			const form = getForm();
+			if ( ! form || options.crossDomain || String( options.type ).toUpperCase() !== 'POST' || typeof options.data !== 'string' ) {
+				return;
+			}
+
+			const url = new URL( options.url, document.baseURI );
+			const data = new URLSearchParams( options.data );
+			const confirm = data.get( 'action' ) === 'wc_stripe_create_and_confirm_setup_intent';
+			const legacy = url.searchParams.get( 'wc-ajax' ) === 'wc_stripe_create_setup_intent';
+			if ( url.origin !== window.location.origin || ( ! confirm && ! legacy ) ) {
+				return;
+			}
+
+			const create = options.xhr;
+			options.xhr = function() {
+				const xhr = create.call( this );
+				const send = xhr.send.bind( xhr );
+				xhr.send = ( body ) => {
+					if ( pendingPayment ) {
+						request.abort();
+						return;
+					}
+
+					const widget = form.querySelector( 'h-captcha.h-captcha' );
+					pendingPayment = { form, widget };
+					request.always( ( result ) => {
+						pendingPayment = null;
+						if ( result?.success === false || result?.status === 'error' ) {
+							resetWidget();
+						}
+					} );
+					request.fail( resetWidget );
+					payOrder( {}, ( { data: fields } ) => {
+						if ( request.state() !== 'pending' ) {
+							return;
+						}
+						const params = new URLSearchParams( body );
+						for ( const [ name, value ] of Object.entries( fields ) ) {
+							params.set( name, value );
+						}
+						params.set( 'payment_method', form.querySelector( '[name="payment_method"]:checked' )?.value || 'stripe' );
+						send( params.toString() );
+					}, form, widget ).catch( () => request.abort() );
+				};
+				return xhr;
+			};
+		} );
+	}
+
+	/**
+	 * Get the body of the WooPayments request that confirms a new card.
+	 *
+	 * @param {string|URL|Request} resource Requested resource.
+	 * @param {Object}             options  Request options.
+	 *
+	 * @return {FormData|null} Request body.
+	 */
+	function getCardBody( resource, options ) {
+		const body = options?.body;
+
+		if ( ! ( body instanceof FormData ) || 'create_setup_intent' !== body.get( 'action' ) ) {
+			return null;
+		}
+
+		return new URL( resource?.url ?? resource, document.baseURI ).origin === window.location.origin ? body : null;
+	}
+
+	// WooPayments confirms the card before it submits the form.
+	if ( setup && window.fetch ) {
+		const previousFetch = window.fetch;
+
+		window.fetch = function( ...args ) {
+			const form = getForm();
+			const body = getCardBody( ...args );
+
+			if ( ! form || ! body ) {
+				return previousFetch.apply( this, args );
+			}
+
+			if ( pendingPayment ) {
+				return Promise.reject( new Error( settings.retry ) );
+			}
+
+			const widget = form.querySelector( 'h-captcha.h-captcha' );
+			const confirmCard = ( { data } ) => {
+				for ( const [ name, value ] of Object.entries( data ) ) {
+					body.set( name, value );
+				}
+
+				return previousFetch.apply( this, args );
+			};
+
+			pendingPayment = { form, widget };
+
+			return resetOnFailure( payOrder( {}, confirmCard, form, widget ) ).then( async ( response ) => {
+				const result = await response.clone().json().catch( () => null );
+
+				if ( ! result?.success ) {
+					resetWidget();
+				}
+
+				return response;
+			} ).finally( () => {
+				pendingPayment = null;
+			} );
+		};
+	}
+
 	wp.apiFetch.use( ( options, next ) => {
 		if ( 'POST' !== String( options?.method || '' ).toUpperCase() ) {
 			return next( options );
@@ -230,7 +346,8 @@
 			return resetOnFailure( next( options ) );
 		}
 
-		if ( ! storeApiRoute.test( route ) ) {
+		const isSetup = route === '/wc-stripe/v1/setup-intent' && options.data?.context === ( setup ? 'add_payment_method' : 'order_pay' );
+		if ( ! isSetup && ( setup || ! storeApiRoute.test( route ) ) ) {
 			return next( options );
 		}
 

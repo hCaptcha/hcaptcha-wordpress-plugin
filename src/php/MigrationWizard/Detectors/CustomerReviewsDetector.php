@@ -53,10 +53,16 @@ class CustomerReviewsDetector extends AbstractDetector {
 			$results[] = $this->build_result( $review, 'customer_reviews_review', DetectionResult::CONFIDENCE_HIGH );
 		}
 
-		if ( 'yes' === get_option( 'ivole_qna_enable_captcha', 'no' )
+		$type = get_option( 'ivole_qna_captcha_type', false );
+		if ( false === $type ) {
+			$type = 'yes' === get_option( 'ivole_qna_enable_captcha', 'no' ) ? 'recaptcha3' : '';
+		}
+
+		if ( in_array( $type, [ 'turnstile', 'recaptcha2', 'recaptcha3' ], true )
 			&& $this->has_key( get_option( 'ivole_qna_captcha_site_key', '' ) )
 			&& $this->has_key( get_option( 'ivole_qna_captcha_secret_key', '' ) ) ) {
-			$results[] = $this->build_result( 'recaptcha', 'customer_reviews_qa', DetectionResult::CONFIDENCE_HIGH );
+			$provider  = 'turnstile' === $type ? 'turnstile' : 'recaptcha';
+			$results[] = $this->build_result( $provider, 'customer_reviews_qa', DetectionResult::CONFIDENCE_HIGH );
 		}
 
 		return $results;

@@ -35,6 +35,16 @@ use RuntimeException;
 class AdaptiveSubmissionTest extends HCaptchaPluginWPTestCase {
 
 	/**
+	 * Fluent Forms identifies the login account by its email address.
+	 */
+	private const LOGIN_EMAIL = 'sec008-native-reader@example.com';
+
+	/**
+	 * Failed attempts are stored for the username of the account.
+	 */
+	private const LOGIN_NAME = 'sec008-native-reader';
+
+	/**
 	 * Native plugin entry file.
 	 *
 	 * @var string
@@ -217,6 +227,26 @@ class AdaptiveSubmissionTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * A successful submission must preserve another account's failures on the same IP.
+	 */
+	public function test_success_preserves_failures_for_another_account(): void {
+		$this->prepare_submission( 2 );
+		$this->data['email'] = 'another-reader@example.com';
+		self::factory()->user->create(
+			[
+				'user_email' => $this->data['email'],
+				'user_pass'  => $this->data['password'],
+			]
+		);
+
+		$result = $this->dispatch( $this->data );
+
+		self::assertTrue( $result['success'] ?? false, wp_json_encode( $result ) );
+		self::assertSame( 1, $this->submission_count() );
+		self::assertSame( 2, $this->read_count() );
+	}
+
+	/**
 	 * A global before-insert observer does not turn an ordinary form into a login.
 	 *
 	 * @param bool $valid_proof Whether the submitted challenge is valid.
@@ -376,7 +406,7 @@ class AdaptiveSubmissionTest extends HCaptchaPluginWPTestCase {
 		add_action(
 			'fluentform/before_insert_submission',
 			function () {
-				( new LoginAttempts() )->increment( $this->address, time(), 15 * MINUTE_IN_SECONDS );
+				( new LoginAttempts() )->increment( $this->address, time(), 15 * MINUTE_IN_SECONDS, self::LOGIN_NAME );
 			},
 			10,
 			0
@@ -543,14 +573,14 @@ class AdaptiveSubmissionTest extends HCaptchaPluginWPTestCase {
 		$attempts      = new LoginAttempts();
 
 		for ( $i = 0; $i < $seed_count; ++$i ) {
-			$attempts->increment( $this->address, time(), 15 * MINUTE_IN_SECONDS );
+			$attempts->increment( $this->address, time(), 15 * MINUTE_IN_SECONDS, self::LOGIN_NAME );
 		}
 
 		$this->adapter = new Form();
 		$user_id       = self::factory()->user->create(
 			[
-				'user_login' => 'sec008-native-reader',
-				'user_email' => 'sec008-native-reader@example.com',
+				'user_login' => self::LOGIN_NAME,
+				'user_email' => self::LOGIN_EMAIL,
 				'user_pass'  => 'sec008-synthetic-password',
 			]
 		);

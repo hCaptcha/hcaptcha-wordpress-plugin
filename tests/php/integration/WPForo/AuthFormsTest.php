@@ -38,6 +38,31 @@ class AuthFormsTest extends HCaptchaWPTestCase {
 	 */
 	private $verifications = 0;
 
+	/** Standard WordPress hooks must not add another widget on a forum page. */
+	public function test_auth_form_widget_placement(): void {
+		new \HCaptcha\WP\Login();
+		new \HCaptcha\WP\Register();
+		new \HCaptcha\WP\LostPassword();
+		new Login();
+		new Register();
+		new LostPassword();
+
+		foreach ( [
+			'login'        => 'login',
+			'register'     => 'register',
+			'lostpassword' => 'lostpass',
+		] as $wp => $forum ) {
+			ob_start();
+			do_action( $wp . '_form' );
+			do_action( 'wpforo_' . $forum . '_form_end' );
+			$html = ob_get_clean();
+
+			self::assertSame( 1, substr_count( $html, '<h-captcha' ) );
+			self::assertStringContainsString( 'class="hcaptcha-wpforo-auth"', $html );
+			self::assertTrue( wp_script_is( 'hcaptcha-wpforo-auth' ) );
+		}
+	}
+
 	/**
 	 * Set up test.
 	 */
@@ -66,6 +91,23 @@ class AuthFormsTest extends HCaptchaWPTestCase {
 		remove_all_actions( 'wpforo_action_profile_update' );
 
 		parent::tearDown();
+	}
+
+	/** Block file preparation before the registration callback. */
+	public function test_register_filters_unverified_files(): void {
+		new Register();
+		$_POST['wpfreg'] = [ 'user_login' => 'visitor' ];
+		$_FILES['data']  = [ 'name' => [ 'avatar' => 'visitor.jpg' ] ];
+
+		add_action(
+			'wpforo_action_registration',
+			static function () {
+				// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Inspect the test fixture after the guard.
+				self::assertArrayNotHasKey( 'data', $_FILES );
+			}
+		);
+		do_action( 'wpforo_action_registration' );
+		self::assertSame( 1, $this->verifications );
 	}
 
 	/**

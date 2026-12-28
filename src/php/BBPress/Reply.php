@@ -7,7 +7,6 @@
 
 namespace HCaptcha\BBPress;
 
-use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\Request;
 
@@ -36,23 +35,7 @@ class Reply extends Base {
 	 */
 	protected const VERIFY_HOOK = 'bbp_new_reply_pre_extras';
 
-	/**
-	 * Verify captcha.
-	 *
-	 * @return bool
-	 * @noinspection PhpUndefinedFunctionInspection
-	 */
-	public function verify(): bool {
-		$error_message = API::verify( $this->get_entry() );
 
-		if ( null !== $error_message ) {
-			bbp_add_error( 'hcap_error', $error_message );
-
-			return false;
-		}
-
-		return true;
-	}
 
 	/**
 	 * Get entry.

@@ -33,7 +33,7 @@ abstract class AbstractDetector implements SourceDetectorInterface {
 	 *
 	 * @var bool
 	 */
-	private bool $limit_reached = false;
+	protected bool $limit_reached = false;
 
 	/**
 	 * Read and clear the flag between scans.
@@ -114,11 +114,12 @@ abstract class AbstractDetector implements SourceDetectorInterface {
 	protected function is_plugin_active( string $plugin_slug ): bool {
 		$active_plugins = get_option( 'active_plugins', [] );
 
-		if ( ! is_array( $active_plugins ) ) {
-			$active_plugins = [];
+		if ( is_array( $active_plugins ) && in_array( $plugin_slug, $active_plugins, true ) ) {
+			return true;
 		}
 
-		return in_array( $plugin_slug, $active_plugins, true );
+		return function_exists( 'is_multisite' ) && is_multisite() &&
+			isset( get_site_option( 'active_sitewide_plugins', [] )[ $plugin_slug ] );
 	}
 
 	/**

@@ -70,7 +70,7 @@ class SpectraDetector extends AbstractDetector {
 						'recaptcha',
 						'spectra_form',
 						DetectionResult::CONFIDENCE_HIGH,
-						'Spectra has reCAPTCHA keys configured. Spectra forms may use reCAPTCHA.'
+						__( 'Spectra has reCAPTCHA keys configured. Spectra forms may use reCAPTCHA.', 'hcaptcha-for-forms-and-more' )
 					),
 				];
 			}

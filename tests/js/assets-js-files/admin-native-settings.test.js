@@ -20,6 +20,29 @@ describe( 'admin native hCaptcha settings', () => {
 		delete global.HCaptchaNativeSettingsObject;
 	} );
 
+	test.each( [
+		[ true, false ],
+		[ false, true ],
+		[ true, true ],
+		[ false, false ],
+	] )( 'Customer Reviews Q&A follows its own switch (review %s, Q&A %s)', ( customerReviews, customerReviewsQna ) => {
+		run( { customerReviews, customerReviewsQna }, `
+			<select id="ivole_qna_captcha_type"><option value="hcaptcha">hCaptcha</option><option value="recaptcha">reCAPTCHA</option></select>
+			<input id="ivole_qna_captcha_site_key" value="site" required>
+			<input id="ivole_qna_captcha_secret_key" required>
+		` );
+
+		const provider = document.getElementById( 'ivole_qna_captcha_type' );
+		for ( const value of [ 'hcaptcha', 'recaptcha', 'hcaptcha' ] ) {
+			provider.value = value;
+			provider.dispatchEvent( new Event( 'change' ) );
+			const enabled = customerReviewsQna && value === 'hcaptcha';
+			expect( document.getElementById( 'ivole_qna_captcha_site_key' ).readOnly ).toBe( enabled );
+			expect( document.getElementById( 'ivole_qna_captcha_secret_key' ).readOnly ).toBe( false );
+			expect( document.querySelectorAll( '.hcaptcha-native-settings-notice' ) ).toHaveLength( enabled ? 1 : 0 );
+		}
+	} );
+
 	test( 'locks Customer Reviews keys only for its hCaptcha provider', () => {
 		run( { customerReviews: true }, `
 			<table><tbody>
@@ -57,14 +80,30 @@ describe( 'admin native hCaptcha settings', () => {
 		expect( notice.firstElementChild.textContent ).toBe( label );
 	} );
 
+	test( 'allows entering missing native keys after switching to hCaptcha', () => {
+		run( { customerReviews: true, jobOpenings: true }, `
+			<select id="cr_captcha_type"><option value="other">Other</option><option value="hcaptcha">hCaptcha</option></select>
+			<input id="cr_captcha_site_key"><input id="cr_captcha_secret_key">
+			<input type="radio" name="awsm_jobs_enable_captcha" value="hcaptcha">
+			<input name="awsm_jobs_hcaptcha_site_key"><input name="awsm_jobs_hcaptcha_secret_key">
+		` );
+		const provider = document.querySelector( 'select' );
+		provider.value = 'hcaptcha';
+		provider.dispatchEvent( new Event( 'change' ) );
+		document.querySelector( '[type="radio"]' ).click();
+		for ( const key of document.querySelectorAll( 'input:not([type])' ) ) {
+			expect( key.readOnly ).toBe( false );
+		}
+	} );
+
 	test( 'locks Job Openings hCaptcha keys and failure message', () => {
 		run( { jobOpenings: true }, `
 			<table><tbody><tr><td><div class="awsm-captcha-wrapper">
 				<input type="radio" name="awsm_jobs_enable_captcha" value="hcaptcha" checked>
 				<input type="radio" name="awsm_jobs_enable_captcha" value="recaptcha">
 			</div></td></tr></tbody></table>
-			<input name="awsm_jobs_hcaptcha_site_key">
-			<input name="awsm_jobs_hcaptcha_secret_key">
+			<input name="awsm_jobs_hcaptcha_site_key" value="site">
+			<input name="awsm_jobs_hcaptcha_secret_key" value="secret">
 			<input name="awsm_jobs_hcaptcha_fail_message">
 		` );
 

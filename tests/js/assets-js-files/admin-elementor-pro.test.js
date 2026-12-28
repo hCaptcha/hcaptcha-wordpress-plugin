@@ -12,6 +12,7 @@ describe( 'hCaptcha Elementor', () => {
 	let item;
 
 	beforeEach( () => {
+		global.elementorPro.config.forms.hcaptcha.enabled = true;
 		hooks = {
 			addFilter: jest.fn(),
 		};

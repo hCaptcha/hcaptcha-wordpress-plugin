@@ -88,9 +88,12 @@ class CheckoutTest extends WooCommerceTestCase {
 			0,
 			has_action( 'wc_stripe_rest_process_checkout', [ $subject, 'verify_stripe_rest_checkout' ] )
 		);
+		self::assertFalse( apply_filters( 'wc_stripe_is_adaptive_pricing_supported', true, null ) );
+		self::assertFalse( apply_filters( 'wc_stripe_adaptive_pricing_is_available', true, null, null ) );
 		self::assertSame( 10, has_action( 'wc_stripe_product_before_payment_methods', [ $subject, 'mark_stripe_product_buttons' ] ) );
 		self::assertSame( 10, has_action( 'woocommerce_after_add_to_cart_form', [ $subject, 'add_stripe_product_captcha' ] ) );
 		self::assertSame( 10, has_action( 'wc_stripe_cart_before_payment_methods', [ $subject, 'add_stripe_cart_captcha' ] ) );
+		self::assertSame( 40, has_action( 'woocommerce_proceed_to_checkout', [ $subject, 'add_stripe_gateway_cart_captcha' ] ) );
 		self::assertSame( 10, has_action( 'wc_stripe_minicart_before_payment_methods', [ $subject, 'mark_stripe_minicart_buttons' ] ) );
 		self::assertSame( 10, has_action( 'woocommerce_widget_shopping_cart_after_buttons', [ $subject, 'add_stripe_minicart_captcha' ] ) );
 		self::assertSame( 10, has_filter( 'wc_stripe_express_checkout_skeleton', [ $subject, 'mark_stripe_checkout_banner' ] ) );
@@ -354,6 +357,62 @@ class CheckoutTest extends WooCommerceTestCase {
 	}
 
 	/**
+	 * WooCommerce Stripe Gateway uses a separate script and no Payment Plugins hooks.
+	 */
+	public function test_stripe_gateway_express_checkout(): void {
+		$subject = new Checkout();
+		$handle  = 'wc_stripe_express_checkout';
+		$bridge  = 'hcaptcha-wc-stripe-express';
+		$id      = HCaptcha::widget_id_value(
+			[
+				'source'  => [ 'woocommerce/woocommerce.php' ],
+				'form_id' => 'checkout',
+			]
+		);
+
+		$subject->register_stripe_express_script();
+		wp_register_script( $handle, 'https://example.com/express-checkout.js', [ 'wp-api-fetch' ], '11.3.0', true );
+
+		try {
+			ob_start();
+			$subject->add_stripe_product_captcha();
+			$subject->add_stripe_gateway_cart_captcha();
+			self::assertSame( '', ob_get_clean() );
+			self::assertFalse( wp_script_is( $bridge ) );
+
+			wp_enqueue_script( $handle );
+			ob_start();
+			$subject->add_stripe_product_captcha();
+			$product = (string) ob_get_clean();
+
+			self::assertTrue( wp_script_is( $bridge ) );
+			self::assertStringContainsString( 'data-context="product" hidden', $product );
+			self::assertStringContainsString( 'data-size="normal"', $product );
+			self::assertStringContainsString( 'data-callback="hCaptchaWCStripeExpress.onProductSolved"', $product );
+			self::assertStringContainsString( 'value="' . $id . '"', $product );
+
+			ob_start();
+			$subject->add_stripe_gateway_cart_captcha();
+			$cart = (string) ob_get_clean();
+
+			self::assertStringContainsString( 'data-context="cart" hidden', $cart );
+			self::assertStringContainsString( 'value="' . $id . '"', $cart );
+
+			ob_start();
+			$subject->add_stripe_checkout_banner_captcha();
+			$subject->add_captcha();
+			$checkout = (string) ob_get_clean();
+
+			self::assertSame( 1, substr_count( $checkout, 'class="hcaptcha-wc-checkout-proof"' ) );
+			self::assertSame( 1, substr_count( $checkout, 'value="' . $id . '"' ) );
+			self::assertStringContainsString( 'data-size="normal"', $checkout );
+		} finally {
+			wp_dequeue_script( $handle );
+			wp_deregister_script( $handle );
+		}
+	}
+
+	/**
 	 * A form-specific exemption still renders a signed checkout identity for Stripe.
 	 */
 	public function test_stripe_express_widget_preserves_form_exemption_identity(): void {
@@ -389,7 +448,7 @@ class CheckoutTest extends WooCommerceTestCase {
 
 		self::assertTrue( wp_script_is( $handle, 'registered' ) );
 		self::assertFalse( wp_script_is( $handle ) );
-		self::assertSame( [ 'wp-hooks', 'wp-api-fetch', 'wc-stripe-actions' ], wp_scripts()->registered[ $handle ]->deps );
+		self::assertSame( [ 'wp-hooks', 'wp-api-fetch' ], wp_scripts()->registered[ $handle ]->deps );
 		self::assertStringContainsString( 'HCaptchaWCStripeExpressObject', wp_scripts()->registered[ $handle ]->extra['data'] );
 		self::assertStringContainsString( 'hcaptcha_wc_checkout_nonce', wp_scripts()->registered[ $handle ]->extra['data'] );
 		self::assertSame(
@@ -402,6 +461,37 @@ class CheckoutTest extends WooCommerceTestCase {
 		);
 		self::assertSame( [ 'wc-stripe-actions' ], $subject->add_stripe_script_dependency( [ 'wc-stripe-actions' ], 'unrelated-script' ) );
 		self::assertSame( [ 'wc-stripe-actions' ], $subject->add_stripe_script_dependency( [ 'wc-stripe-actions' ] ) );
+	}
+
+	/**
+	 * A mini-cart controller must load hCaptcha before the first AJAX update.
+	 */
+	public function test_empty_stripe_minicart(): void {
+		$subject = new Checkout();
+		$handle  = 'wc-stripe-googlepay-minicart';
+		self::assertFalse( $subject->needs_stripe_minicart_scripts( false ) );
+		self::assertFalse( $subject->needs_stripe_minicart_scripts( null ) );
+		wp_enqueue_script( $handle, 'https://example.com/minicart.js', [], '1.0', true );
+		try {
+			self::assertTrue( apply_filters( 'hcap_print_hcaptcha_scripts', false ) );
+		} finally {
+			wp_dequeue_script( $handle );
+			wp_deregister_script( $handle );
+		}
+	}
+
+	/**
+	 * The block footer does not run the classic widget actions.
+	 */
+	public function test_stripe_minicart_block(): void {
+		$subject = new Checkout();
+		$wallet  = '<div data-wp-interactive="wc-stripe/mini-cart-express" class="wc-stripe-mini-cart-express"><a></a></div>';
+		$html    = $subject->stripe_minicart_block( $wallet );
+
+		self::assertStringStartsWith( $wallet . '<div class="hcaptcha-wc-stripe-express-proof" data-context="minicart">', $html );
+		self::assertStringContainsString( 'hCaptchaWCStripeExpress.onMinicartSolved', $html );
+		self::assertSame( $html, $subject->stripe_minicart_block( $html ) );
+		self::assertSame( '<div></div>', $subject->stripe_minicart_block( '<div></div>' ) );
 	}
 
 	/**
@@ -432,6 +522,10 @@ class CheckoutTest extends WooCommerceTestCase {
 
 			self::assertContains( 'hcaptcha-wc-stripe-express', $scripts->to_do );
 			self::assertContains( 'wc-stripe-controllers', $scripts->to_do );
+			self::assertLessThan(
+				array_search( 'hcaptcha-wc-stripe-express', $scripts->to_do, true ),
+				array_search( 'wc-stripe-actions', $scripts->to_do, true )
+			);
 		} finally {
 			$scripts->to_do = [];
 
@@ -475,6 +569,8 @@ class CheckoutTest extends WooCommerceTestCase {
 	 * Tests add_captcha().
 	 */
 	public function test_add_block_captcha(): void {
+		$this->open_page_with_references();
+
 		$content1       = 'some block content 1';
 		$checkout_block = '<div data-block-name="woocommerce/checkout-actions-block" class="wp-block-woocommerce-checkout-actions-block"></div>';
 		$content2       = 'some block content 2';
@@ -527,6 +623,146 @@ class CheckoutTest extends WooCommerceTestCase {
 		$subject->verify();
 
 		self::assertSame( [], wc_get_notices() );
+	}
+
+	/**
+	 * The gateway creates nothing in Stripe for a guest without a solved widget of the checkout.
+	 *
+	 * @param string $action Request of the gateway.
+	 *
+	 * @dataProvider dp_test_stripe_creation_actions
+	 */
+	public function test_stripe_creation_actions( string $action ): void {
+		$subject = new Checkout();
+		$send    = static function () use ( $action ): string {
+			ob_start();
+			do_action( $action );
+
+			return (string) ob_get_clean();
+		};
+
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter( 'wp_die_ajax_handler', static fn() => static function () {} );
+
+		// The gateway works at priority 10.
+		self::assertSame( 0, has_action( $action, [ $subject, 'verify_stripe_creation' ] ) );
+
+		$failure = json_decode( $send(), true );
+
+		self::assertFalse( $failure['success'] );
+		self::assertNotEmpty( $failure['data']['error']['message'] );
+
+		$this->prepare_verify_post( Checkout::NONCE, Checkout::ACTION );
+		$this->prepare_widget_id();
+
+		self::assertSame( '', $send() );
+		self::assertTrue( hcaptcha()->has_result );
+
+		// Signed-in customers create intents without hCaptcha.
+		$_POST = [];
+		wp_set_current_user( 1 );
+
+		self::assertSame( '', $send() );
+	}
+
+	/**
+	 * The order can have the response with which Stripe has created an intent for its payment method.
+	 *
+	 * @param bool   $is_block Whether to send the checkout block.
+	 * @param string $method   Payment method of the order.
+	 * @param int    $user_id  User that sends the order.
+	 * @param bool   $expected Expected result of the first order.
+	 *
+	 * @return void
+	 * @dataProvider dp_test_order_after_stripe_intent
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	public function test_order_after_stripe_intent( bool $is_block, string $method, int $user_id, bool $expected ): void {
+		$subject = new Checkout();
+		$calls   = 0;
+
+		WC()->init();
+		$this->prepare_verify_post( Checkout::NONCE, Checkout::ACTION );
+		$this->prepare_widget_id();
+
+		// The service accepts a response only once.
+		add_filter(
+			'pre_http_request',
+			static function ( $result, $args, $url ) use ( &$calls ) {
+				if ( hcaptcha()->get_verify_url() !== $url ) {
+					return $result;
+				}
+
+				++$calls;
+
+				return [
+					'response' => [ 'code' => 200 ],
+					'body'     => wp_json_encode( [ 'success' => 1 === $calls ] ),
+				];
+			},
+			PHP_INT_MAX,
+			3
+		);
+
+		$fields = wp_unslash( $_POST ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+
+		do_action( 'wc_ajax_wc_stripe_create_payment_intent' );
+		self::assertSame( 1, $calls );
+
+		wp_set_current_user( $user_id );
+
+		$fields['payment_method'] = $method;
+
+		$send = static function () use ( $subject, $fields, $is_block ): bool {
+			hcaptcha()->has_result = false;
+
+			if ( $is_block ) {
+				$_POST   = [];
+				$request = new WP_REST_Request( 'POST', '/wc/store/v1/checkout' );
+				$request->set_body_params( $fields );
+
+				return null === ( new Checkout() )->verify_block( null, [], $request );
+			}
+
+			wc_clear_notices();
+			$_POST = wp_slash( $fields );
+			$subject->verify();
+
+			return ! wc_get_notices( 'error' );
+		};
+
+		self::assertSame( $expected, $send() );
+		self::assertFalse( $send() );
+		wc_clear_notices();
+	}
+
+	/**
+	 * Data provider for test_order_after_stripe_intent().
+	 *
+	 * @return array
+	 */
+	public function dp_test_order_after_stripe_intent(): array {
+		return [
+			'the same method'       => [ false, 'stripe_blik', 0, true ],
+			'another method'        => [ false, 'bacs', 0, true ],
+			'another user'          => [ false, 'stripe_blik', 1, false ],
+			'block'                 => [ true, 'stripe_blik', 0, true ],
+			'block, another method' => [ true, 'bacs', 0, true ],
+			'block, another user'   => [ true, 'stripe_blik', 1, false ],
+		];
+	}
+
+	/**
+	 * Data provider for test_stripe_creation_actions().
+	 *
+	 * @return array
+	 */
+	public function dp_test_stripe_creation_actions(): array {
+		return [
+			'payment intent'   => [ 'wc_ajax_wc_stripe_create_payment_intent' ],
+			'checkout session' => [ 'wc_ajax_wc_stripe_create_checkout_session' ],
+			'setup intent'     => [ 'wc_ajax_wc_stripe_init_setup_intent' ],
+		];
 	}
 
 	/**
@@ -992,10 +1228,17 @@ class CheckoutTest extends WooCommerceTestCase {
 		$request->set_param( $token_name, $token );
 		$request->set_param( $hp_name, '' );
 
+		$replay = $subject->verify_block( $response, $handler, $request );
+		self::assertWPError( $replay );
+		self::assertSame( 'already-seen-response', $replay->get_error_code() );
+
+		$this->prepare_verify_request( 'fresh-response' );
+		$request->set_param( $hcaptcha_response_name, 'fresh-response' );
 		self::assertSame( $response, $subject->verify_block( $response, $handler, $request ) );
 
 		// Checkout route, not verified.
-		$request = new WP_REST_Request( '', '/wc/store/v1/checkout' );
+		$hcaptcha_response = 'invalid-response';
+		$request           = new WP_REST_Request( '', '/wc/store/v1/checkout' );
 		$request->set_method( 'POST' );
 		$request->set_body( wp_json_encode( [ 'payment_data' => [] ] ) );
 

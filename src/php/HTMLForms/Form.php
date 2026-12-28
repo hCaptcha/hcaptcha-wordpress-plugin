@@ -92,7 +92,7 @@ class Form {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function add_captcha( $html, \HTML_Forms\Form $form ): string {
-		$html    = (string) $html;
+		$html    = $this->remove_preview( (string) $html );
 		$form_id = (int) ( $form->ID ?? 0 );
 
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended
@@ -113,11 +113,15 @@ class Form {
 			'id'     => $this->get_expected_id( $form_id ),
 		];
 
-		return preg_replace(
-			'/(<p.*?>\s*?<input\s*?type="submit")/',
-			HCaptcha::form( $args ) . "\n$1",
-			$html
-		);
+		// The submit button, together with its wrapper when nothing stands between them.
+		$pattern = '~(?:<(?:p|div|span)\b[^>]*>\s*)?' .
+			'<(?:input\b[^>]*\stype\s*=\s*["\']?(?:submit|image)\b|button\b(?![^>]*\stype\s*=\s*["\']?(?:button|reset)\b))~i';
+
+		if ( ! preg_match( $pattern, $html ) ) {
+			$pattern = '~</form>~i';
+		}
+
+		return HCaptcha::insert_before( $pattern, HCaptcha::form( $args ) . "\n", $html, 1 );
 	}
 
 	/**
@@ -150,9 +154,19 @@ class Form {
 		$error_code = (string) $error_code;
 
 		$emails = [];
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- HTML Forms filter.
+		$ignored = (array) apply_filters( 'hf_ignored_field_names', [] );
+		$values  = array_filter(
+			$data,
+			static function ( $key ) use ( $ignored ) {
+				return 0 !== strpos( (string) $key, '_' ) && ! in_array( $key, $ignored, true );
+			},
+			ARRAY_FILTER_USE_KEY
+		);
+		$values  = $this->normalize_keys( $values );
 
 		foreach ( $form->get_email_fields() as $field_name ) {
-			$value = hf_array_get( $data, $field_name );
+			$value = hf_array_get( $values, $field_name );
 
 			if ( is_string( $value ) ) {
 				$emails[] = html_entity_decode( trim( wp_unslash( $value ) ), ENT_NOQUOTES );
@@ -189,7 +203,7 @@ class Form {
 
 	/**
 	 * Filter inserted post data.
-	 * Remove <div class="h-captcha"> from the content.
+	 * Remove generated preview fields from the saved content.
 	 *
 	 * @param array|mixed $data                An array of slashed, sanitized, and processed post data.
 	 * @param array       $postarr             An array of sanitized (and slashed) but otherwise unmodified post data.
@@ -208,28 +222,44 @@ class Form {
 			return $data;
 		}
 
-		$data['post_content'] = preg_replace(
-			[
-				'#\s*<div\s*?class=\\\"[^\\\"]*\bh-captcha\b[^\\\"]*\\\"[\s\S]*?</div>#',
-				'#<input\s*?type=\\\"hidden\\\"\s*?id=\\\"html_forms_form_nonce\\\"[\s\S]*?/>#',
-				'#<input\s*?type=\\\"hidden\\\"\s*?name=\\\"_wp_http_referer\\\"[\s\S]*?/>#',
-			],
-			[ '', '', '' ],
-			$data['post_content']
-		);
+		$data['post_content'] = wp_slash( $this->remove_preview( wp_unslash( $data['post_content'] ) ) );
 
 		return $data;
 	}
 
 	/**
+	 * Remove both legacy and current editor previews, including their transient proof fields.
+	 *
+	 * @param string $html Unslashed form markup.
+	 * @return string
+	 */
+	private function remove_preview( string $html ): string {
+		if ( false === strpos( $html, 'h-captcha' ) && false === strpos( $html, 'hcaptcha-widget-id' ) ) {
+			return $html;
+		}
+
+		return (string) preg_replace(
+			[
+				'#\s*<div\s+class="[^"]*\bh-captcha\b[^"]*"[^>]*>.*?</div>#is',
+				'#\s*<h-captcha\b[^>]*>.*?</h-captcha>#is',
+				'#\s*<p class="hcaptcha-invisible-disclosure">.*?</p>#is',
+				'#\s*<input\b[^>]*\s(?:name|id)="(?:hcaptcha-widget-id|hcap_hp_[^"]+|hcap_fst_token)"[^>]*>#i',
+				'#\s*<input\b[^>]*\sid="html_forms_form_nonce"[^>]*>(?:\s*<input\b[^>]*\sname="_wp_http_referer"[^>]*>)?#i',
+			],
+			'',
+			$html
+		);
+	}
+
+	/**
 	 * Get the error message.
 	 *
-	 * @param string $error_code Error code.
+	 * @param string|mixed $error_code Error code.
 	 *
 	 * @return string
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function get_message( string $error_code ): ?string {
+	public function get_message( $error_code ): ?string {
 
 		return $this->error_message;
 	}
@@ -253,5 +283,22 @@ class Form {
 ';
 
 		HCaptcha::css_display( $css );
+	}
+
+	/**
+	 * Preserve the native last assignment for each sanitized key.
+	 *
+	 * @param array $values Submitted field map.
+	 */
+	private function normalize_keys( array $values ): array {
+		$result = [];
+		foreach ( $values as $key => $value ) {
+			$key = preg_replace( '/[^A-Za-z0-9_-]/', '', (string) $key );
+			if ( '' !== $key ) {
+				$result[ $key ] = is_array( $value ) ? $this->normalize_keys( $value ) : $value;
+			}
+		}
+
+		return $result;
 	}
 }

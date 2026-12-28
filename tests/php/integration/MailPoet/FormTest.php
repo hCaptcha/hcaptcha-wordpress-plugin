@@ -239,6 +239,9 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	 * Tear down the test.
 	 */
 	public function tearDown(): void {
+		wp_dequeue_script( 'hcaptcha-mailpoet' );
+		wp_deregister_script( 'hcaptcha-mailpoet' );
+
 		unset( $_GET['action'], $_GET['data'], $_REQUEST['action'], $_REQUEST['data'], $_REQUEST['api_version'], $_REQUEST['endpoint'], $_REQUEST['method'], $_REQUEST['mailpoet_method'], $_REQUEST['token'], $_POST['action'], $_POST['data'], $_POST['api_version'], $_POST['endpoint'], $_POST['method'], $_POST['mailpoet_method'], $_POST['token'], $_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] );
 
 		if ( $this->request_method_changed ) {
@@ -379,6 +382,20 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * The standalone document does not run the WordPress footer.
+	 */
+	public function test_iframe_scripts(): void {
+		$subject = new Form();
+		$html    = '<form class="mailpoet_form"><input name="data[form_id]" value="2"><input type="submit"></form>';
+		$output  = $subject->the_content_filter( $html, [ 'form_type' => 'iframe' ] );
+
+		self::assertStringContainsString( 'hcaptcha_mailpoet_nonce', $output );
+		self::assertStringContainsString( 'assets/js/apps/hcaptcha.js', $output );
+		self::assertStringContainsString( 'assets/js/hcaptcha-mailpoet', $output );
+		self::assertStringContainsString( 'HCaptchaMainObject', $output );
+	}
+
+	/**
 	 * Test the_content_filter().
 	 *
 	 * @return void
@@ -391,6 +408,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	action="https://test.test/wp-admin/admin-post.php?action=mailpoet_subscription_form"
 >
 	<input type="hidden" name="data[form_id]" value="$form_id"/>
+	<div class="newsletter-with-captcha" data-selector=".subscribe-with-captcha"></div>
 	$placeholder<input type="submit" class="mailpoet_submit" value="JOIN THE CLUB"/>
 </form>
 <form
@@ -1002,7 +1020,8 @@ HTML;
 
 		hcaptcha()->form_shown = true;
 
-		$subject->enqueue_scripts();
+		// Another plugin can run the footer hook with any argument.
+		$subject->enqueue_scripts( null );
 
 		self::assertTrue( wp_script_is( 'hcaptcha-mailpoet' ) );
 	}

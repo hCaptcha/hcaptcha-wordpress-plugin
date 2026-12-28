@@ -1,4 +1,4 @@
-#hcaptcha-options #hcaptcha-forms-wrap table tbody tr td {
+#hcaptcha-options #hcaptcha-forms-wrap table tbody tr td:not(.check-column) {
 	padding: 8px 10px;
 }
 
@@ -54,7 +54,7 @@
 }
 
 @media (max-width: 782px) {
-	#hcaptcha-options #hcaptcha-forms-wrap table tbody tr td {
+	#hcaptcha-options #hcaptcha-forms-wrap table tbody tr td:not(.check-column) {
 		padding-block-start: 3px;
 		padding-inline-end: 8px;
 		padding-block-end: 3px;

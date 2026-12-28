@@ -72,7 +72,11 @@ class Form {
 	 * @return void
 	 */
 	public function init_hooks(): void {
-		add_action( 'acfe/form/render/before_fields', [ $this, 'before_fields' ] );
+		$before_fields = defined( 'ACFE_VERSION' ) && version_compare( ACFE_VERSION, '0.9', '<' )
+			? 'acfe/form/render/before_fields'
+			: 'acfe/form/render_before_fields';
+
+		add_action( $before_fields, [ $this, 'before_fields' ] );
 		add_action( 'acfe/form/validate_form', [ $this, 'validate_form' ] );
 		add_action( self::RENDER_HOOK, [ $this, 'remove_recaptcha_render' ], 8 );
 		add_action( self::RENDER_HOOK, [ $this, 'add_hcaptcha' ], 11 );
@@ -84,23 +88,27 @@ class Form {
 	/**
 	 * Store form_id on the before_fields hook.
 	 *
-	 * @param array $args Arguments.
+	 * @param array|mixed $args Arguments.
 	 *
 	 * @return void
 	 */
-	public function before_fields( array $args ): void {
-		$this->form_id = (int) $args['ID'];
+	public function before_fields( $args ): void {
+		$args = (array) $args;
+
+		$this->form_id = (int) ( $args['ID'] ?? 0 );
 	}
 
 	/**
 	 * Start the output buffer on processing the reCaptcha field.
 	 *
-	 * @param array $field Field.
+	 * @param array|mixed $field Field.
 	 *
 	 * @return void
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
-	public function remove_recaptcha_render( array $field ): void {
+	public function remove_recaptcha_render( $field ): void {
+		$field = (array) $field;
+
 		if ( ! $this->is_recaptcha( $field ) ) {
 			return;
 		}
@@ -113,11 +121,13 @@ class Form {
 	/**
 	 * Replaces reCaptcha field by hCaptcha.
 	 *
-	 * @param array $field Field.
+	 * @param array|mixed $field Field.
 	 *
 	 * @return void
 	 */
-	public function add_hcaptcha( array $field ): void {
+	public function add_hcaptcha( $field ): void {
+		$field = (array) $field;
+
 		if ( ! $this->is_recaptcha( $field ) ) {
 			return;
 		}
@@ -164,18 +174,20 @@ class Form {
 	/**
 	 * Verify forms with a required CAPTCHA even when its field is omitted from POST.
 	 *
-	 * @param array $form Registered ACFE form.
+	 * @param array|mixed $form Registered ACFE form.
 	 *
 	 * @return void
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
-	public function validate_form( array $form ): void {
+	public function validate_form( $form ): void {
+		$form = (array) $form;
+
 		if ( ! $this->has_required_recaptcha( $form ) ) {
 			return;
 		}
 
 		$this->form_validation = null;
-		$result                = $this->verify( true, '', [ 'required' => true ], '' );
+		$result                = $this->verify( true, '', [ 'required' => true ], '', $form );
 		$this->form_validation = [
 			'form_id'    => (int) ( $form['ID'] ?? 0 ),
 			'submission' => $this->get_transient_name( wp_unslash( $_POST ) ), // phpcs:ignore WordPress.Security.NonceVerification.Missing -- ACFE verifies its form nonce before this hook.
@@ -195,18 +207,20 @@ class Form {
 	 * @param string     $value Field Value.
 	 * @param array      $field Field.
 	 * @param string     $input Input name.
+	 * @param array|null $submitted_form Form supplied by the ACFE validation hook.
 	 *
 	 * @return bool|string
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function verify( $valid, string $value, array $field, string $input ) {
+	public function verify( $valid, string $value, array $field, string $input, ?array $submitted_form = null ) {
 		if ( ! $field['required'] ) {
 			return $valid;
 		}
 
-		$form = $this->get_form();
+		$form = $submitted_form ?? $this->get_form();
 
-		if ( is_admin() && ( ! wp_doing_ajax() || ! $form ) ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		if ( is_admin() && ( ! wp_doing_ajax() || ( ! $form && empty( $_POST['_acf_form'] ) ) ) ) {
 			// In admin, the recaptcha field is required and $valid set to false in the acf_validate_value().
 			// So, we fix it.
 			return true;
@@ -340,16 +354,18 @@ class Form {
 	private function get_entry( array $post_data ): array {
 		$form_post = get_post( $this->form_id );
 		$acf_data  = $post_data['acf'] ?? [];
-
-		return [
+		$emails    = [];
+		$entry     = [
 			'nonce_name'         => null,
 			'nonce_action'       => null,
 			'h-captcha-response' => $post_data['h-captcha-response'] ?? '',
 			'form_date_gmt'      => $form_post->post_modified_gmt ?? null,
 			'post_data'          => $post_data,
-			'data'               => $this->get_data( $acf_data ),
+			'data'               => $this->get_data( $acf_data, $emails ),
 			'expected_id'        => $this->get_expected_id(),
 		];
+
+		return EntryData::with_emails( $entry, $emails );
 	}
 
 	/**
@@ -368,22 +384,17 @@ class Form {
 	 * Get data.
 	 *
 	 * @param array $acf_data ACF form data.
+	 * @param array $emails   Addresses from saved email fields.
 	 *
 	 * @return array
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
-	private function get_data( array $acf_data ): array {
+	private function get_data( array $acf_data, array &$emails = [] ): array {
 		$data = [];
 		$name = [];
 
 		foreach ( $acf_data as $field_key => $value ) {
 			if ( '_validate_email' === $field_key ) {
-				continue;
-			}
-
-			$value = $this->sanitize_acf_value( $value );
-
-			if ( null === $value || '' === $value || [] === $value ) {
 				continue;
 			}
 
@@ -402,6 +413,13 @@ class Form {
 			$type       = $acf_field['type'];
 			$field_name = $acf_field['name'];
 
+			$this->collect_emails( $emails, $type, $value );
+
+			$value = $this->sanitize_acf_value( $value );
+			if ( null === $value || '' === $value || [] === $value ) {
+				continue;
+			}
+
 			$data_key = $field_name ?: $field_key;
 			$data_key = $label ?: $data_key;
 
@@ -410,10 +428,6 @@ class Form {
 			}
 
 			$label_name = strtolower( $label );
-
-			if ( 'email' === $type && is_scalar( $value ) ) {
-				$data['email'] = $value;
-			}
 
 			if ( ( 'name' === $field_name || 'name' === $label_name ) && is_scalar( $value ) ) {
 				$name[] = $value;
@@ -473,6 +487,13 @@ class Form {
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
 	private function get_form() {
+		// Current ACFE tokens use a separate encryption context from legacy ACF forms.
+		$submitted = function_exists( 'acfe_get_form_sent' ) ? acfe_get_form_sent() : false;
+
+		if ( is_array( $submitted ) ) {
+			return $submitted;
+		}
+
 		$acf_form = Request::filter_input( INPUT_POST, '_acf_form' );
 
 		if ( ! $acf_form ) {
@@ -561,5 +582,30 @@ class Form {
 	 */
 	private function is_recaptcha( array $field ): bool {
 		return isset( $field['type'] ) && 'acfe_recaptcha' === $field['type'];
+	}
+
+	/**
+	 * Inspect field types inside ACF groups and repeater rows without copying other values.
+	 *
+	 * @param array  $emails Addresses collected so far.
+	 * @param string $type   Saved field type.
+	 * @param mixed  $value  Sanitized field value.
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	private function collect_emails( array &$emails, string $type, $value ): void {
+		if ( 'email' === $type && is_string( $value ) ) {
+			$emails[] = trim( $value );
+
+			return;
+		}
+
+		if ( ! is_array( $value ) ) {
+			return;
+		}
+
+		foreach ( $value as $key => $child ) {
+			$field = is_string( $key ) && 0 === strpos( $key, 'field_' ) ? acf_get_field( $key ) : [];
+			$this->collect_emails( $emails, $field['type'] ?? '', $child );
+		}
 	}
 }

@@ -132,6 +132,8 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	 * Test add_hcaptcha().
 	 */
 	public function test_add_hcaptcha(): void {
+		$this->open_page_with_references();
+
 		$content               = '<input type="submit">';
 		$content_with_hcaptcha = 'Some content with hCaptcha <h-captcha ... >...</h-captcha>';
 		$mc4wp_form            = $this->create_form( $content );
@@ -151,6 +153,31 @@ class FormTest extends HCaptchaPluginWPTestCase {
 
 		self::assertSame( $content_with_hcaptcha, $subject->add_hcaptcha( $content_with_hcaptcha, $mc4wp_form, $element ) );
 		self::assertSame( $expected, $subject->add_hcaptcha( $content, $mc4wp_form, $element ) );
+	}
+
+	/** Manual placement must leave labels, email fields and radio values untouched. */
+	public function test_add_hcaptcha_shortcode_fields(): void {
+		$fields  = '<label for="news">Email</label><input id="news" name="EMAIL" type="email" required>';
+		$fields .= '<input type="radio" id="plan" name="PLAN" value="annual"><input type="submit" value="Sign up">';
+		$form    = $this->create_form( $fields );
+		$html    = do_shortcode( '[hcaptcha]' ) . $fields;
+		$result  = ( new Form() )->add_hcaptcha( $html, $form, $form->get_element() );
+
+		self::assertStringEndsWith( $fields, $result );
+		self::assertSame( 1, substr_count( $result, 'name="hcaptcha_mailchimp_nonce"' ) );
+		self::assertSame( 1, substr_count( $result, 'name="hcaptcha-widget-id"' ) );
+	}
+
+	/** Submit controls can share a line with other fields. */
+	public function test_add_hcaptcha_submit_controls(): void {
+		$fields = '<input name="EMAIL" type="email"><button type="button">Preview</button>';
+		$form   = $this->create_form( $fields );
+		foreach ( [ '<input type="submit">', '<button type="submit">Send</button>', '<button>Send</button>' ] as $submit ) {
+			$html = ( new Form() )->add_hcaptcha( $fields . $submit, $form, $form->get_element() );
+			self::assertStringStartsWith( $fields, $html );
+			self::assertStringEndsWith( $submit, $html );
+			self::assertSame( 1, substr_count( $html, 'name="hcaptcha-widget-id"' ) );
+		}
 	}
 
 	/**

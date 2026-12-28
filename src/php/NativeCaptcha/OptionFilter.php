@@ -9,6 +9,7 @@ namespace HCaptcha\NativeCaptcha;
 
 use HCaptcha\DownloadManager\Login;
 use HCaptcha\DownloadManager\Register;
+use HCaptcha\EasyDigitalDownloads;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Helpers\Request;
 use HCaptcha\MigrationWizard\Detectors\AdvancedGoogleRecaptchaDetector;
@@ -23,6 +24,7 @@ use HCaptcha\MigrationWizard\SurfaceMapping;
 use HCaptcha\WC\Checkout;
 use HCaptcha\WC\OrderPay;
 use HCaptcha\WooCommercePayPalPayments\Button;
+use HCaptcha\WP\Comment;
 use JsonException;
 
 /**
@@ -46,6 +48,11 @@ class OptionFilter {
 	 * WordPress forms that hCaptcha verifies only on wp-login.php.
 	 */
 	private const WP_LOGIN_FORMS = [ 'login', 'register', 'lost_pass' ];
+
+	/**
+	 * Integrations that verify account forms only in the handlers of their own plugins.
+	 */
+	private const OWN_HANDLER_STATUSES = [ 'woocommerce_status', 'wpforo_status' ];
 
 	/**
 	 * Whether the filters of every instance are bypassed to read a stored value.
@@ -74,6 +81,10 @@ class OptionFilter {
 	public function __construct() {
 		$this->filter_option( 'wpcaptcha_options', [ $this, 'filter_advanced_google' ] );
 		$this->filter_option( 'c4wp_admin_options', [ $this, 'filter_advanced_nocaptcha' ] );
+		if ( is_multisite() ) {
+			add_filter( 'site_option_c4wp_admin_options', [ $this, 'filter_advanced_nocaptcha' ] );
+			add_filter( 'pre_update_site_option_c4wp_admin_options', [ $this, 'restore_masked_option' ], PHP_INT_MAX, 3 );
+		}
 		$this->filter_option( 'gglcptch_options', [ $this, 'filter_google_captcha' ] );
 		$this->filter_option( 'cwginstocksettings', [ $this, 'filter_back_in_stock' ] );
 		$this->filter_option( 'rtcl_misc_settings', [ $this, 'filter_classified_listing' ] );
@@ -82,11 +93,14 @@ class OptionFilter {
 		$this->filter_option( '_fluentform_reCaptcha_details', [ $this, 'filter_fluent_captcha' ] );
 		$this->filter_option( '_fluentform_turnstile_details', [ $this, 'filter_fluent_captcha' ] );
 		$this->filter_option( 'tutor_option', [ $this, 'filter_tutor' ] );
-		$this->filter_option( 'wpforo_recaptcha', [ $this, 'filter_wpforo' ] );
+		// wpForo keeps the options it read in a file cache, so they are masked only after that.
+		add_filter( 'wpforo_get_option', [ $this, 'filter_wpforo' ], PHP_INT_MIN, 2 );
+		add_filter( 'pre_update_option_wpforo_recaptcha', [ $this, 'restore_wpforo' ], PHP_INT_MAX, 2 );
 		$this->filter_option( 'awsm_jobs_enable_captcha', [ $this, 'filter_job_provider' ] );
 		$this->filter_option( 'awsm_jobs_enable_recaptcha', [ $this, 'filter_job_legacy_recaptcha' ] );
 		$this->filter_option( 'ivole_review_forms', [ $this, 'filter_review_forms' ] );
 		$this->filter_option( 'ivole_enable_captcha', [ $this, 'filter_review_legacy_captcha' ] );
+		$this->filter_option( 'ivole_qna_captcha_type', [ $this, 'filter_qa_captcha_type' ] );
 		$this->filter_option( 'ivole_qna_enable_captcha', [ $this, 'filter_qa_captcha' ] );
 		$this->filter_option( 'sdm_advanced_options', [ $this, 'filter_simple_download' ] );
 		$this->filter_option( 'password_protected_recaptcha', [ $this, 'filter_password_protected' ] );
@@ -171,7 +185,7 @@ class OptionFilter {
 		self::$reading_raw = true;
 
 		try {
-			$raw = get_option( $option );
+			$raw = 0 === strpos( current_filter(), 'pre_update_site_option_' ) ? get_site_option( $option ) : get_option( $option );
 		} finally {
 			self::$reading_raw = false;
 		}
@@ -268,18 +282,19 @@ class OptionFilter {
 	 * @return mixed
 	 */
 	public function filter_advanced_nocaptcha( $options ) {
-		if (
-			! isset( $options['enabled_forms'] ) ||
-			! is_array( $options['enabled_forms'] ) ||
-			! is_array( $options ) ||
-			! $this->should_filter()
-		) {
+		if ( ! is_array( $options ) || ! $this->should_filter() ) {
 			return $options;
 		}
 
-		foreach ( AdvancedNoCaptchaDetector::SURFACE_MAP as $form => $surface ) {
-			if ( $this->is_enabled( $surface ) ) {
-				$options['enabled_forms'] = array_values( array_diff( $options['enabled_forms'], [ $form ] ) );
+		foreach ( $options as $key => $forms ) {
+			if ( ! is_array( $forms ) || 0 !== strpos( (string) $key, 'enabled_forms' ) ) {
+				continue;
+			}
+
+			foreach ( AdvancedNoCaptchaDetector::SURFACE_MAP as $form => $surface ) {
+				if ( in_array( $form, $forms, true ) && $this->is_enabled( $surface ) ) {
+					$options[ $key ] = array_values( array_diff( $options[ $key ], [ $form ] ) );
+				}
 			}
 		}
 
@@ -418,11 +433,55 @@ class OptionFilter {
 	/**
 	 * Mask wpForo reCAPTCHA on protected forum forms.
 	 *
-	 * @param mixed $options Native options.
+	 * @param mixed        $options Native options.
+	 * @param string|mixed $option  Option name.
 	 * @return mixed
 	 */
-	public function filter_wpforo( $options ) {
-		return $this->mask_flags( $options, WPForoDetector::SURFACE_MAP );
+	public function filter_wpforo( $options, $option = '' ) {
+		if ( 'wpforo_recaptcha' !== $option || ! is_array( $options ) ) {
+			return $options;
+		}
+
+		$stored = (array) get_option( 'wpforo_recaptcha', [] );
+		$stored = array_map( 'boolval', array_intersect_key( $stored, WPForoDetector::SURFACE_MAP ) );
+		$cached = array_map( 'boolval', array_intersect_key( $options, $stored ) );
+
+		// hCaptcha 5.6.0 masked the stored option, so the file cache can still hold the masked switches.
+		if ( array_diff_assoc( $stored, $cached ) ) {
+			$options = array_merge( $options, $stored );
+
+			add_action( 'wpforo_after_init_base_classes', [ $this, 'clean_wpforo_cache' ] );
+		}
+
+		return $this->mask_flags( $options, WPForoDetector::SURFACE_MAP, false );
+	}
+
+	/**
+	 * Remove cached wpForo options, so that wpForo reads the stored ones in the next request.
+	 *
+	 * @return void
+	 */
+	public function clean_wpforo_cache(): void {
+		$wpforo = function_exists( 'WPF' ) ? WPF() : null;
+		$folder = $wpforo->folders['cache']['dir'] ?? '';
+		$cache  = $wpforo->cache ?? null;
+
+		if ( $folder && is_callable( [ $cache, 'clean_files' ] ) ) {
+			$cache->clean_files( $folder . '/item/option' );
+		}
+	}
+
+	/**
+	 * Keep the stored wpForo switches when code saves back the masked ones it read.
+	 *
+	 * @param mixed $value     New option value.
+	 * @param mixed $old_value Stored option value.
+	 * @return mixed
+	 */
+	public function restore_wpforo( $value, $old_value ) {
+		$masked = $this->mask_flags( $old_value, WPForoDetector::SURFACE_MAP, false );
+
+		return $this->restore_masked_value( $value, $masked, $old_value );
 	}
 
 	/**
@@ -474,7 +533,17 @@ class OptionFilter {
 	}
 
 	/**
-	 * Mask reCAPTCHA on the protected Q&A form.
+	 * Mask the CAPTCHA of any provider on the protected Q&A form.
+	 *
+	 * @param mixed $type Native CAPTCHA type.
+	 * @return mixed
+	 */
+	public function filter_qa_captcha_type( $type ) {
+		return $this->mask_toggle( $type, [ 'customer_reviews_qa' ], '' );
+	}
+
+	/**
+	 * Mask reCAPTCHA on the protected Q&A form in versions without the CAPTCHA type.
 	 *
 	 * @param mixed $enabled Native switch.
 	 * @return mixed
@@ -689,18 +758,19 @@ class OptionFilter {
 	/**
 	 * Mask flags in a native plugin's option array.
 	 *
-	 * @param mixed $options Native options.
-	 * @param array $map     Option key to surface mapping.
+	 * @param mixed    $options  Native options.
+	 * @param array    $map      Option key to surface mapping.
+	 * @param int|bool $disabled Disabled value expected by the native plugin.
 	 * @return mixed
 	 */
-	private function mask_flags( $options, array $map ) {
+	private function mask_flags( $options, array $map, $disabled = 0 ) {
 		if ( ! is_array( $options ) || ! $this->should_filter() ) {
 			return $options;
 		}
 
 		foreach ( $map as $key => $surfaces ) {
-			if ( array_key_exists( $key, $options ) && $this->all_enabled( (array) $surfaces ) && $this->should_mask( (array) $surfaces ) ) {
-				$options[ $key ] = 0;
+			if ( array_key_exists( $key, $options ) && $this->all_enabled( (array) $surfaces ) ) {
+				$options[ $key ] = $disabled;
 			}
 		}
 
@@ -716,7 +786,7 @@ class OptionFilter {
 	 * @return mixed
 	 */
 	private function mask_toggle( $value, array $surfaces, $disabled ) {
-		return $this->should_filter() && $this->all_enabled( $surfaces ) && $this->should_mask( $surfaces ) ? $disabled : $value;
+		return $this->should_filter() && $this->all_enabled( $surfaces ) ? $disabled : $value;
 	}
 
 	/** Mark the next core login hook as part of Download Manager's form. */
@@ -805,12 +875,12 @@ class OptionFilter {
 	 */
 	private function all_enabled( array $surfaces ): bool {
 		foreach ( $surfaces as $surface ) {
-			if ( ! $this->is_enabled( $surface ) ) {
+			if ( ! $this->has_protection( $surface ) ) {
 				return false;
 			}
 		}
 
-		return (bool) $surfaces;
+		return $surfaces && $this->should_mask( $surfaces );
 	}
 
 	/**
@@ -820,6 +890,16 @@ class OptionFilter {
 	 * @return bool
 	 */
 	private function is_enabled( string $surface ): bool {
+		return $this->all_enabled( [ $surface ] );
+	}
+
+	/**
+	 * Check the integration and request before consulting the shared mask filter.
+	 *
+	 * @param string $surface Surface identifier.
+	 * @return bool
+	 */
+	private function has_protection( string $surface ): bool {
 		// Cron and WP-CLI read and save native settings; they do not render or check CAPTCHA.
 		if ( self::$reading_raw || Request::is_cli() || wp_doing_cron() ) {
 			return false;
@@ -836,9 +916,7 @@ class OptionFilter {
 			return false;
 		}
 
-		// Native login, registration and lost password switches cover every form that uses
-		// the core hooks, but hCaptcha verifies only the wp-login.php forms.
-		if ( 'wp_status' === $mapping[0] && in_array( $mapping[1], self::WP_LOGIN_FORMS, true ) && ! $this->is_wp_login_page() ) {
+		if ( in_array( $mapping[1], self::WP_LOGIN_FORMS, true ) && ! $this->is_account_form_verified( $mapping[0], $mapping[1] ) ) {
 			return false;
 		}
 
@@ -855,16 +933,49 @@ class OptionFilter {
 	}
 
 	/**
+	 * Check that hCaptcha verifies a login, registration or lost password form sent to the requested page.
+	 *
+	 * @param string $status Status option of the integration.
+	 * @param string $form   Form name in the status option.
+	 *
+	 * @return bool
+	 */
+	private function is_account_form_verified( string $status, string $form ): bool {
+		// Native login, registration and lost password switches cover every form that uses
+		// the core hooks, but hCaptcha verifies only the wp-login.php forms.
+		if ( 'wp_status' === $status ) {
+			return $this->is_wp_login_page();
+		}
+
+		// Native plugins recognize these forms by a posted field on any page. On wp-login.php,
+		// WordPress processes the request itself, so its own form must be protected.
+		if ( in_array( $status, self::OWN_HANDLER_STATUSES, true ) && $this->is_wp_login_page() ) {
+			return hcaptcha()->settings()->is( 'wp_status', $form );
+		}
+
+		return true;
+	}
+
+	/**
 	 * Confirm that the selected integration actually handles the native submission.
 	 *
 	 * @param string $surface Surface identifier.
 	 */
 	private function has_verifier( string $surface ): bool {
+		if ( 'wp_comment' === $surface ) {
+			return $this->is_comment_verified();
+		}
+
 		$verifiers = [
 			'wc_checkout'               => [ Checkout::class, 'woocommerce_checkout_process' ],
 			'wc_order_pay'              => [ OrderPay::class, 'woocommerce_before_pay_action' ],
 			'download_manager_login'    => [ Login::class, 'wp_authenticate_user' ],
 			'download_manager_register' => [ Register::class, 'registration_errors' ],
+			// EDD Pro uses the same settings, but the integration is not loaded with it.
+			'edd_checkout'              => [ EasyDigitalDownloads\Checkout::class, 'edd_errors' ],
+			'edd_login'                 => [ EasyDigitalDownloads\Login::class, 'edd_user_login' ],
+			'edd_lost_password'         => [ EasyDigitalDownloads\LostPassword::class, 'edd_user_lost_password' ],
+			'edd_register'              => [ EasyDigitalDownloads\Register::class, 'edd_errors' ],
 		];
 
 		if ( ! isset( $verifiers[ $surface ] ) ) {
@@ -875,6 +986,55 @@ class OptionFilter {
 		$module           = hcaptcha()->get( $class );
 
 		return $module && false !== has_filter( $hook, [ $module, 'verify' ] );
+	}
+
+	/**
+	 * Check that hCaptcha verifies comments created in this request.
+	 *
+	 * @return bool
+	 */
+	private function is_comment_verified(): bool {
+		if ( Comment::is_native_comment_submission() ) {
+			return true;
+		}
+
+		if ( ! wp_doing_ajax() ) {
+			return ! $this->is_custom_rest_route();
+		}
+
+		$comment = hcaptcha()->get( Comment::class );
+
+		if (
+			! $comment ||
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Only checking that the form fields are sent directly.
+			! isset( $_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] ) ||
+			HCaptcha::get_status_source( 'wp_status' ) !== $this->get_ajax_widget_source()
+		) {
+			return false;
+		}
+
+		// A theme sends the comment form with its own script. Verify it instead of the native CAPTCHA.
+		add_filter( 'preprocess_comment', [ $comment, 'verify_submission' ], 1 - PHP_INT_MAX );
+
+		return true;
+	}
+
+	/**
+	 * Whether WordPress serves a REST route other than the comments one, which hCaptcha verifies.
+	 *
+	 * @return bool
+	 */
+	private function is_custom_rest_route(): bool {
+		// WordPress prefers these variables to the route in the address.
+		$route = Request::filter_input( INPUT_POST, 'rest_route' ) ?: Request::filter_input( INPUT_GET, 'rest_route' );
+
+		if ( $route ) {
+			return ! is_string( $route ) || ! preg_match( '@^/wp/v2/comments/?$@i', $route );
+		}
+
+		$path = (string) wp_parse_url( add_query_arg( [] ), PHP_URL_PATH );
+
+		return Request::is_rest() && ! preg_match( '@/' . preg_quote( rest_get_url_prefix(), '@' ) . '/wp/v2/comments/?$@i', $path );
 	}
 
 	/**

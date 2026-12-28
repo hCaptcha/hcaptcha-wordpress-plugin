@@ -89,7 +89,7 @@ class MetFormDetector extends AbstractDetector {
 				'recaptcha',
 				'metform_form',
 				DetectionResult::CONFIDENCE_HIGH,
-				'MetForm has reCAPTCHA keys configured. Forms may use reCAPTCHA.'
+				__( 'MetForm has reCAPTCHA keys configured. Forms may use reCAPTCHA.', 'hcaptcha-for-forms-and-more' )
 			),
 		];
 	}

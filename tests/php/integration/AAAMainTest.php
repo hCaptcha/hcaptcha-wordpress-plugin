@@ -148,6 +148,8 @@ class AAAMainTest extends HCaptchaWPTestCase {
 
 			self::assertSame( Main::LOAD_PRIORITY + 10, has_action( 'plugins_loaded', [ $subject, 'load_modules' ] ) );
 			self::assertInstanceOf( FormSubmitTime::class, $subject->get( FormSubmitTime::class ) );
+			self::assertInstanceOf( Events::class, $subject->get( Events::class ) );
+			self::assertSame( -PHP_INT_MAX + 1, has_filter( 'hcap_blacklist_ip', [ $subject->get( Abilities::class ), 'block_offender' ] ) );
 
 			$subject->load_modules();
 			$component = $subject->get( $scenario['component'] );
@@ -506,6 +508,18 @@ class AAAMainTest extends HCaptchaWPTestCase {
 		unset( $current_user );
 		wp_set_current_user( 1 );
 
+		if ( isset( $get['post'] ) ) {
+			$get['post']           = self::factory()->post->create();
+			$server['REQUEST_URI'] = wp_parse_url( admin_url( 'post.php' ), PHP_URL_PATH );
+		}
+		if ( isset( $get['preview_id'] ) ) {
+			$get['preview_id']    = self::factory()->post->create();
+			$get['preview_nonce'] = wp_create_nonce( 'post_preview_' . $get['preview_id'] );
+		}
+		if ( 'elementor_ajax' === ( $post['action'] ?? '' ) ) {
+			$post['_nonce'] = wp_create_nonce( 'elementor_ajax' );
+		}
+
 		if ( 'on' === $elementor_pro_status ) {
 			update_option( 'hcaptcha_settings', [ 'elementor_pro_status' => [ 'on' ] ] );
 		} else {
@@ -613,6 +627,7 @@ class AAAMainTest extends HCaptchaWPTestCase {
 	 */
 	public function test_init_hooks_on_cron(): void {
 		add_filter( 'wp_doing_cron', '__return_true' );
+		$_GET = [ 'doing_wp_cron' => '1' ];
 
 		$subject = new Main();
 
@@ -621,12 +636,22 @@ class AAAMainTest extends HCaptchaWPTestCase {
 		$loaded_classes = $this->get_protected_property( $subject, 'loaded_classes' );
 
 		self::assertTrue( class_exists( Settings::class, false ) );
-		self::assertArrayNotHasKey( PluginStats::class, $loaded_classes );
+		self::assertArrayHasKey( PluginStats::class, $loaded_classes );
+		self::assertSame( 10, has_action( 'hcap_send_plugin_stats', [ $loaded_classes[ PluginStats::class ], 'send_plugin_stats' ] ) );
 
 		// Action Scheduler runs these scheduled actions from WP-Cron too.
+		self::assertSame( 10, has_action( 'action_scheduler_ensure_recurring_actions', [ $subject, 'register_recurring_actions' ] ) );
+		self::assertFalse( has_action( 'plugins_loaded', [ $subject, 'load_modules' ] ) );
 		self::assertSame( 10, has_action( MaxMindDb::UPDATE_ACTION, [ $loaded_classes[ MaxMindDb::class ], 'update_db' ] ) );
 		self::assertSame( 10, has_action( DisposableEmail::UPDATE_ACTION, [ $loaded_classes[ DisposableEmail::class ], 'update_blocklist' ] ) );
 		self::assertSame( 10, has_action( Events::CLEANUP_ACTION, [ Events::class, 'cleanup_trash' ] ) );
+
+		$_GET['form'] = 'example';
+		$subject      = new Main();
+		$subject->init_hooks();
+		self::assertSame( Main::LOAD_PRIORITY + 10, has_action( 'plugins_loaded', [ $subject, 'load_modules' ] ) );
+		self::assertInstanceOf( FormSubmitTime::class, $subject->get( FormSubmitTime::class ) );
+		$_GET = [];
 	}
 
 	/**
@@ -1017,22 +1042,19 @@ class AAAMainTest extends HCaptchaWPTestCase {
 		left: 0;
 		right: 0;
 		box-sizing: border-box;
-		color: #bf1722;
+		color: var(--hcaptcha-error-color, #bf1722);
 		opacity: 0;
 	}
 
-	.h-captcha.hcaptcha-api-delayed::after {
-		content: "The hCaptcha loading is delayed until user interaction with the form.";
-		color: #555;
+	html:not(:has(#hcaptcha-api)) .h-captcha.hcaptcha-api-delayed:not(:has(iframe))::after {
+		content: "hCaptcha is waiting to load.";
+		color: var(--hcaptcha-wait-color, #555);
+		opacity: 1;
 	}
 
-	.h-captcha:not(:has(iframe))::after {
+	html:has(#hcaptcha-api) .h-captcha:not(:has(iframe))::after {
 		animation: hcap-msg-fade-in .3s ease forwards;
 		animation-delay: 2s;
-	}
-
-	.h-captcha.hcaptcha-api-delayed:not(:has(iframe))::after {
-		animation-delay: 0s;
 	}
 	
 	.h-captcha:has(iframe)::after {
@@ -1091,7 +1113,20 @@ class AAAMainTest extends HCaptchaWPTestCase {
 		border: 1px solid #f5f5f5;
 	}
 
+	.h-captcha[data-theme="dark"]::after,
+	body.is-dark-theme .h-captcha[data-theme="auto"]::after,
+	html.wp-dark-mode-active .h-captcha[data-theme="auto"]::after,
+	html.drdt-dark-mode .h-captcha[data-theme="auto"]::after {
+		--hcaptcha-error-color: #ff9999;
+		--hcaptcha-wait-color: #f5f5f5;
+	}
+
 	@media (prefers-color-scheme: dark) {
+		body:not(.is-light-theme) .h-captcha[data-theme="auto"]::after {
+			--hcaptcha-error-color: #ff9999;
+			--hcaptcha-wait-color: #f5f5f5;
+		}
+
 		.h-captcha[data-theme="auto"]::before {
 			background-image: url( http://test.test/wp-content/plugins/hcaptcha-wordpress-plugin/assets/images/hcaptcha-div-logo-white.svg );
 			background-repeat: no-repeat;
@@ -1137,6 +1172,10 @@ class AAAMainTest extends HCaptchaWPTestCase {
 		color: #f5f5f5;
 		background-color: #333;
 		border: 1px solid #f5f5f5;
+	}
+
+	body.is-light-theme .h-captcha[data-theme="auto"] + p.hcaptcha-invisible-disclosure a {
+		color: inherit;
 	}
 
 	.h-captcha[data-theme="dark"] + p.hcaptcha-invisible-disclosure a,
@@ -1239,11 +1278,11 @@ CSS;
 			$styles = ob_get_clean();
 
 			self::assertStringContainsString(
-				'.h-captcha.hcaptcha-api-delayed::after{content:"The hCaptcha loading is delayed until user interaction with the form.";color:#555}',
+				'html:not(:has(#hcaptcha-api)) .h-captcha.hcaptcha-api-delayed:not(:has(iframe))::after{content:"hCaptcha is waiting to load.";color:var(--hcaptcha-wait-color,#555);opacity:1}',
 				$styles
 			);
 			self::assertStringContainsString(
-				'.h-captcha.hcaptcha-api-delayed:not(:has(iframe))::after{animation-delay:0s}',
+				'html:has(#hcaptcha-api) .h-captcha:not(:has(iframe))::after{animation:hcap-msg-fade-in .3s ease forwards;animation-delay:2s}',
 				$styles
 			);
 			self::assertStringContainsString( 'If you see this message', $styles );
@@ -1464,6 +1503,29 @@ CSS;
 			[ 'http://cn1.hcaptcha.com', 'https://cn1.hcaptcha.com/checksiteconfig' ],
 			[ 'https://cn1.hcaptcha.com', 'https://cn1.hcaptcha.com/checksiteconfig' ],
 		];
+	}
+
+	/**
+	 * WordPress resolves adapter dependencies in the head even for footer scripts.
+	 */
+	public function test_register_script_before_adapters(): void {
+		add_filter( 'hcap_activate', '__return_true' );
+		$subject = new Main();
+		$subject->init_hooks();
+		wp_deregister_script( Main::HANDLE );
+		self::assertSame( 0, has_action( 'wp_enqueue_scripts', [ $subject, 'register_script' ] ) );
+		self::assertSame( 0, has_action( 'admin_enqueue_scripts', [ $subject, 'register_script' ] ) );
+		self::assertSame( 0, has_action( 'login_enqueue_scripts', [ $subject, 'register_script' ] ) );
+
+		$subject->register_script();
+		self::assertTrue( wp_script_is( Main::HANDLE, 'registered' ) );
+		self::assertFalse( wp_script_is( Main::HANDLE ) );
+		wp_enqueue_script( 'hcaptcha-test-adapter', '/test.js', [ Main::HANDLE ], '1.0', true );
+		$subject->form_shown = false;
+		ob_start();
+		$subject->print_footer_scripts();
+		ob_end_clean();
+		self::assertFalse( wp_script_is( 'hcaptcha-test-adapter' ) );
 	}
 
 	/**
@@ -1862,10 +1924,12 @@ CSS;
 		self::assertSame( 'on', hcaptcha()->settings()->get( 'honeypot' ) );
 		self::assertSame( 'on', hcaptcha()->settings()->get( 'set_min_submit_time' ) );
 
-		self::assertTrue( $subject->allow_honeypot_and_fst( true, [ 'unsupported source' ], $form_id ) );
+		self::assertFalse( $subject->allow_honeypot_and_fst( true, [ 'unsupported source' ], $form_id ) );
 
-		self::assertSame( [ '' ], hcaptcha()->settings()->get( 'honeypot' ) );
-		self::assertSame( [ '' ], hcaptcha()->settings()->get( 'set_min_submit_time' ) );
+		\HCaptcha\Helpers\HCaptcha::form( [ 'id' => [ 'source' => [ 'unsupported source' ] ] ] );
+
+		self::assertSame( 'on', hcaptcha()->settings()->get( 'honeypot' ) );
+		self::assertSame( 'on', hcaptcha()->settings()->get( 'set_min_submit_time' ) );
 	}
 
 	/**
@@ -2176,6 +2240,44 @@ CSS;
 	}
 
 	/**
+	 * The daily scheduler check must restore a missing cleanup action exactly once under WP-Cron.
+	 *
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	public function test_cron_restores_statistics_cleanup(): void {
+		require_once HCAPTCHA_PATH . '/vendor/woocommerce/action-scheduler/action-scheduler.php';
+
+		$hook = 'action_scheduler_ensure_recurring_actions';
+		remove_all_actions( $hook );
+		add_filter( 'wp_doing_cron', '__return_true' );
+		update_option( 'hcaptcha_settings', [ 'statistics' => [ 'on' ] ] );
+
+		try {
+			$subject = new Main();
+			$subject->init_hooks();
+			as_unschedule_all_actions( Events::CLEANUP_ACTION, [], 'hcaptcha' );
+			self::assertFalse( as_next_scheduled_action( Events::CLEANUP_ACTION, [], 'hcaptcha' ) );
+
+			do_action( $hook );
+			do_action( $hook );
+
+			$pending = as_get_scheduled_actions(
+				[
+					'hook'   => Events::CLEANUP_ACTION,
+					'group'  => 'hcaptcha',
+					'status' => 'pending',
+				],
+				'ids'
+			);
+			self::assertCount( 1, $pending );
+		} finally {
+			remove_filter( 'wp_doing_cron', '__return_true' );
+			as_unschedule_all_actions( Events::CLEANUP_ACTION, [], 'hcaptcha' );
+			as_unschedule_all_actions( MaxMindDb::UPDATE_ACTION, [], 'hcaptcha' );
+		}
+	}
+
+	/**
 	 * Test register_recurring_actions().
 	 *
 	 * @return void
@@ -2195,8 +2297,19 @@ CSS;
 		as_unschedule_all_actions( MaxMindDb::UPDATE_ACTION, [], 'hcaptcha' );
 		as_unschedule_all_actions( Events::CLEANUP_ACTION, [], 'hcaptcha' );
 
+		$timezone = static fn(): string => 'Asia/Kathmandu';
+		add_filter( 'pre_option_timezone_string', $timezone );
+
 		try {
-			update_option( 'hcaptcha_settings', [ 'statistics' => [ 'on' ] ] );
+			update_option(
+				'hcaptcha_settings',
+				[
+					'statistics'  => [ 'on' ],
+					'maxmind_key' => 'configured',
+				]
+			);
+
+			as_schedule_recurring_action( time() + HOUR_IN_SECONDS, 15 * DAY_IN_SECONDS, MaxMindDb::UPDATE_ACTION, [], 'hcaptcha', true );
 
 			$subject = new Main();
 			$subject->init_hooks();
@@ -2207,7 +2320,19 @@ CSS;
 
 			self::assertIsInt( $maxmind_scheduled );
 			self::assertGreaterThan( time(), $maxmind_scheduled );
+			$subject->register_recurring_actions();
+			$actions = as_get_scheduled_actions(
+				[
+					'hook'   => MaxMindDb::UPDATE_ACTION,
+					'status' => 'pending',
+					'group'  => 'hcaptcha',
+				]
+			);
+			self::assertCount( 1, $actions );
+			self::assertSame( WEEK_IN_SECONDS, (int) reset( $actions )->get_schedule()->get_recurrence() );
+			self::assertSame( $maxmind_scheduled, as_next_scheduled_action( MaxMindDb::UPDATE_ACTION, [], 'hcaptcha' ) );
 			self::assertIsInt( $cleanup_scheduled );
+			self::assertSame( current_datetime()->modify( 'tomorrow 06:00' )->getTimestamp(), $cleanup_scheduled );
 			self::assertGreaterThan( time(), $cleanup_scheduled );
 
 			update_option( 'hcaptcha_settings', [ 'statistics' => [] ] );
@@ -2216,9 +2341,10 @@ CSS;
 			$subject->init_hooks();
 			$subject->register_recurring_actions();
 
-			self::assertIsInt( as_next_scheduled_action( MaxMindDb::UPDATE_ACTION, [], 'hcaptcha' ) );
+			self::assertFalse( as_next_scheduled_action( MaxMindDb::UPDATE_ACTION, [], 'hcaptcha' ) );
 			self::assertFalse( as_next_scheduled_action( Events::CLEANUP_ACTION, [], 'hcaptcha' ) );
 		} finally {
+			remove_filter( 'pre_option_timezone_string', $timezone );
 			as_unschedule_all_actions( MaxMindDb::UPDATE_ACTION, [], 'hcaptcha' );
 			as_unschedule_all_actions( Events::CLEANUP_ACTION, [], 'hcaptcha' );
 		}
@@ -2937,5 +3063,149 @@ CSS;
 		$intersect = array_intersect( $component, $this->normalize_path( get_included_files() ) );
 		$included  = array_intersect( $component, self::$included_components );
 		self::assertSame( $included, $intersect );
+	}
+
+	/**
+	 * XML-RPC cannot submit the comment challenge. Those who manage the comments can reply from applications.
+	 *
+	 * @return void
+	 */
+	public function test_xml_rpc_comment_protection(): void {
+		$settings = [
+			'site_key'   => 'some site key',
+			'secret_key' => 'some secret key',
+			'wp_status'  => [],
+		];
+		$methods  = [ 'wp.newComment' => 'new' ];
+		$author   = $this->factory()->user->create( [ 'role' => 'author' ] );
+		$post_id  = $this->factory()->post->create( [ 'post_author' => $author ] );
+
+		FunctionMocker::replace( 'HCaptcha\Helpers\Request::is_xml_rpc', true );
+		add_filter( 'wp_is_comment_flood', '__return_false', PHP_INT_MAX );
+
+		update_option( PluginSettingsBase::OPTION_NAME, $settings );
+		( new Main() )->init_hooks();
+		wp_set_current_user( $this->factory()->user->create() );
+
+		self::assertSame( '', $this->add_comment( $post_id ) );
+
+		update_option( PluginSettingsBase::OPTION_NAME, array_merge( $settings, [ 'wp_status' => [ 'comment' ] ] ) );
+		( new Main() )->init_hooks();
+
+		self::assertSame( $methods, apply_filters( 'xmlrpc_methods', $methods ) );
+		self::assertSame( 'invalid_hcaptcha', $this->add_comment( $post_id ) );
+
+		foreach ( [ 0, $this->factory()->user->create( [ 'role' => 'author' ] ) ] as $user_id ) {
+			wp_set_current_user( $user_id );
+			self::assertSame( 'invalid_hcaptcha', $this->add_comment( $post_id ) );
+		}
+
+		foreach ( [ 1, $author ] as $user_id ) {
+			wp_set_current_user( $user_id );
+			self::assertSame( '', $this->add_comment( $post_id ) );
+		}
+	}
+
+	/**
+	 * XML-RPC cannot submit the comment challenge of an integration.
+	 *
+	 * @param string $option          Option name.
+	 * @param string $form            Protected form.
+	 * @param string $plugin_or_theme Plugin or theme with the form.
+	 * @param bool   $is_for_products Whether only product reviews are protected.
+	 *
+	 * @dataProvider dp_test_xml_rpc_comment_of_integration
+	 */
+	public function test_xml_rpc_comment_of_integration( string $option, string $form, string $plugin_or_theme, bool $is_for_products ): void {
+		$active   = false;
+		$settings = [
+			'site_key'   => 'some site key',
+			'secret_key' => 'some secret key',
+			$option      => [ $form ],
+		];
+
+		register_post_type( 'product' );
+
+		$post_id = $this->factory()->post->create();
+		$product = $this->factory()->post->create( [ 'post_type' => 'product' ] );
+
+		FunctionMocker::replace( 'HCaptcha\Helpers\Request::is_xml_rpc', true );
+		add_filter( 'wp_is_comment_flood', '__return_false', PHP_INT_MAX );
+		add_filter(
+			'pre_option_active_plugins',
+			static function () use ( $plugin_or_theme, &$active ) {
+				return $active ? [ $plugin_or_theme ] : [];
+			}
+		);
+		add_filter(
+			'template',
+			static function ( $template ) use ( $plugin_or_theme, &$active ) {
+				return $active ? $plugin_or_theme : $template;
+			}
+		);
+
+		update_option( PluginSettingsBase::OPTION_NAME, $settings );
+		( new Main() )->init_hooks();
+		wp_set_current_user( $this->factory()->user->create() );
+
+		self::assertSame( '', $this->add_comment( $product ) );
+
+		$active = true;
+
+		self::assertSame( $is_for_products ? '' : 'invalid_hcaptcha', $this->add_comment( $post_id ) );
+		self::assertSame( 'invalid_hcaptcha', $this->add_comment( $product ) );
+		self::assertSame( '', $this->add_comment( $product, 'pingback' ) );
+
+		wp_set_current_user( $this->factory()->user->create( [ 'role' => 'editor' ] ) );
+
+		self::assertSame( '', $this->add_comment( $product ) );
+
+		remove_all_filters( 'pre_comment_approved' );
+		update_option( PluginSettingsBase::OPTION_NAME, array_merge( $settings, [ 'off_when_logged_in' => [ 'on' ] ] ) );
+		( new Main() )->init_hooks();
+		wp_set_current_user( $this->factory()->user->create() );
+
+		self::assertSame( '', $this->add_comment( $product ) );
+	}
+
+	/**
+	 * Data provider for test_xml_rpc_comment_of_integration().
+	 *
+	 * @return array
+	 */
+	public function dp_test_xml_rpc_comment_of_integration(): array {
+		return [
+			'Blocksy'          => [ 'blocksy_status', 'product_review', 'blocksy', true ],
+			'Customer Reviews' => [ 'customer_reviews_status', 'review', 'customer-reviews-woocommerce/ivole.php', true ],
+			'Divi'             => [ 'divi_status', 'comment', 'Divi', false ],
+			'Divi Builder'     => [ 'divi_builder_status', 'comment', 'divi-builder/divi-builder.php', false ],
+			'Extra'            => [ 'extra_status', 'comment', 'Extra', false ],
+			'wpDiscuz'         => [ 'wpdiscuz_status', 'comment_form', 'wpdiscuz/class.WpdiscuzCore.php', false ],
+		];
+	}
+
+	/**
+	 * Add a comment of the current user, as XML-RPC does.
+	 *
+	 * @param int    $post_id Post ID.
+	 * @param string $type    Comment type.
+	 *
+	 * @return string Error code.
+	 */
+	private function add_comment( int $post_id, string $type = '' ): string {
+		$result = wp_new_comment(
+			[
+				'comment_post_ID'      => $post_id,
+				'comment_author'       => 'Some name',
+				'comment_author_email' => 'user@example.com',
+				'comment_author_url'   => '',
+				'comment_content'      => wp_generate_password(),
+				'comment_type'         => $type,
+				'user_id'              => get_current_user_id(),
+			],
+			true
+		);
+
+		return is_wp_error( $result ) ? (string) $result->get_error_code() : '';
 	}
 }

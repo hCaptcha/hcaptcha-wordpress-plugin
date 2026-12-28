@@ -11,6 +11,7 @@ use HCaptcha\EasyDigitalDownloads\Checkout;
 use HCaptcha\EasyDigitalDownloads\Login;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
+use tad\FunctionMocker\FunctionMocker;
 use RuntimeException;
 
 /**
@@ -32,6 +33,17 @@ class LoginCheckoutTest extends HCaptchaWPTestCase {
 		if ( function_exists( 'edd_clear_errors' ) ) {
 			edd_clear_errors();
 		}
+	}
+
+	/** The checkout login adapter must be present before the first AJAX switch. */
+	public function test_checkout_registration_with_login_link(): void {
+		$subject = new Login();
+		FunctionMocker::replace( '\HCaptcha\EasyDigitalDownloads\edd_get_option', 'both' );
+		hcaptcha()->form_shown = false;
+		do_action( 'edd_register_fields_before' );
+		self::assertTrue( hcaptcha()->form_shown );
+		self::assertTrue( wp_script_is( 'hcaptcha-easy-digital-downloads' ) );
+		self::assertSame( 0, $subject->delay_api( 2000 ) );
 	}
 
 	/**

@@ -22,6 +22,7 @@ class AbstractDetectorTest extends HCaptchaTestCase {
 	 * Test is_plugin_active handles the non-array active_plugins option.
 	 */
 	public function test_is_plugin_active_handles_non_array_active_plugins(): void {
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( false );
 		WP_Mock::userFunction( 'get_option' )
 			->with( 'active_plugins', [] )
 			->andReturn( 'broken' );
@@ -66,6 +67,20 @@ class AbstractDetectorTest extends HCaptchaTestCase {
 		};
 
 		self::assertFalse( $detector->is_applicable() );
+	}
+
+	/**
+	 * Network activation is sufficient even with no local plugins.
+	 */
+	public function test_network_active_plugin(): void {
+		WP_Mock::userFunction( 'get_option' )->with( 'active_plugins', [] )->andReturn( [] );
+		WP_Mock::userFunction( 'is_multisite' )->andReturn( true );
+		WP_Mock::userFunction( 'get_site_option' )->with( 'active_sitewide_plugins', [] )
+			->andReturn( [ 'supportcandy/supportcandy.php' => 100 ] );
+
+		$detector = new \HCaptcha\MigrationWizard\Detectors\SupportCandyDetector();
+
+		self::assertTrue( $detector->is_applicable() );
 	}
 
 	/**

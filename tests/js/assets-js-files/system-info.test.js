@@ -36,7 +36,6 @@ function bootSystemInfo() {
 	jest.resetModules();
 	document.body.innerHTML = getDom();
 	global.HCaptchaSystemInfoObject = { ...defaultSystemInfoObject };
-	kaggDialogMock.confirm.mockClear();
 	jest.isolateModules( () => {
 		require( '../../../assets/js/system-info.js' );
 	} );
@@ -44,18 +43,18 @@ function bootSystemInfo() {
 }
 
 describe( 'system-info.js', () => {
+	beforeAll( bootSystemInfo );
+
 	beforeEach( () => {
+		kaggDialogMock.confirm.mockClear();
 		clipboardMock.writeText.mockClear();
 	} );
 
 	test( 'copies to clipboard and shows success dialog on success', async () => {
 		clipboardMock.writeText.mockResolvedValue( undefined );
-		bootSystemInfo();
 
 		document.querySelector( '#hcaptcha-system-info-wrap .helper' ).click();
 
-		await Promise.resolve();
-		await Promise.resolve();
 		await Promise.resolve();
 
 		expect( clipboardMock.writeText ).toHaveBeenCalledWith( 'System info text' );
@@ -66,14 +65,29 @@ describe( 'system-info.js', () => {
 		} ) );
 	} );
 
+	test.each( [ undefined, {}, { writeText: jest.fn( () => {
+		throw new Error( 'denied' );
+	} ) } ] )( 'reports missing or blocked clipboard access (%p)', async ( clipboard ) => {
+		Object.defineProperty( navigator, 'clipboard', { value: clipboard, configurable: true } );
+
+		try {
+			document.querySelector( '#hcaptcha-system-info-wrap .helper' ).click();
+			await Promise.resolve();
+
+			expect( kaggDialogMock.confirm ).toHaveBeenCalledTimes( 1 );
+			expect( kaggDialogMock.confirm ).toHaveBeenCalledWith( expect.objectContaining( {
+				title: defaultSystemInfoObject.errorMsg,
+			} ) );
+		} finally {
+			Object.defineProperty( navigator, 'clipboard', { value: clipboardMock, configurable: true } );
+		}
+	} );
+
 	test( 'shows error dialog when clipboard write fails', async () => {
 		clipboardMock.writeText.mockRejectedValue( new Error( 'denied' ) );
-		bootSystemInfo();
 
 		document.querySelector( '#hcaptcha-system-info-wrap .helper' ).click();
 
-		await Promise.resolve();
-		await Promise.resolve();
 		await Promise.resolve();
 
 		expect( clipboardMock.writeText ).toHaveBeenCalledWith( 'System info text' );

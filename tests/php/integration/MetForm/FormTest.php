@@ -311,6 +311,17 @@ class FormTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * Each embedded native form receives one widget for its own form ID.
+	 */
+	public function test_builder_shortcode(): void {
+		$subject = new Form();
+		$html    = '<div data-metform-form="21"><form><button type="submit" class="mfb-button"></button></form></div>';
+		$output  = $subject->builder_shortcode( $html, 'metform' );
+		self::assertStringContainsString( 'hcaptcha_metform_nonce', $output );
+		self::assertSame( $output, $subject->builder_shortcode( $output, 'metform' ) );
+	}
+
+	/**
 	 * Test adding hCaptcha.
 	 *
 	 * @return void

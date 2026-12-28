@@ -15,6 +15,7 @@ use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
 use HCaptcha\WP\Login;
 use ReflectionException;
 use ReflectionProperty;
+use RuntimeException;
 use tad\FunctionMocker\FunctionMocker;
 use WP_Error;
 use WP_User;
@@ -58,6 +59,7 @@ class LoginTest extends HCaptchaWPTestCase {
 		self::assertSame( 10, has_action( 'hcap_signature', [ $subject, 'display_signature' ] ) );
 		self::assertSame( PHP_INT_MAX, has_action( 'login_form', [ $subject, 'display_signature' ] ) );
 		self::assertSame( PHP_INT_MAX, has_filter( 'login_form_middle', [ $subject, 'add_signature' ] ) );
+		self::assertSame( 10, has_filter( 'wp_authenticate_user', [ $subject, 'check_signature_early' ] ) );
 		self::assertSame( PHP_INT_MAX, has_filter( 'wp_authenticate_user', [ $subject, 'check_signature' ] ) );
 		self::assertSame( 100, has_filter( 'authenticate', [ $subject, 'hide_login_error' ] ) );
 		self::assertSame(
@@ -70,7 +72,7 @@ class LoginTest extends HCaptchaWPTestCase {
 		);
 
 		self::assertSame( 10, has_action( 'wp_login', [ $subject, 'login' ] ) );
-		self::assertSame( 10, has_action( 'wp_login_failed', [ $subject, 'login_failed' ] ) );
+		self::assertSame( PHP_INT_MIN, has_action( 'wp_login_failed', [ $subject, 'login_failed' ] ) );
 
 		self::assertSame( 0, has_action( 'hcap_delay_api', [ $subject, 'delay_api' ] ) );
 
@@ -356,6 +358,65 @@ class LoginTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * WordPress processes the login form for every action except the native ones that lead elsewhere.
+	 *
+	 * @param string $action   Action accepted by wp-login.php.
+	 * @param bool   $is_login Whether WordPress processes the login form.
+	 *
+	 * @dataProvider dp_test_login_actions
+	 */
+	public function test_login_actions( string $action, bool $is_login ): void {
+		$user    = wp_get_current_user();
+		$subject = new Login();
+
+		do_action( 'login_init' );
+		do_action( 'login_form_' . $action );
+
+		// A plugin can process its own action before the login form.
+		self::assertFalse( $subject->is_wp_login_form() );
+
+		apply_filters( 'login_link_separator', ' | ' );
+
+		self::assertSame( $is_login, $subject->is_wp_login_form() );
+
+		ob_start();
+		$subject->add_captcha();
+		self::assertSame( (int) $is_login, substr_count( ob_get_clean(), '<h-captcha' ) );
+
+		$result = $subject->check_signature( $user, 'some password' );
+
+		if ( $is_login ) {
+			self::assertWPError( $result );
+			self::assertSame( 'bad-signature', $result->get_error_code() );
+		} else {
+			self::assertSame( $user, $result );
+		}
+	}
+
+	/**
+	 * Data provider for test_login_actions().
+	 *
+	 * @return array
+	 */
+	public function dp_test_login_actions(): array {
+		return [
+			'login'                    => [ 'login', true ],
+			'entered recovery mode'    => [ 'entered_recovery_mode', true ],
+			'action of another plugin' => [ 'some-plugin-action', true ],
+			'confirm admin email'      => [ 'confirm_admin_email', false ],
+			'post password'            => [ 'postpass', false ],
+			'logout'                   => [ 'logout', false ],
+			'lost password'            => [ 'lostpassword', false ],
+			'retrieve password'        => [ 'retrievepassword', false ],
+			'reset password'           => [ 'resetpass', false ],
+			'reset password link'      => [ 'rp', false ],
+			'register'                 => [ 'register', false ],
+			'check email'              => [ 'checkemail', false ],
+			'confirm action'           => [ 'confirmaction', false ],
+		];
+	}
+
+	/**
 	 * Test hide_login_error().
 	 *
 	 * @return void
@@ -403,10 +464,15 @@ class LoginTest extends HCaptchaWPTestCase {
 
 		$user->add( 'fail', 'The hCaptcha is invalid.' );
 
-		$expected = new WP_Error( 'fail', 'The hCaptcha is invalid.' );
-
-		// Remove non-hCaptcha messages.
 		self::assertEquals( $expected, $subject->hide_login_error( $user, $username, $password ) );
+
+		$signature = new WP_Error( 'bad-signature', hcap_get_error_messages()['bad-signature'], 400 );
+		$unknown   = new WP_Error( 'invalid_username', 'Unknown account' );
+		self::assertEquals( $expected, $subject->hide_login_error( $signature, $username, $password ) );
+		self::assertEquals( $expected, $subject->hide_login_error( $unknown, $username, $password ) );
+
+		hcaptcha()->settings()->set( 'hide_login_errors', [] );
+		self::assertSame( $signature, $subject->hide_login_error( $signature, $username, $password ) );
 	}
 
 	/**
@@ -431,7 +497,7 @@ class LoginTest extends HCaptchaWPTestCase {
 		hcaptcha()->init_hooks();
 
 		$attempts = new LoginAttempts();
-		self::assertSame( 1, $attempts->increment( $ip, $now, 15 * MINUTE_IN_SECONDS ) );
+		self::assertSame( 1, $attempts->increment( $ip, $now, 15 * MINUTE_IN_SECONDS, $user_login ) );
 
 		// A live slot collision fails closed, so select a separate slot for the second address.
 		$ip2 = '';
@@ -457,6 +523,8 @@ class LoginTest extends HCaptchaWPTestCase {
 			$attempts->get_reset_token( $ip, $now )
 		);
 
+		$subject->login( 'other-user', $user );
+		self::assertSame( 1, $attempts->read( $ip, $now ) );
 		$subject->login( $user_login, $user );
 
 		self::assertSame( 0, $attempts->read( $ip, $now ) );
@@ -554,6 +622,64 @@ class LoginTest extends HCaptchaWPTestCase {
 		} finally {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
 			$GLOBALS['wp_filter']['wp_login_failed'] = $wp_login_failed_hook;
+			$failed_event->setValue( $previous_event );
+			$failed_event->setAccessible( false );
+		}
+	}
+
+	/**
+	 * Test that a failure is counted when another handler ends the request.
+	 */
+	public function test_login_failed_is_counted_before_redirecting_handlers(): void {
+		$ip                   = '192.0.2.81';
+		$wp_login_failed_hook = $GLOBALS['wp_filter']['wp_login_failed'] ?? null;
+		$current_filter       = $GLOBALS['wp_current_filter'];
+		$failed_event         = new ReflectionProperty( LoginBase::class, 'last_wp_login_failed_action' );
+		$failed_event->setAccessible( true );
+		$previous_event = $failed_event->getValue();
+
+		try {
+			// WPTestCase resets action counters without resetting this request-local deduplication state.
+			$failed_event->setValue( did_action( 'wp_login_failed' ) );
+			remove_all_actions( 'wp_login_failed' );
+
+			// A plugin with its own login page redirects from this hook and exits.
+			add_action(
+				'wp_login_failed',
+				static function () {
+					throw new RuntimeException( 'redirected' );
+				},
+				1
+			);
+
+			update_option(
+				'hcaptcha_settings',
+				[
+					'login_limit'    => 2,
+					'login_interval' => 15,
+				]
+			);
+			hcaptcha()->init_hooks();
+
+			$subject = new Login();
+
+			$this->set_protected_property( $subject, 'ip', $ip );
+
+			try {
+				do_action( 'wp_login_failed', 'test-user' );
+				self::fail( 'The other handler must run too.' );
+			} catch ( RuntimeException $e ) {
+				self::assertSame( 'redirected', $e->getMessage() );
+			}
+
+			$attempts = $this->get_protected_property( $subject, 'login_attempts' );
+
+			self::assertSame( 1, $attempts->read( $ip, time() ) );
+		} finally {
+			// phpcs:disable WordPress.WP.GlobalVariablesOverride.Prohibited
+			$GLOBALS['wp_filter']['wp_login_failed'] = $wp_login_failed_hook;
+			$GLOBALS['wp_current_filter']            = $current_filter;
+			// phpcs:enable WordPress.WP.GlobalVariablesOverride.Prohibited
 			$failed_event->setValue( $previous_event );
 			$failed_event->setAccessible( false );
 		}
@@ -973,5 +1099,88 @@ class LoginTest extends HCaptchaWPTestCase {
 		$_POST[ $name ] = $valid_signature ?
 			$this->get_encoded_signature( Login::class, [ 'WordPress' ], 'login', true ) :
 			'bad-signature';
+	}
+
+	/**
+	 * Failures of an account are cleared by its login, no matter how the visitor has named the account.
+	 *
+	 * @param string[] $names    Names entered in the failed attempts.
+	 * @param int      $expected Expected number of failures after the login.
+	 *
+	 * @dataProvider dp_test_login_clears_attempts_of_account
+	 * @throws ReflectionException ReflectionException.
+	 */
+	public function test_login_clears_attempts_of_account( array $names, int $expected ): void {
+		$ip       = '203.0.113.17';
+		$attempts = new LoginAttempts();
+		$users    = [
+			'jane'            => 'Jane.Doe@example.com',
+			'john'            => 'john@example.com',
+			// This username is the email address of another account.
+			'kim@example.com' => 'other@example.com',
+			'kim'             => 'kim@example.com',
+		];
+
+		foreach ( $users as $login => $email ) {
+			$users[ $login ] = $this->factory()->user->create_and_get(
+				[
+					'user_login' => $login,
+					'user_email' => $email,
+				]
+			);
+		}
+
+		hcaptcha()->settings()->set( 'login_limit', 5 );
+		hcaptcha()->settings()->set( 'login_interval', 15 );
+
+		$subject = new Login();
+
+		$this->set_protected_property( $subject, 'ip', $ip );
+
+		foreach ( $names as $name ) {
+			$subject->login_failed( $name );
+		}
+
+		self::assertSame( count( $names ), $attempts->read( $ip, time() ) );
+
+		$this->set_protected_property( $subject, 'login_attempts_reset_token', $attempts->get_reset_token( $ip, time() ) );
+		$subject->login( 'john', $users['john'] );
+		self::assertSame( count( $names ), $attempts->read( $ip, time() ) );
+
+		$subject->login( 'kim@example.com', $users['kim@example.com'] );
+		$subject->login( 'jane', $users['jane'] );
+		self::assertSame( $expected, $attempts->read( $ip, time() ) );
+	}
+
+	/**
+	 * Data provider for test_login_clears_attempts_of_account().
+	 *
+	 * @return array
+	 */
+	public function dp_test_login_clears_attempts_of_account(): array {
+		return [
+			'username'                      => [ [ 'jane', 'Jane' ], 0 ],
+			'email address'                 => [ [ 'jane.doe@example.com', 'Jane.Doe@example.com' ], 0 ],
+			'username and email address'    => [ [ 'jane', 'jane.doe@example.com' ], 0 ],
+			'account that does not exist'   => [ [ 'nobody@example.com' ], 1 ],
+			'another account too'           => [ [ 'jane', 'john@example.com' ], 2 ],
+			'email address of two accounts' => [ [ 'kim@example.com' ], 1 ],
+		];
+	}
+
+	/** No single login can clear an address shared by multiple failed targets. */
+	public function test_mixed_login_attempts_expire(): void {
+		$attempts = new LoginAttempts();
+		$ip       = '203.0.113.16';
+		$now      = time();
+		foreach ( [ 'first', 'second', 'second' ] as $target ) {
+			$attempts->increment( $ip, $now, MINUTE_IN_SECONDS, $target );
+		}
+
+		$token = $attempts->get_reset_token( $ip, $now );
+		$attempts->reset_for_login( $ip, $token, 'first' );
+		$attempts->reset_for_login( $ip, $token, 'second' );
+		self::assertSame( 3, $attempts->read( $ip, $now ) );
+		self::assertSame( 0, $attempts->read( $ip, $now + MINUTE_IN_SECONDS ) );
 	}
 }

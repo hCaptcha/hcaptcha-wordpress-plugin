@@ -23,6 +23,21 @@ use WP_Error;
  * Class HCaptcha.
  */
 class HCaptcha {
+	/**
+	 * Count applications of a filter.
+	 *
+	 * @deprecated 5.7.0 Use did_filter() instead.
+	 *
+	 * @param string $hook_name Filter name.
+	 *
+	 * @return int
+	 */
+	public static function did_filter( string $hook_name ): int {
+		_deprecated_function( __METHOD__, '5.7.0', 'did_filter' );
+
+		return did_filter( $hook_name );
+	}
+
 
 	/**
 	 * API delayed widget class.
@@ -190,6 +205,32 @@ class HCaptcha {
 	}
 
 	/**
+	 * Insert the widget before the matches of a pattern.
+	 *
+	 * The nonce field of the widget has the page address. As a replacement string of preg_replace(), it could refer
+	 * to the matched markup with $0 or $1 and break the quotes of the field.
+	 *
+	 * @param string $pattern  Pattern of the markup that follows the widget.
+	 * @param string $hcaptcha Widget markup.
+	 * @param string $content  Form markup.
+	 * @param int    $limit    Maximum number of insertions, -1 for no limit.
+	 *
+	 * @return string
+	 */
+	public static function insert_before( string $pattern, string $hcaptcha, string $content, int $limit = -1 ): string {
+		$output = preg_replace_callback(
+			$pattern,
+			static function ( array $matches ) use ( $hcaptcha ): string {
+				return $hcaptcha . $matches[0];
+			},
+			$content,
+			$limit
+		);
+
+		return $output ?? $content;
+	}
+
+	/**
 	 * Match rendering to whether the verifier can honor a per-form exemption.
 	 *
 	 * @param array $args Validated form arguments.
@@ -221,7 +262,7 @@ class HCaptcha {
 	 * @return bool|null
 	 */
 	private static function get_honeypot_override( array $args ): ?bool {
-		return $args['honeypot'] ?? null;
+		return $args['honeypot'] ?? ( self::allow_honeypot_and_fst( $args['id'] ) ? null : false );
 	}
 
 	/**
@@ -669,9 +710,6 @@ class HCaptcha {
 			return true;
 		}
 
-		// Preserve the filter's form-specific honeypot and timing side effects.
-		/** This filter is documented above. */
-		$protect = (bool) apply_filters( 'hcap_protect_form', true, $id['source'], $id['form_id'] );
 		unset( $id['honeypot'] );
 
 		// The default decoded identity is not evidence of a submitted signed widget.
@@ -685,7 +723,9 @@ class HCaptcha {
 			'form_id' => $expected_id['form_id'] ?? 0,
 		];
 
-		return $expected_id !== $id || $protect;
+		// Only a server-selected identity may change form-specific honeypot and timing settings.
+		/** This filter is documented above. */
+		return $expected_id !== $id || (bool) apply_filters( 'hcap_protect_form', true, $id['source'], $id['form_id'] );
 	}
 
 	/**
@@ -796,7 +836,14 @@ class HCaptcha {
 	 * @noinspection HtmlUnknownTarget
 	 */
 	public static function get_hcaptcha_plugin_notice(): array {
-		$url                   = admin_url( 'options-general.php?page=hcaptcha&tab=general' );
+		$settings = hcaptcha()->settings();
+		$url      = $settings && ( function_exists( 'menu_page_url' ) || SettingsStorage::is_network_wide() ) ? $settings->tab_url( General::class ) : '';
+
+		// Before WordPress registers the menu, tab_url() can return only the tab query.
+		if ( '' === $url || '?' === $url[0] ) {
+			$url = admin_url( 'options-general.php?page=hcaptcha&tab=general' );
+		}
+
 		$notice['label']       = esc_html__( 'hCaptcha plugin is active', 'hcaptcha-for-forms-and-more' );
 		$notice['description'] = wp_kses_post(
 			sprintf(
@@ -1188,7 +1235,7 @@ class HCaptcha {
 			'German'              => 'de',
 			'Greek'               => 'el',
 			'Gujarati'            => 'gu',
-			'Haitian'             => 'ht',
+			'Haitian Creole'      => 'ht',
 			'Hausa'               => 'ha',
 			'Hawaiian'            => 'haw',
 			'Hebrew'              => 'he',
@@ -1206,9 +1253,9 @@ class HCaptcha {
 			'Kazakh'              => 'kk',
 			'Khmer'               => 'km',
 			'Kinyarwanda'         => 'rw',
-			'Kirghiz'             => 'ky',
 			'Korean'              => 'ko',
 			'Kurdish'             => 'ku',
+			'Kyrgyz'              => 'ky',
 			'Lao'                 => 'lo',
 			'Latin'               => 'la',
 			'Latvian'             => 'lv',
@@ -1370,7 +1417,7 @@ class HCaptcha {
 	 *
 	 * @return string
 	 */
-	private static function get_signature_name( string $class_name ): string {
+	public static function get_signature_name( string $class_name ): string {
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
 		return self::HCAPTCHA_SIGNATURE . '-' . base64_encode( $class_name );
 	}
@@ -1395,6 +1442,26 @@ class HCaptcha {
 		$encoded_id = base64_encode( wp_json_encode( $id ) );
 
 		return $encoded_id . '-' . self::hash_id( self::get_signature_name( $class_name ), $encoded_id );
+	}
+
+	/** Load the jQuery upload integration once, even on pages with multiple forms. */
+	public static function enqueue_form_upload(): void {
+		$handle = 'hcaptcha-form-upload';
+
+		if ( wp_script_is( $handle ) ) {
+			return;
+		}
+
+		$min = hcap_min_suffix();
+		wp_enqueue_script( $handle, HCAPTCHA_URL . "/assets/js/hcaptcha-form-upload$min.js", [ 'jquery' ], HCAPTCHA_VERSION, true );
+		add_filter(
+			'script_loader_tag',
+			static function ( $tag, $name ) use ( $handle ) {
+				return $handle === $name ? self::add_type_module( $tag ) : $tag;
+			},
+			10,
+			2
+		);
 	}
 
 	/**
@@ -1461,5 +1528,23 @@ class HCaptcha {
 
 		// The derived license belongs to the same active credentials, without a scope transition.
 		SettingsStorage::update( [ 'license' => $license ], [], $network );
+	}
+
+	/**
+	 * Evaluate the current form without changing the settings of subsequent forms.
+	 *
+	 * @param array $id Server-selected form identity.
+	 *
+	 * @return bool
+	 */
+	public static function allow_honeypot_and_fst( array $id ): bool {
+		/**
+		 * Filters support for honeypot and submission timing on a single form.
+		 *
+		 * @param bool       $allowed Whether the form supports these checks.
+		 * @param array      $source  Form source.
+		 * @param int|string $form_id Form identifier.
+		 */
+		return (bool) apply_filters( 'hcap_allow_honeypot_and_fst', true, (array) ( $id['source'] ?? [] ), $id['form_id'] ?? 0 );
 	}
 }

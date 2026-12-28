@@ -9,6 +9,7 @@ namespace HCaptcha\Tests\Integration\Admin;
 
 use HCaptcha\Admin\OnboardingWizard;
 use HCaptcha\Admin\WhatsNew;
+use HCaptcha\Settings\Integrations;
 use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
 use Mockery;
 use ReflectionClass;
@@ -253,6 +254,37 @@ class WhatsNewTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Archive requests have no registered admin menu.
+	 */
+	public function test_integrations_url_without_menu(): void {
+		global $_parent_pages;
+
+		$parent_pages = $_parent_pages;
+		unset( $_parent_pages['hcaptcha'], $_parent_pages['hcaptcha-integrations'] );
+		add_filter( 'wp_doing_ajax', '__return_true' );
+
+		try {
+			$pages = new Integrations( null, [ 'mode' => Integrations::MODE_PAGES ] );
+			$tabs  = new Integrations( null, [ 'mode' => Integrations::MODE_TABS ] );
+			$tools = new Integrations(
+				null,
+				[
+					'mode'   => Integrations::MODE_PAGES,
+					'parent' => 'tools.php',
+				]
+			);
+
+			self::assertSame( admin_url( 'admin.php?page=hcaptcha-integrations' ), $pages->tab_url( $pages ) );
+			self::assertSame( admin_url( 'options-general.php?page=hcaptcha&tab=integrations' ), $tabs->tab_url( $tabs ) );
+			self::assertSame( admin_url( 'tools.php?page=hcaptcha-integrations' ), $tools->tab_url( $tools ) );
+		} finally {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the menu state from before the AJAX request.
+			$_parent_pages = $parent_pages;
+			remove_filter( 'wp_doing_ajax', '__return_true' );
+		}
+	}
+
+	/**
 	 * Test render_popup_ajax().
 	 *
 	 * @return void
@@ -441,6 +473,8 @@ class WhatsNewTest extends HCaptchaWPTestCase {
 			$html
 		);
 		self::assertStringContainsString( 'What&#039;s New in hCaptcha', $html );
+		self::assertStringContainsString( 'aria-label="Close"', $html );
+		self::assertStringContainsString( 'aria-labelledby="hcaptcha-whats-new-title"', $html );
 		self::assertStringContainsString( '<span class="hcaptcha-whats-new-version-control">', $html );
 		self::assertStringContainsString( '<span id="hcaptcha-whats-new-version">' . $version . '</span>', $html );
 		self::assertStringContainsString( 'class="hcaptcha-whats-new-version-toggle"', $html );
@@ -553,10 +587,10 @@ HTML;
 						<h2>
 				Honeypot and Minimum Submit Time				</h2>
 				<div class="hcaptcha-whats-new-message">
-					<p>Added a hidden <a href="http://test.test/wp-admin/options-general.php?page=hcaptcha&amp;tab=general#honeypot_1" target="_blank">honeypot</a> field for bot detection before processing hCaptcha.</p><p>Added minimum form <a href="http://test.test/wp-admin/options-general.php?page=hcaptcha&amp;tab=general#set_min_submit_time_1" target="_blank">submit time</a> for bot detection before processing hCaptcha.</p><p>Currently supported for WordPress Core, Protect Content feature, and all integrations having more than 100,000 installs: Avada theme, Blocksy, Brevo, CoBlocks, Contact Form 7, Divi Builder, Divi theme, Download Manager, Elementor, Essential Addons for Elementor, Essential Blocks, Extra theme, Fluent Forms, Formidable Forms, Forminator, GiveWP Form, Gravity Forms, Jetpack, Kadence, MailPoet, Mailchimp, Ninja Forms, Otter, Password Protected, Protect Content feature, Spectra, Ultimate Addons for Elementor, WPForms, WooCommerce, and Wordfence.</p>				</div>
+					<p>Added a hidden <a href="http://test.test/wp-admin/options-general.php?page=hcaptcha&amp;tab=antispampage#honeypot_1" target="_blank">honeypot</a> field for bot detection before processing hCaptcha.</p><p>Added minimum form <a href="http://test.test/wp-admin/options-general.php?page=hcaptcha&amp;tab=antispampage#set_min_submit_time_1" target="_blank">submit time</a> for bot detection before processing hCaptcha.</p><p>Currently supported for WordPress Core, Protect Content feature, and all integrations having more than 100,000 installs: Avada theme, Blocksy, Brevo, CoBlocks, Contact Form 7, Divi Builder, Divi theme, Download Manager, Elementor, Essential Addons for Elementor, Essential Blocks, Extra theme, Fluent Forms, Formidable Forms, Forminator, GiveWP Form, Gravity Forms, Jetpack, Kadence, MailPoet, Mailchimp, Ninja Forms, Otter, Password Protected, Protect Content feature, Spectra, Ultimate Addons for Elementor, WPForms, WooCommerce, and Wordfence.</p>				</div>
 				<div class="hcaptcha-whats-new-button">
 					<a
-							href="http://test.test/wp-admin/options-general.php?page=hcaptcha&#038;tab=general#honeypot_1" class="button button-primary"
+							href="http://test.test/wp-admin/options-general.php?page=hcaptcha&#038;tab=antispampage#honeypot_1" class="button button-primary"
 							target="_blank">
 						Turn on honeypot					</a>
 				</div>
@@ -736,7 +770,7 @@ HTML;
 				</div>
 				<div class="hcaptcha-whats-new-button">
 					<a
-							href="http://test.test/wp-admin/options-general.php?page=hcaptcha&#038;tab=general#blacklisted_countries" class="button button-primary"
+							href="http://test.test/wp-admin/options-general.php?page=hcaptcha&#038;tab=antispampage#blacklisted_countries" class="button button-primary"
 							target="_blank">
 						Open general settings
 					</a>
@@ -936,7 +970,8 @@ HTML;
 		self::assertStringContainsString( 'Events Dashboard', $html );
 		self::assertStringContainsString( 'selected reporting period', $html );
 		self::assertStringContainsString( 'Open Events', $html );
-		self::assertStringContainsString( 'assets/images/events-dashboard.png', $html );
+		self::assertStringNotContainsString( '<img', $html );
+		self::assertStringNotContainsString( 'hcaptcha-lightbox', $html );
 	}
 
 	/**
@@ -1157,9 +1192,21 @@ HTML;
 		// Valid version.
 		$version = '4.13.0';
 
+		\HCaptcha\Settings\SettingsStorage::update( [ 'theme' => 'dark' ] );
 		$subject->update_whats_new( $version );
 
 		self::assertSame( $version, $settings->get( $key ) );
+		self::assertSame( 'dark', $settings->get_raw_settings()['theme'] );
+
+		$subject->update_whats_new( '4.9.0' );
+		self::assertSame( $version, $settings->get( $key ) );
+
+		// Simulate a later release being dismissed in a separate tab.
+		\HCaptcha\Settings\SettingsStorage::update( [ $key => '5.6.0' ] );
+		$subject->update_whats_new( '5.5.0' );
+		self::assertSame( '5.6.0', $settings->get_raw_settings()[ $key ] );
+		$subject->update_whats_new( '5.7.0' );
+		self::assertSame( '5.7.0', $settings->get_raw_settings()[ $key ] );
 	}
 
 	/**

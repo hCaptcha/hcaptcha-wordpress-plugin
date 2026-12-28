@@ -23,6 +23,9 @@ describe( 'asset coverage fill: admin scripts and hook callbacks', () => {
 		delete global._;
 		delete window.hCaptchaCF7;
 		delete window.hCaptchaFluentForm;
+		if ( window.hCaptchaForminator ) {
+			document.removeEventListener( 'DOMContentLoaded', window.hCaptchaForminator.loaded );
+		}
 		delete window.hCaptchaForminator;
 		delete window.hCaptchaAdminElementorPro;
 		document.body.innerHTML = '';
@@ -254,9 +257,11 @@ describe( 'asset coverage fill: integration callbacks', () => {
 		window.parent.HCaptchaMainObject = { params: 'parent-params' };
 		window.hCaptchaElementorPro();
 		const callback = global.wp.hooks.addFilter.mock.calls[ 0 ][ 2 ];
-		expect( callback() ).toBe( 'parent-params' );
+		expect( callback( 'local-params' ) ).toBe( 'local-params' );
+		global.elementorFrontend.isEditMode = () => true;
+		expect( callback( 'local-params' ) ).toBe( 'parent-params' );
 		delete window.parent.HCaptchaMainObject;
-		expect( callback() ).toBe( '' );
+		expect( callback( 'local-params' ) ).toBe( 'local-params' );
 	} );
 
 	test( 'Divi handles missing ajax data as an empty string', () => {
@@ -305,7 +310,7 @@ describe( 'asset coverage fill: integration callbacks', () => {
 		window.hCaptchaBindEvents = jest.fn();
 		require( '../../../assets/js/hcaptcha-otter.js' );
 
-		const ajaxButton = global.wp.hooks.addFilter.mock.calls[ 0 ][ 2 ];
+		const ajaxButton = global.wp.hooks.addFilter.mock.calls.find( ( [ hook ] ) => hook === 'hcaptcha.ajaxSubmitButton' )[ 2 ];
 		const button = document.createElement( 'button' );
 		button.className = 'wp-block-button__link';
 		expect( ajaxButton( false, button ) ).toBe( true );
@@ -335,6 +340,10 @@ describe( 'asset coverage fill: direct app methods', () => {
 		delete global.wp;
 		delete global.Marionette;
 		delete global.nfRadio;
+		if ( window.hCaptchaNF ) {
+			document.removeEventListener( 'DOMContentLoaded', window.hCaptchaNF.onDomReady );
+			document.removeEventListener( 'hCaptchaLoaded', window.hCaptchaNF.onDomReady );
+		}
 		delete window.hCaptchaNF;
 		delete window.hCaptchaFieldController;
 		delete window.hCaptchaEssentialAddons;

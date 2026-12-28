@@ -88,6 +88,9 @@ function getDom( { withDatepicker = true, customChecked = false, radioValue = '7
 function bootModule( domOptions = {}, objectOverrides = {} ) {
 	jest.resetModules();
 	document.body.innerHTML = getDom( domOptions );
+	if ( domOptions.empty ) {
+		document.getElementById( 'current-page-selector' ).remove();
+	}
 	global.HCaptchaListPageBaseObject = { ...defaultListPageBaseObject, ...objectOverrides };
 	flatpickrMock.mockClear();
 	flatpickrInstance.setDate.mockClear();
@@ -123,6 +126,79 @@ function getNavUrl( navSpy ) {
 }
 
 describe( 'settings-list-page-base.js', () => {
+	test( 'only the current report column request uses the tab-specific page', () => {
+		const previous = window.jQuery;
+		const settings = global.HCaptchaListPageBaseObject;
+		const page = 'settings_page_hcaptcha';
+		const savedPage = window.pagenow;
+		const ajaxPrefilter = jest.fn();
+		window.jQuery = { ajaxPrefilter };
+		window.pagenow = page;
+
+		try {
+			bootModule( {}, { columnPage: page + '-forms' } );
+			const filter = ajaxPrefilter.mock.calls[ 0 ][ 0 ];
+			const options = { data: 'action=hidden-columns&page=settings_page_hcaptcha&hidden=served&screenoptionnonce=demo' };
+			const original = options.data;
+
+			filter( options, { data: { action: 'other', page } } );
+			filter( options, { data: { action: 'hidden-columns', page: 'other' } } );
+			expect( options.data ).toBe( original );
+
+			filter( options, { data: { action: 'hidden-columns', page } } );
+			expect( options.data ).toBe( original.replace( page, page + '-forms' ) );
+		} finally {
+			window.jQuery = previous;
+			global.HCaptchaListPageBaseObject = settings;
+			window.pagenow = savedPage;
+		}
+	} );
+
+	test( 'chart ticks and tooltips distinguish both occurrences of a repeated hour', () => {
+		bootModule();
+		const data = { '2026-10-25T03:30+03:00': 1, '2026-10-25T03:30+02:00': 1 };
+		const { ticks, plugins } = window.hCaptchaChartLabels( data );
+		for ( const date of Object.keys( data ) ) {
+			const x = Date.parse( date );
+			expect( ticks.callback( x ) ).toBe( date.slice( 11 ) );
+			expect( plugins.tooltip.callbacks.title( [ { parsed: { x } } ] ) ).toBe( date.replace( 'T', ' ' ) );
+		}
+
+		expect( window.hCaptchaChartLabels( { '2026-10-24 03:30': 1 } ) ).toEqual( {} );
+	} );
+
+	test( 'a bulk notice belongs to one report and is consumed only once', () => {
+		bootModule();
+		window.history.replaceState( { unrelated: 'keep' }, '' );
+		const notices = window.hCaptchaBulkNotice;
+		notices.save( 'events', 'Restored <one>' );
+		expect( notices.take( 'forms' ) ).toBe( '' );
+		expect( notices.take( 'events' ) ).toBe( 'Restored &lt;one&gt;' );
+		expect( notices.take( 'events' ) ).toBe( '' );
+		expect( window.history.state ).toEqual( { unrelated: 'keep' } );
+	} );
+
+	test.each( [ 'forms', 'events' ] )( 'initializing a %s tab twice preserves the pending restore notice', ( report ) => {
+		const action = 'hcaptcha-' + report + '-bulk';
+		bootModule();
+		window.hCaptchaBulkNotice.save( action, 'Restored' );
+
+		bootModule();
+		bootModule();
+
+		expect( window.hCaptchaBulkNotice.take( action ) ).toBe( 'Restored' );
+		expect( window.hCaptchaBulkNotice.take( action ) ).toBe( '' );
+	} );
+
+	test( 'expired notices are discarded', () => {
+		bootModule();
+		const notices = window.hCaptchaBulkNotice;
+		jest.spyOn( Date, 'now' ).mockReturnValueOnce( 1 );
+		notices.save( 'forms', 'Restored' );
+		expect( notices.take( 'forms' ) ).toBe( '' );
+		expect( window.history.state.hCaptchaBulkNotice ).toBeUndefined();
+	} );
+
 	let navSpy;
 	let hrefGetterSpy;
 
@@ -166,7 +242,7 @@ describe( 'settings-list-page-base.js', () => {
 		btn.dispatchEvent( new MouseEvent( 'click', { bubbles: true } ) );
 
 		expect( popover.style.display ).toBe( 'block' );
-		expect( popover.getAttribute( 'aria-expanded' ) ).toBe( 'true' );
+		expect( document.getElementById( 'hcaptcha-datepicker-popover-button' ).getAttribute( 'aria-expanded' ) ).toBe( 'true' );
 	} );
 
 	test( 'onToggle: closes popover (display:block → none) and sets aria-expanded="false"', () => {
@@ -178,7 +254,19 @@ describe( 'settings-list-page-base.js', () => {
 		btn.dispatchEvent( new MouseEvent( 'click', { bubbles: true } ) );
 
 		expect( popover.style.display ).toBe( 'none' );
-		expect( popover.getAttribute( 'aria-expanded' ) ).toBe( 'false' );
+		expect( document.getElementById( 'hcaptcha-datepicker-popover-button' ).getAttribute( 'aria-expanded' ) ).toBe( 'false' );
+	} );
+
+	test( 'Escape dismisses the date choices and focuses the toggle', () => {
+		bootModule();
+		const btn = document.getElementById( 'hcaptcha-datepicker-popover-button' );
+		const choice = document.querySelector( '.hcaptcha-filter input[type="radio"]' );
+		btn.click();
+		choice.focus();
+		choice.dispatchEvent( new KeyboardEvent( 'keydown', { key: 'Escape', bubbles: true } ) );
+
+		expect( document.activeElement ).toBe( btn );
+		expect( btn.getAttribute( 'aria-expanded' ) ).toBe( 'false' );
 	} );
 
 	test( 'onToggle: opens popover when display is empty string', () => {
@@ -202,6 +290,8 @@ describe( 'settings-list-page-base.js', () => {
 		document.body.dispatchEvent( new MouseEvent( 'click', { bubbles: true } ) );
 
 		expect( popover.style.display ).toBe( 'none' );
+		expect( document.getElementById( 'hcaptcha-datepicker-popover-button' ).getAttribute( 'aria-expanded' ) ).toBe( 'false' );
+		expect( popover.hasAttribute( 'aria-expanded' ) ).toBe( false );
 	} );
 
 	test( 'onClickOutside: does NOT hide popover when clicking inside it', () => {
@@ -218,6 +308,7 @@ describe( 'settings-list-page-base.js', () => {
 	// ── onSubmitDatepicker ────────────────────────────────────────────────────
 
 	test( 'onSubmitDatepicker: clears radio names, hides popover, navigates with date when datepicker has value', () => {
+		hrefGetterSpy = setCurrentUrl( 'http://localhost/?page=hcaptcha-forms&paged=3&order=asc' );
 		bootModule();
 		const form = document.getElementById( 'hcaptcha-options' );
 		const datepicker = document.getElementById( 'hcaptcha-datepicker' );
@@ -231,14 +322,16 @@ describe( 'settings-list-page-base.js', () => {
 
 		const popover = document.querySelector( '.hcaptcha-datepicker-popover' );
 		expect( popover.style.display ).toBe( 'none' );
-		expect( popover.getAttribute( 'aria-expanded' ) ).toBe( 'false' );
+		expect( document.getElementById( 'hcaptcha-datepicker-popover-button' ).getAttribute( 'aria-expanded' ) ).toBe( 'false' );
 		expect( navSpy ).toHaveBeenCalled();
 		expect( getNavUrl( navSpy ) ).toContain( 'date=' );
+		expect( getNavUrl( navSpy ) ).not.toContain( 'paged=' );
+		expect( getNavUrl( navSpy ) ).toContain( 'order=asc' );
 	} );
 
 	test( 'onSubmitDatepicker: navigates without date param when datepicker is empty', () => {
 		bootModule();
-		hrefGetterSpy = setCurrentUrl( 'http://localhost/?page=hcaptcha-events&date=2024-01-01' );
+		hrefGetterSpy = setCurrentUrl( 'http://localhost/?page=hcaptcha-events&date=2024-01-01&paged=3' );
 		const form = document.getElementById( 'hcaptcha-options' );
 		const datepicker = document.getElementById( 'hcaptcha-datepicker' );
 		datepicker.value = '';
@@ -247,6 +340,7 @@ describe( 'settings-list-page-base.js', () => {
 
 		expect( navSpy ).toHaveBeenCalled();
 		expect( getNavUrl( navSpy ) ).not.toContain( 'date=' );
+		expect( getNavUrl( navSpy ) ).not.toContain( 'paged=' );
 	} );
 
 	// ── onPageNumberEnter ─────────────────────────────────────────────────────
@@ -346,6 +440,17 @@ describe( 'settings-list-page-base.js', () => {
 
 	// ── onUpdateDatepicker ────────────────────────────────────────────────────
 
+	test( 'keeps the calendar active when WordPress omits empty pagination', () => {
+		bootModule( { empty: true } );
+		const period = document.querySelector( 'input[value="30days"]' );
+		period.value = '2024-05-01 to 2024-05-30';
+		period.checked = true;
+		period.dispatchEvent( new Event( 'change', { bubbles: true } ) );
+
+		expect( flatpickrMock ).toHaveBeenCalledTimes( 1 );
+		expect( flatpickrInstance.setDate ).toHaveBeenCalledWith( [ '2024-05-01', '2024-05-30' ] );
+	} );
+
 	test( 'onUpdateDatepicker: calls setDate when value contains two parts separated by delimiter', () => {
 		bootModule();
 		const defaultRadio = document.querySelector( 'input[type="radio"][data-default]' );
@@ -403,12 +508,21 @@ describe( 'settings-list-page-base.js', () => {
 		expect( opts.locale.rangeSeparator ).toBe( defaultListPageBaseObject.delimiter );
 	} );
 
-	test( 'initFlatPicker: uses empty object when locale is not found in flatpickr.l10ns', () => {
-		// Uses a locale not present in flatpickrMock.l10ns → exercises the `|| {}` fallback branch.
-		bootModule( {}, { locale: 'fr' } );
+	test( 'localizes weekdays and months without changing the report date format', () => {
+		bootModule( {}, { locale: 'ru' } );
 		expect( flatpickrMock ).toHaveBeenCalledTimes( 1 );
 		const opts = flatpickrMock.mock.calls[ 0 ][ 1 ];
+		expect( opts.locale.weekdays.shorthand ).toHaveLength( 7 );
+		expect( opts.locale.weekdays.longhand[ 0 ] ).toBe( 'воскресенье' );
+		expect( opts.locale.months.shorthand ).toHaveLength( 12 );
+		expect( opts.locale.months.longhand[ 0 ] ).toBe( 'январь' );
+		expect( opts.dateFormat ).toBe( 'Y-m-d' );
 		expect( opts.locale.rangeSeparator ).toBe( defaultListPageBaseObject.delimiter );
+	} );
+
+	test( 'falls back to the Flatpickr defaults for malformed locales', () => {
+		bootModule( {}, { locale: 'invalid_locale' } );
+		expect( flatpickrInstance._opts.locale ).toEqual( { rangeSeparator: defaultListPageBaseObject.delimiter } );
 	} );
 
 	test( 'keeps a past custom day when Flatpickr collapses identical endpoints', () => {

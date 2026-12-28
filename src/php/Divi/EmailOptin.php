@@ -48,6 +48,7 @@ class EmailOptin {
 		add_filter( 'et_pb_module_shortcode_attributes', [ $this, 'disable_native_spam_service' ], 10, 3 );
 		add_filter( 'pre_option', [ $this, 'filter_native_spam_option' ], 10, 2 );
 		add_filter( 'et_pb_signup_form_field_html_submit_button', [ $this, 'add_captcha' ], 10, 2 );
+		add_filter( 'render_block_divi/signup', [ $this, 'add_captcha' ] );
 		add_action( 'wp_ajax_et_pb_submit_subscribe_form', [ $this, 'verify' ], 9 );
 		add_action( 'wp_ajax_nopriv_et_pb_submit_subscribe_form', [ $this, 'verify' ], 9 );
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
@@ -108,25 +109,32 @@ class EmailOptin {
 	/**
 	 * Add hCaptcha to the email optin form.
 	 *
-	 * @param string|mixed $html              Submit button HTML.
+	 * @param string|mixed $html              Submit button or signup block HTML.
 	 * @param string       $single_name_field Whether a single name field is being used.
 	 *                                        Only applicable when "$field" is 'name'.
 	 *
 	 * @return string
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function add_captcha( $html, string $single_name_field ): string {
+	public function add_captcha( $html, string $single_name_field = '' ): string {
+		$html   = (string) $html;
+		$search = '<p class="et_pb_newsletter_button_wrap">';
+
+		// Divi 5 can render the module description without a signup form.
+		if ( false === strpos( $html, $search ) || false !== strpos( $html, self::NONCE ) ) {
+			return $html;
+		}
+
 		$args = [
 			'action' => self::ACTION,
 			'name'   => self::NONCE,
 			'id'     => $this->get_expected_id(),
 		];
 
-		$search  = '<p class="et_pb_newsletter_button_wrap">';
 		$replace = HCaptcha::form( $args ) . "\n" . $search;
 
 		// Insert hCaptcha.
-		return str_replace( $search, $replace, (string) $html );
+		return str_replace( $search, $replace, $html );
 	}
 
 	/**
@@ -150,7 +158,7 @@ class EmailOptin {
 	 * @return array
 	 */
 	private function get_entry(): array {
-		return [
+		$entry = [
 			'nonce_name'   => self::NONCE,
 			'nonce_action' => self::ACTION,
 			'data'         => EntryData::from_post(
@@ -162,6 +170,11 @@ class EmailOptin {
 			),
 			'expected_id'  => $this->get_expected_id(),
 		];
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verification uses the nonce in this entry.
+		$email = sanitize_text_field( wp_unslash( $_POST['et_email'] ?? '' ) );
+
+		return EntryData::with_emails( $entry, [ $email ] );
 	}
 
 	/**

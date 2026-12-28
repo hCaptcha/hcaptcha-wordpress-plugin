@@ -43,8 +43,6 @@ const i18n = {
 	confidenceHigh: 'High',
 	confidenceMedium: 'Medium',
 	confidenceLow: 'Low',
-	foundSurfaces: [ 'Found %d surface', 'Found %d surfaces' ],
-	migratableCount: [ '%d migratable', '%d migratable' ],
 	alreadyEnabled: 'Already enabled',
 	enabledFailed: 'Failed',
 	scanError: 'Scan error',
@@ -55,6 +53,12 @@ const i18n = {
 };
 
 const setupGlobals = () => {
+	window.wp = {
+		i18n: {
+			_n: jest.fn( ( one, many, count ) => count === 1 ? one : many ),
+			sprintf: ( text, count ) => text.replace( '%d', String( count ) ),
+		},
+	};
 	window.HCaptchaMigrationWizardObject = {
 		i18n,
 		ajaxUrl: '/wp-admin/admin-ajax.php',
@@ -108,6 +112,41 @@ describe( 'migration-wizard.js', () => {
 		loadModule();
 		const results = document.querySelector( '[data-step="results"]' );
 		expect( results.style.display ).toBe( '' );
+	} );
+
+	test.each( [ 'avada', 'quform' ] )( 'offers one %s setting for two providers', ( plugin ) => {
+		const results = [ 'turnstile', 'recaptcha' ].map( ( provider ) => ( {
+			surface: plugin + '_form',
+			surface_label: plugin,
+			provider,
+			source_name: plugin,
+			confidence: 'high',
+			is_migratable: true,
+			hcaptcha_option_key: plugin + '_status',
+			hcaptcha_option_value: 'form',
+		} ) );
+		const savedStateValue = JSON.stringify( { scan_data: { results, migratable: 2 } } );
+		buildDOM( { hasSavedState: true, savedStateValue, withSurfaceCb: false } );
+		loadModule();
+
+		expect( document.querySelectorAll( '.wizard-surface-cb' ) ).toHaveLength( 1 );
+		expect( document.querySelector( '#wizard-supported-section' ).textContent ).toContain( 'Turnstile, reCAPTCHA' );
+		const checkbox = document.querySelector( '.wizard-surface-cb' );
+		const labels = checkbox.getAttribute( 'aria-labelledby' ).split( ' ' );
+		expect( labels.map( ( id ) => document.getElementById( id ).textContent ) ).toEqual( [ plugin, 'Turnstile, reCAPTCHA' ] );
+		expect( document.querySelector( '#wizard-summary-message' ).textContent ).toContain( '1 surface can be migrated' );
+	} );
+
+	test.each( [ 0, 1, 2 ] )( 'excludes %i enabled forms from the migration count', ( count ) => {
+		const results = [ 'mec_booking', 'mec_fes' ].map( ( surface ) => ( { surface, is_migratable: true } ) );
+		const enabled = results.slice( 0, count ).map( ( item ) => item.surface );
+		const savedStateValue = JSON.stringify( { scan_data: { results, already_enabled: enabled, migratable: 2 } } );
+		buildDOM( { hasSavedState: true, savedStateValue, withSurfaceCb: false } );
+		loadModule();
+
+		const messages = document.querySelectorAll( '#wizard-summary-message p' );
+		expect( messages[ 0 ].textContent ).toContain( '2 surfaces' );
+		expect( messages[ 1 ].textContent ).toMatch( new RegExp( '^' + ( 2 - count ) + ' surfaces? can be migrated' ) );
 	} );
 
 	test( 'shows MTCaptcha as the MEC booking provider', () => {
@@ -277,7 +316,10 @@ describe( 'migration-wizard.js', () => {
 		document.getElementById( 'wizard-scan-btn' ).click();
 		await flushPromises();
 		const summary = document.getElementById( 'wizard-summary-message' );
-		expect( summary.innerHTML ).toContain( 'Found 2 surfaces' );
+		expect( summary.innerHTML ).toContain( 'protection on 2 surfaces' );
+		expect( window.wp.i18n._n ).toHaveBeenCalledWith(
+			expect.any( String ), expect.any( String ), 2, 'hcaptcha-for-forms-and-more',
+		);
 	} );
 
 	test( 'doScan: success with only unsupported results hides supportedSection', async () => {
@@ -310,9 +352,14 @@ describe( 'migration-wizard.js', () => {
 		expect( unsupportedSection.style.display ).toBe( '' );
 	} );
 
-	test( 'doScan: success with no-keys warning', async () => {
-		buildDOM( { hasKeys: '0' } );
+	test.each( [
+		[ '0', undefined, '' ],
+		[ '0', true, 'none' ],
+		[ '1', false, '' ],
+	] )( 'refreshes key status after scan from %s to %s', async ( initial, configured, display ) => {
+		buildDOM( { hasKeys: initial } );
 		const scanData = {
+			has_keys: configured,
 			results: [
 				{
 					surface: 's1',
@@ -335,7 +382,7 @@ describe( 'migration-wizard.js', () => {
 		document.getElementById( 'wizard-scan-btn' ).click();
 		await flushPromises();
 		const keysWarning = document.getElementById( 'wizard-keys-warning' );
-		expect( keysWarning.style.display ).toBe( '' );
+		expect( keysWarning.style.display ).toBe( display );
 	} );
 
 	test( 'doScan: success with empty results disables applyBtn', async () => {
@@ -429,6 +476,23 @@ describe( 'migration-wizard.js', () => {
 		expect( summary.innerHTML ).toContain( 'f1' );
 	} );
 
+	test( 'keeps the selection available for retry when all writes fail', async () => {
+		buildDOM();
+		global.fetch = jest.fn().mockResolvedValue( {
+			json: async () => ( {
+				success: true,
+				data: { enabled: [], message: 'Enabled 0 surfaces', failed: [ 's1' ] },
+			} ),
+		} );
+		loadModule();
+		document.getElementById( 'wizard-apply-btn' ).click();
+		await flushPromises();
+		expect( document.querySelector( '[data-step="results"]' ).style.display ).toBe( '' );
+		expect( document.querySelector( '[data-step="complete"]' ).style.display ).toBe( 'none' );
+		expect( document.querySelector( '.wizard-surface-cb' ).checked ).toBe( true );
+		expect( kaggDialog.confirm ).toHaveBeenCalledWith( expect.objectContaining( { title: 'Apply error' } ) );
+	} );
+
 	test( 'doApply: success with no enabled and no failed', async () => {
 		buildDOM();
 		global.fetch = jest.fn( () =>
@@ -492,6 +556,71 @@ describe( 'migration-wizard.js', () => {
 		);
 		const results = document.querySelector( '[data-step="results"]' );
 		expect( results.style.display ).toBe( '' );
+	} );
+
+	test.each( [ true, false ] )( 'rescanning clears hidden selections (unsupported result: %s)', async ( unsupported ) => {
+		const previous = { surface: 'wordfence_login', confidence: 'high', is_migratable: true };
+		const saved = { scan_data: { results: [ previous ], migratable: 1 } };
+		const results = unsupported ? [ { surface: 'extra', is_migratable: false } ] : [];
+		buildDOM( { hasSavedState: true, savedStateValue: JSON.stringify( saved ), withSurfaceCb: false } );
+		global.fetch.mockResolvedValue( { json: async () => ( { success: true, data: { results, migratable: 0 } } ) } );
+		loadModule();
+		expect( document.querySelector( '.wizard-surface-cb' ).checked ).toBe( true );
+
+		document.getElementById( 'wizard-rescan-btn' ).click();
+		await flushPromises();
+
+		expect( document.querySelector( '.wizard-surface-cb' ) ).toBeNull();
+		expect( document.getElementById( 'wizard-select-all' ).disabled ).toBe( true );
+		const apply = document.getElementById( 'wizard-apply-btn' );
+		expect( apply.disabled ).toBe( true );
+		apply.click();
+		expect( global.fetch ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'updates the bulk checkbox after individual changes and rescanning', async () => {
+		const results = [ 'Avada', 'Quform' ].map( ( surface ) => ( {
+			surface,
+			surface_label: surface,
+			is_migratable: true,
+			confidence: 'high',
+		} ) );
+		const data = { results, migratable: 2 };
+		buildDOM( { hasSavedState: true, savedStateValue: JSON.stringify( { scan_data: data } ), withSurfaceCb: false } );
+		global.fetch.mockResolvedValue( { json: async () => ( { success: true, data } ) } );
+		loadModule();
+
+		const selectAll = document.getElementById( 'wizard-select-all' );
+		const fields = document.querySelectorAll( '.wizard-surface-cb' );
+		expect( selectAll.checked ).toBe( true );
+		expect( fields[ 0 ].labels[ 0 ].textContent ).toBe( 'Avada' );
+		fields[ 0 ].labels[ 0 ].click();
+		expect( selectAll.checked ).toBe( false );
+		expect( selectAll.indeterminate ).toBe( true );
+		fields[ 1 ].click();
+		expect( selectAll.indeterminate ).toBe( false );
+		document.getElementById( 'wizard-rescan-btn' ).click();
+		await flushPromises();
+		expect( selectAll.checked ).toBe( true );
+		expect( selectAll.indeterminate ).toBe( false );
+	} );
+
+	test( 'preserves the row selection inverted by WordPress on Shift-click', () => {
+		buildDOM();
+		loadModule();
+		const selectAll = document.getElementById( 'wizard-select-all' );
+		const cb = document.querySelector( '.wizard-surface-cb' );
+		cb.checked = false;
+		selectAll.addEventListener( 'click', () => {
+			cb.checked = true;
+			selectAll.checked = false;
+		}, { once: true } );
+
+		selectAll.dispatchEvent( new MouseEvent( 'click', { bubbles: true, shiftKey: true } ) );
+		expect( cb.checked ).toBe( true );
+		selectAll.checked = false;
+		selectAll.dispatchEvent( new Event( 'change' ) );
+		expect( cb.checked ).toBe( false );
 	} );
 
 	test( 'selectAll change checks/unchecks surface checkboxes', () => {
@@ -563,8 +692,8 @@ describe( 'migration-wizard.js', () => {
 		document.getElementById( 'wizard-scan-btn' ).click();
 		await flushPromises();
 		const summary = document.getElementById( 'wizard-summary-message' );
-		expect( summary.innerHTML ).toContain( 'Found 1 surface' );
-		expect( summary.innerHTML ).toContain( '1 migratable' );
+		expect( summary.innerHTML ).toContain( 'protection on 1 surface' );
+		expect( summary.innerHTML ).toContain( '1 surface can be migrated' );
 	} );
 
 	test( 'warns about an incomplete scan even when no surfaces were found', async () => {

@@ -14,6 +14,7 @@ use WP_Post;
 use WP_REST_Comments_Controller;
 use WP_REST_Posts_Controller;
 use WP_REST_Request;
+use WP_REST_Response;
 
 /**
  * Class PasswordProtected.
@@ -38,6 +39,13 @@ class PasswordProtected {
 	private bool $post_pass_verified = false;
 
 	/**
+	 * Requests denied before the controller ran.
+	 *
+	 * @var WP_REST_Request[]
+	 */
+	private array $denied_requests = [];
+
+	/**
 	 * PasswordProtected constructor.
 	 */
 	public function __construct() {
@@ -55,6 +63,7 @@ class PasswordProtected {
 		add_filter( 'post_password_expires', [ $this, 'set_proof_cookie' ], PHP_INT_MAX );
 		add_filter( 'post_password_required', [ $this, 'require_captcha_proof' ], 1, 2 );
 		add_filter( 'rest_request_before_callbacks', [ $this, 'reject_rest_password' ], 10, 3 );
+		add_filter( 'rest_post_dispatch', [ $this, 'clear_denied_route' ], 9, 3 );
 		add_action( 'clear_auth_cookie', [ $this, 'clear_proof_cookie' ], PHP_INT_MAX );
 	}
 
@@ -79,7 +88,7 @@ class PasswordProtected {
 		}
 
 		[ $controller, $method ] = $callback;
-		$is_read                 = $request->is_method( 'GET' ) || $request->is_method( 'HEAD' );
+		$is_read                 = in_array( $request->get_method(), [ 'GET', 'HEAD' ], true );
 
 		if (
 			! ( $is_read && $controller instanceof WP_REST_Posts_Controller && in_array( $method, [ 'get_item', 'get_items' ], true ) ) &&
@@ -94,6 +103,8 @@ class PasswordProtected {
 		if ( ! apply_filters( 'hcap_protect_form', true, $id['source'], $id['form_id'] ) ) {
 			return $response;
 		}
+
+		$this->denied_requests[ spl_object_id( $request ) ] = $request;
 
 		return new WP_Error(
 			'hcaptcha_rest_password_forbidden',
@@ -119,9 +130,7 @@ class PasswordProtected {
 			'id'     => $this->get_expected_id(),
 		];
 
-		$hcaptcha = HCaptcha::form( $args );
-
-		return (string) preg_replace( '/(<\/form>)/', $hcaptcha . '$1', (string) $output );
+		return str_replace( '</form>', HCaptcha::form( $args ) . '</form>', (string) $output );
 	}
 
 	/**
@@ -179,11 +188,13 @@ class PasswordProtected {
 	/**
 	 * Issue proof with the native cookie's password scope and lifetime.
 	 *
-	 * @param int $expires Native post password cookie expiry; zero means session.
+	 * @param int|mixed $expires Native post password cookie expiry; zero means session.
 	 *
 	 * @return int
 	 */
-	public function set_proof_cookie( int $expires ): int {
+	public function set_proof_cookie( $expires ): int {
+		$expires = (int) $expires;
+
 		// Only the verified native postpass request can issue proof.
 		// Preserve the exact native password rather than sanitizing it.
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
@@ -238,16 +249,18 @@ class PasswordProtected {
 	/**
 	 * Clear proof only when native password-cookie clearing is allowed.
 	 *
-	 * @param bool   $send       Whether WordPress may send cookies.
-	 * @param int    $expire     Cookie expiry.
-	 * @param int    $expiration Authentication expiry.
-	 * @param int    $user_id    User ID.
-	 * @param string $scheme     Authentication scheme.
-	 * @param string $token      Session token.
+	 * @param bool|mixed $send       Whether WordPress may send cookies.
+	 * @param int        $expire     Cookie expiry.
+	 * @param int        $expiration Authentication expiry.
+	 * @param int        $user_id    User ID.
+	 * @param string     $scheme     Authentication scheme.
+	 * @param string     $token      Session token.
 	 *
 	 * @return bool
 	 */
-	public function clear_proof_if_allowed( bool $send, int $expire = 0, int $expiration = 0, int $user_id = 0, string $scheme = '', string $token = '' ): bool {
+	public function clear_proof_if_allowed( $send, int $expire = 0, int $expiration = 0, int $user_id = 0, string $scheme = '', string $token = '' ): bool {
+		$send = (bool) $send;
+
 		// WordPress versions before 6.2 pass only the cookie-send flag.
 		if ( $expire || $expiration || $user_id || '' !== $scheme || '' !== $token ) {
 			return $send;
@@ -344,5 +357,24 @@ class PasswordProtected {
 			'source'  => HCaptcha::get_class_source( __CLASS__ ),
 			'form_id' => 'password_protected',
 		];
+	}
+
+	/**
+	 * Stop rest_send_allow_header() from rechecking a denied password.
+	 *
+	 * @param WP_REST_Response $response REST response.
+	 * @param mixed            $server REST server.
+	 * @param WP_REST_Request  $request Incoming request.
+	 *
+	 * @return WP_REST_Response
+	 */
+	public function clear_denied_route( $response, $server, WP_REST_Request $request ) {
+		$id = spl_object_id( $request );
+		if ( isset( $this->denied_requests[ $id ] ) ) {
+			unset( $this->denied_requests[ $id ] );
+			$response->set_matched_route( '' );
+		}
+
+		return $response;
 	}
 }

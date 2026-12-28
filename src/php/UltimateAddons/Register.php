@@ -74,13 +74,8 @@ class Register extends Base {
 
 		$form = (string) ob_get_clean();
 
-		$hcaptcha    = $this->get_hcap_form();
-		$pattern     = '/(<div class="uael-reg-form-submit)/';
-		$replacement = $hcaptcha . "\n$1";
-		$form        = preg_replace( $pattern, $replacement, $form );
-
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
-		echo $form;
+		echo HCaptcha::insert_before( '/<div class="uael-reg-form-submit/', $this->get_hcap_form() . "\n", $form );
 	}
 
 	/**

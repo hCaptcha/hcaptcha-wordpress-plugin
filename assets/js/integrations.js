@@ -36,11 +36,28 @@
 const integrations = function( $ ) {
 	const msgSelector = '#hcaptcha-message';
 	let $message = $( msgSelector );
+	let messageTimer;
 	const $wpWrap = $( '#wpwrap' );
 	const $adminmenuwrap = $( '#adminmenuwrap' );
 	const $search = $( '#hcaptcha-integrations-search' );
 
+	// Each response describes all integrations. Serialize changes so snapshots reflect confirmation order.
+	const $activationQueue = $( {} );
+
+	function removeFixedMessage() {
+		clearTimeout( messageTimer );
+		$message.removeClass( 'hcaptcha-fixed-message' ).css( {
+			margin: '',
+			top: '',
+			zIndex: '',
+			insetInlineStart: '',
+			insetInlineEnd: '',
+			position: '',
+		} );
+	}
+
 	function clearMessage() {
+		removeFixedMessage();
 		$message.remove();
 		// Concat to avoid an inspection message.
 		$( '<div id="hcaptcha-message">' + '</div>' ).insertAfter( '#hcaptcha-admin-notices' );
@@ -48,35 +65,31 @@ const integrations = function( $ ) {
 	}
 
 	function showMessage( message, msgClass ) {
+		if ( ! $message[ 0 ]?.isConnected ) {
+			clearMessage();
+		} else {
+			removeFixedMessage();
+		}
+
 		$message.removeClass();
-		$message.addClass( msgClass + ' notice settings-error is-dismissible' );
+		$message.addClass( msgClass + ' notice settings-error is-dismissible hcaptcha-fixed-message' );
 		$message.html( `<p>${ message }</p>` );
 		$( document ).trigger( 'wp-updates-notice-added' );
-
-		const $fixed = $message.clone();
-
-		$message.css( 'visibility', 'hidden' );
-
-		$fixed.css( 'margin', '0px' );
-		$fixed.css( 'top', $wpWrap.position().top );
-		$fixed.css( 'z-index', '999999' );
 
 		const adminMenuWrapWidth = $adminmenuwrap.css( 'display' ) === 'block'
 			? $adminmenuwrap.width()
 			: 0;
 
-		$fixed.css( 'left', adminMenuWrapWidth );
-		$fixed.width( $( window ).width() - adminMenuWrapWidth );
-		$fixed.css( 'position', 'fixed' );
-		$( 'body' ).append( $fixed );
+		$message.css( {
+			margin: 0,
+			top: $wpWrap.position().top,
+			zIndex: 999999,
+			insetInlineStart: `${ adminMenuWrapWidth }px`,
+			insetInlineEnd: '0px',
+			position: 'fixed',
+		} );
 
-		setTimeout(
-			() => {
-				$message.css( 'visibility', 'unset' );
-				$fixed.remove();
-			},
-			3000,
-		);
+		messageTimer = setTimeout( removeFixedMessage, 3000 );
 	}
 
 	function showSuccessMessage( response ) {
@@ -123,8 +136,8 @@ const integrations = function( $ ) {
 		const disable = ! isActiveTable( $table );
 		const $fieldset = $element.find( 'fieldset' );
 
-		$fieldset.attr( 'disabled', disable );
-		$fieldset.find( 'input' ).attr( 'disabled', disable );
+		$fieldset.prop( 'disabled', disable );
+		$fieldset.find( 'input' ).prop( 'disabled', disable );
 
 		$table
 			.find( 'tbody' )
@@ -178,8 +191,22 @@ const integrations = function( $ ) {
 
 	const latestPlanRequests = new WeakMap();
 
-	$( '.form-table img' ).on( 'click', function( event ) {
-		const image = event.currentTarget;
+	const $logos = $( '.form-table .hcaptcha-integrations-logo img' )
+		.filter( '[data-entity="plugin"], [data-entity="theme"]' );
+
+	$logos.each( function() {
+		if ( ! this.closest( 'button' ) ) {
+			$( this ).wrap( $( '<button>', {
+				type: 'button',
+				class: 'hcaptcha-integration-button',
+				'aria-haspopup': 'dialog',
+				'aria-label': this.dataset.label || this.alt,
+			} ) );
+		}
+	} );
+
+	$logos.parent().on( 'click', function( event ) {
+		const image = event.currentTarget.querySelector( 'img' );
 
 		function nextPlanRequestId() {
 			const requestId = ( latestPlanRequests.get( image ) || 0 ) + 1;
@@ -271,6 +298,8 @@ const integrations = function( $ ) {
 			const $dialog = $( '.kagg-dialog' );
 			const $all = $dialog.find( '.hcaptcha-dependency-all input' );
 			const $items = $dialog.find( '.hcaptcha-dependency-item:not(:disabled)' );
+
+			$all.prop( 'disabled', ! $items.length );
 
 			$all.on( 'change', function() {
 				$items.prop( 'checked', this.checked );
@@ -480,7 +509,6 @@ const integrations = function( $ ) {
 			let actionClass = activate ? 'on' : 'off';
 			actionClass = install ? 'install' : actionClass;
 
-			const newTheme = getSelectedTheme();
 			const data = {
 				action: HCaptchaIntegrationsObject.action,
 				nonce: HCaptchaIntegrationsObject.nonce,
@@ -488,12 +516,15 @@ const integrations = function( $ ) {
 				activate,
 				entity,
 				status,
-				newTheme,
+				newTheme: getSelectedTheme(),
 				...dependencyOptions,
 			};
 
 			$tr.addClass( actionClass );
+			$activationQueue.queue( ( next ) => sendActivation( data, next ) );
+		}
 
+		function sendActivation( data, next ) {
 			// noinspection JSVoidFunctionReturnValueUsed
 			$.post( {
 				url: HCaptchaIntegrationsObject.ajaxUrl,
@@ -508,7 +539,7 @@ const integrations = function( $ ) {
 				 * @param {Object} response.success
 				 */
 				.done( function( response ) {
-					if ( response.success === undefined ) {
+					if ( response?.success === undefined || ! response.data || ( response.success && ! response.data.stati ) ) {
 						showUnexpectedErrorMessage();
 
 						return;
@@ -520,6 +551,10 @@ const integrations = function( $ ) {
 					}
 
 					if ( ! response.success ) {
+						if ( response.data.stati ) {
+							updateActivationStati( response.data.stati );
+						}
+
 						const message = response.data?.message ?? response.data;
 
 						showErrorMessage( message );
@@ -529,7 +564,7 @@ const integrations = function( $ ) {
 
 					const $table = $( '.form-table' ).eq( activate ? 0 : 1 );
 
-					swapThemes( activate, entity, newTheme );
+					swapThemes( activate, entity, data.newTheme );
 					insertIntoTable( $table, alt, $tr );
 					showSuccessMessage( response.data.message );
 					updateActivationStati( response.data.stati );
@@ -551,13 +586,14 @@ const integrations = function( $ ) {
 				)
 				.always( function() {
 					$tr.removeClass( 'install on off' );
+					next();
 				} );
 		}
 
 		event.preventDefault();
 		clearMessage();
 
-		const $target = $( event.target );
+		const $target = $( image );
 		let entity = $target.data( 'entity' );
 		entity = entity ? entity : '';
 
@@ -584,7 +620,7 @@ const integrations = function( $ ) {
 		let content = '';
 		let activate;
 
-		if ( $fieldset.attr( 'disabled' ) ) {
+		if ( $fieldset.prop( 'disabled' ) ) {
 			title = entity === 'plugin'
 				? HCaptchaIntegrationsObject.activatePluginMsg
 				: HCaptchaIntegrationsObject.activateThemeMsg;
@@ -676,8 +712,9 @@ const integrations = function( $ ) {
 		title = title.replace( '%s', alt );
 
 		if ( ! activate ) {
+			// The browser selects the first option when no default theme is available.
 			requestDeactivationPlan(
-				HCaptchaIntegrationsObject.defaultTheme,
+				entity === 'theme' ? $( content ).filter( 'select' ).val() : '',
 				( plan ) => showDeactivationDialog( title, content, plan ),
 			);
 
@@ -700,8 +737,21 @@ const integrations = function( $ ) {
 		};
 	};
 
+	$logos.closest( 'tr' ).on( 'hcaptcha:beforeHighlight', function() {
+		const search = $search.val()?.trim().toLowerCase();
+		const label = $( this ).find( '.hcaptcha-integrations-logo img' ).data( 'label' );
+
+		if ( ! search || label?.toLowerCase().includes( search ) ) {
+			return;
+		}
+
+		// Cancel pending filtering and leave scrolling to the link target.
+		$( 'html' ).stop();
+		$search.val( '' ).trigger( 'input', [ false ] );
+	} );
+
 	$search.on( 'input', debounce(
-		function() {
+		function( event, scroll = true ) {
 			const search = $search.val().trim().toLowerCase();
 			const $img = $( '.hcaptcha-integrations-logo img' );
 			let $trFirst = null;
@@ -723,7 +773,7 @@ const integrations = function( $ ) {
 				}
 			} );
 
-			if ( ! $trFirst ) {
+			if ( ! $trFirst || ! scroll ) {
 				return;
 			}
 

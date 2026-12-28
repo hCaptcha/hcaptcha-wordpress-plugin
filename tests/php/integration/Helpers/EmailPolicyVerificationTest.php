@@ -78,6 +78,56 @@ class EmailPolicyVerificationTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * The address of an existing account is checked after the remote verification, and only once.
+	 */
+	public function test_account_email_waits_for_remote_proof(): void {
+		$results = [];
+		add_filter(
+			'hcap_verify_request',
+			static function ( $result, array $codes ) use ( &$results ) {
+				$results[] = $codes;
+
+				return $result;
+			},
+			99999,
+			2
+		);
+
+		$entry = EntryData::with_account_emails( [], [ 'person@sec063-disposable.test' ] );
+
+		self::assertSame( 'Please use a permanent email address.', API::verify_request( null, $entry ) );
+		self::assertSame( 1, $this->remote_requests );
+
+		// The same proof still serves another entry of the request.
+		self::assertNull( API::verify_request( null, EntryData::with_account_emails( [], [ 'person@example.com' ] ) ) );
+		self::assertNull( API::verify_request( null, EntryData::with_account_emails( [], [] ) ) );
+		self::assertSame( 'Please use a permanent email address.', API::verify_request( null, $entry ) );
+		self::assertSame( 1, $this->remote_requests );
+		self::assertSame( [ [ 'disposable-email' ], [], [], [ 'disposable-email' ] ], $results );
+	}
+
+	/**
+	 * A visitor without a solved challenge gets the challenge error, not the policy one.
+	 */
+	public function test_failed_challenge_hides_account_email_policy(): void {
+		$this->prepare_verify_request( 'sec063-failed', false );
+		$_POST['h-captcha-response'] = 'sec063-failed';
+
+		$entry = EntryData::with_account_emails( [], [ 'person@sec063-disposable.test' ] );
+
+		hcaptcha()->settings()->set( 'disposable_email', [ 'on' ] );
+
+		self::assertSame( hcap_get_error_messages()['fail'], API::verify_request( null, $entry ) );
+
+		hcaptcha()->has_result = false;
+
+		self::assertSame(
+			'Please use a permanent email address.',
+			API::verify_request( null, EntryData::with_emails( [], [ 'person@sec063-disposable.test' ] ) )
+		);
+	}
+
+	/**
 	 * A legitimate email-free form cannot exempt a later email submission.
 	 */
 	public function test_email_free_result_cannot_exempt_disposable_email(): void {

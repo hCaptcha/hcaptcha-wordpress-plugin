@@ -63,14 +63,17 @@ class AtomicForm {
 	 * @noinspection PhpUnreachableStatementInspection
 	 */
 	public function verify_before_uploads(): void {
-		// Elementor checks its nonce in the same request; only the form selectors are read here.
-		// phpcs:disable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		$post_id     = isset( $_POST['post_id'] ) && is_scalar( $_POST['post_id'] ) ? absint( $_POST['post_id'] ) : 0;
-		$form_fields = isset( $_POST['form_fields'] ) && is_array( $_POST['form_fields'] ) ? wp_unslash( $_POST['form_fields'] ) : [];
+		// Elementor checks its nonce in the same request. The values are read in the same way as it reads them.
+		// phpcs:disable WordPress.Security.NonceVerification.Missing
+		$post_id     = ElementorUtils::get_super_global_value( $_POST, 'post_id' );
+		$form_fields = ElementorUtils::get_super_global_value( $_POST, 'form_fields' );
 		$has_files   = ! empty( $_FILES );
-		// phpcs:enable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
-		if ( ! $has_files || ! $post_id || ! $this->spam_check( false, $form_fields, [], $post_id ) ) {
+		$post_id     = is_scalar( $post_id ) ? absint( $post_id ) : 0;
+		$form_fields = is_array( $form_fields ) ? $form_fields : [];
+
+		if ( ! $has_files || ! $this->spam_check( false, $form_fields, [], $post_id ) ) {
 			return;
 		}
 
@@ -121,27 +124,32 @@ class AtomicForm {
 
 		$this->verification_error = null;
 
-		if ( ! $post_id || $is_spam || ! HCaptchaHandler::is_enabled() ) {
+		if ( $is_spam || ! HCaptchaHandler::is_enabled() ) {
 			return $is_spam;
 		}
 
-		// Elementor validates its nonce and resolves the form before calling this filter.
-		// phpcs:disable WordPress.Security.NonceVerification.Missing
-		$form_id = isset( $_POST['form_id'] ) && is_string( $_POST['form_id'] )
-			? sanitize_text_field( wp_unslash( $_POST['form_id'] ) )
-			: '';
-		// phpcs:enable WordPress.Security.NonceVerification.Missing
-		$widget_id = $this->get_hcaptcha_widget_id( $post_id, $form_id );
+		// Elementor checks its nonce before calling this filter. The ID is read in the same way as it reads it.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$form_id   = sanitize_text_field( ElementorUtils::get_super_global_value( $_POST, 'form_id' ) ?? '' );
+		$types     = [];
+		$widget_id = $this->get_hcaptcha_widget_id( $post_id, $form_id, $types );
 
-		if ( '' === $widget_id ) {
+		if ( '' === $widget_id && HCaptchaHandler::is_form_visible( $post_id ) ) {
 			return false;
 		}
 
-		$entry                    = $this->build_entry( $post_id, $widget_id, $form_fields );
-		$this->verification_error = API::verify( $entry );
+		// A form which is not found or is not visible to the visitor must not be accepted.
+		$this->verification_error = $widget_id
+			? API::verify( $this->build_entry( $post_id, $widget_id, $form_fields, $types ) )
+			: hcap_get_error_messages()['bad-signature'];
 
 		if ( null === $this->verification_error ) {
 			return false;
+		}
+
+		// Elementor returns the same JSON shape for spam, upload and other form errors.
+		if ( ! headers_sent() ) {
+			header( 'X-HCaptcha-Error: 1' );
 		}
 
 		add_filter( 'gettext_elementor-pro', [ $this, 'replace_spam_message' ], 10, 2 );
@@ -174,9 +182,10 @@ class AtomicForm {
 	 * @param int    $post_id     Document ID.
 	 * @param string $widget_id   hCaptcha element ID.
 	 * @param array  $form_fields Submitted fields.
+	 * @param array  $types Saved input types keyed by field ID.
 	 * @return array
 	 */
-	private function build_entry( int $post_id, string $widget_id, array $form_fields ): array {
+	private function build_entry( int $post_id, string $widget_id, array $form_fields, array $types ): array {
 		$post   = get_post( $post_id );
 		$emails = [];
 		$entry  = [
@@ -192,13 +201,14 @@ class AtomicForm {
 				continue;
 			}
 
-			$type  = sanitize_text_field( (string) ( $field['type'] ?? '' ) );
 			$id    = sanitize_text_field( (string) ( $field['id'] ?? '' ) );
+			$type  = $types[ $id ] ?? '';
 			$label = sanitize_text_field( (string) ( $field['label'] ?? '' ) );
 			$value = $field['value'] ?? '';
 
-			if ( 'email' === $type && is_string( $value ) ) {
-				$emails[] = sanitize_email( wp_unslash( $value ) );
+			if ( 'email' === $type ) {
+				$mailboxes = array_filter( (array) $value, 'is_string' );
+				$emails    = array_merge( $emails, array_map( 'sanitize_text_field', wp_unslash( $mailboxes ) ) );
 			}
 
 			if (
@@ -218,49 +228,97 @@ class AtomicForm {
 	 *
 	 * @param int    $post_id Document ID.
 	 * @param string $form_id Atomic Form element ID.
-	 * @return string
+	 * @param array  $types   Saved field types.
+	 * @return string|null Empty for an unprotected form, null for an invalid form selector.
 	 */
-	private function get_hcaptcha_widget_id( int $post_id, string $form_id ): string {
-		if ( '' === $form_id ) {
-			return '';
+	private function get_hcaptcha_widget_id( int $post_id, string $form_id, array &$types = [] ): ?string {
+		if ( ! $post_id || '' === $form_id ) {
+			return null;
 		}
 
 		$document = Plugin::$instance->documents->get( $post_id );
 
 		if ( ! $document ) {
-			return '';
+			return null;
 		}
 
 		$form = ElementorUtils::find_element_recursive( $document->get_elements_data(), $form_id );
 
 		if ( 'e-form' !== ( $form['elType'] ?? '' ) ) {
-			return '';
+			return null;
 		}
 
-		return $this->find_widget_id( $form['elements'] ?? [] );
+		return $this->find_widget_id( $form['elements'] ?? [], $types );
 	}
 
 	/**
 	 * Search nested containers in a form.
 	 *
 	 * @param array $elements Elements to search.
+	 * @param array $types    Saved field types.
 	 * @return string
 	 */
-	private function find_widget_id( array $elements ): string {
+	private function find_widget_id( array $elements, array &$types ): string {
+		$widget = '';
+
 		foreach ( $elements as $element ) {
-			if ( self::WIDGET_TYPE === ( $element['widgetType'] ?? '' ) ) {
-				return (string) ( $element['id'] ?? '' );
+			if ( 'e-form' === ( $element['elType'] ?? '' ) ) {
+				continue;
 			}
 
-			if ( ! empty( $element['elements'] ) ) {
-				$id = $this->find_widget_id( $element['elements'] );
+			$kind = $element['widgetType'] ?? '';
 
-				if ( '' !== $id ) {
-					return $id;
-				}
+			if ( 'e-form-input' === $kind ) {
+				$this->collect_input_types( $element, $types );
 			}
+
+			if ( self::WIDGET_TYPE === $kind && '' === $widget ) {
+				$widget = (string) $element['id'];
+			}
+
+			// Elementor gets the elements of a Component, which are stored in its own document, with this filter.
+			$inner_elements = (array) apply_filters(
+				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Elementor filter.
+				'elementor/utils/find_element_recursive/inner_elements',
+				$element['elements'] ?? [],
+				$element
+			);
+
+			$id     = $this->find_widget_id( $inner_elements, $types );
+			$widget = $widget ?: $id;
 		}
 
-		return '';
+		return $widget;
+	}
+
+	/**
+	 * Map the element ID and its rendered aliases to the saved input type.
+	 *
+	 * @param array $element Atomic input.
+	 * @param array $types   Saved field types.
+	 */
+	private function collect_input_types( array $element, array &$types ): void {
+		$settings = $element['settings'] ?? [];
+		$type     = $this->setting_value( $settings['type'] ?? 'text' );
+
+		foreach ( [ $element['id'], $settings['name'] ?? '', $settings['_cssid'] ?? '' ] as $key ) {
+			$key = $this->setting_value( $key );
+
+			if ( '' !== $key && 'email' !== ( $types[ $key ] ?? '' ) ) {
+				$types[ $key ] = $type;
+			}
+		}
+	}
+
+	/**
+	 * Read a plain or typed Atomic setting.
+	 *
+	 * @param mixed $setting Stored setting.
+	 * @return string
+	 */
+	private function setting_value( $setting ): string {
+		$value = $setting['value'] ?? $setting;
+
+		return is_string( $value ) ? $value : '';
 	}
 }

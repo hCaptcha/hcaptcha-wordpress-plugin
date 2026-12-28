@@ -87,6 +87,15 @@ describe( 'admin-jetpack', () => {
 		expect( newSelector ).toBe( 'form, div.jetpack-contact-form' );
 	} );
 
+	test( 'supports current Jetpack button blocks without duplicate previews on rebind', () => {
+		document.querySelector( '.wp-block-jetpack-button' ).className = 'wp-block-button';
+		window.hCaptchaJetpack.beforeBindEvents();
+		window.hCaptchaJetpack.beforeBindEvents();
+		document.querySelectorAll( '.wp-block .jetpack-contact-form' ).forEach( ( form ) => {
+			expect( form.querySelectorAll( '.h-captcha' ) ).toHaveLength( 1 );
+		} );
+	} );
+
 	test( 'beforeBindEvents adds hCaptcha to Jetpack contact forms', () => {
 		// Call beforeBindEvents
 		window.hCaptchaJetpack.beforeBindEvents();

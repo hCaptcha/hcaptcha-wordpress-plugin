@@ -767,4 +767,32 @@ class DisposableEmailTest extends HCaptchaTestCase {
 
 		return $path;
 	}
+
+	/** Oversized addresses must never cause a blocklist lookup. */
+	public function test_domain_bounds(): void {
+		$subject = Mockery::mock( DisposableEmail::class )->makePartial();
+		$subject->shouldReceive( 'get_blocklist' )->once()->andReturn( [] );
+
+		self::assertTrue( $subject->is_disposable_email( 'a@' . str_repeat( 'ab.', 1000 ) . 'org' ) );
+		self::assertTrue( $subject->is_disposable_email( 'a@' . str_repeat( '.', 127 ) . 'org' ) );
+		self::assertFalse( $subject->is_disposable_email( 'a@' . str_repeat( 'abc.', 62 ) . 'test' ) );
+	}
+
+	/** Match nontransitional IDN conversion without dropping the original spelling. */
+	public function test_mailer_idn_profile(): void {
+		if ( ! function_exists( 'idn_to_ascii' ) || ! defined( 'IDNA_NONTRANSITIONAL_TO_ASCII' ) ) {
+			self::markTestSkipped( 'UTS46 is unavailable.' );
+		}
+
+		$subject = Mockery::mock( DisposableEmail::class )->makePartial();
+		$subject->shouldReceive( 'get_blocklist' )->andReturn(
+			[
+				'xn--fa-hia.de' => true,
+				'bücher.test'   => true,
+			]
+		);
+		self::assertTrue( $subject->is_disposable_email( 'a@sub.faß.de' ) );
+		self::assertTrue( $subject->is_disposable_email( 'a@bücher.test' ) );
+		self::assertFalse( $subject->is_disposable_email( 'a@fass.de' ) );
+	}
 }

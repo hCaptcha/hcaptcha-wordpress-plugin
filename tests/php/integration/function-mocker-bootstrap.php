@@ -118,6 +118,7 @@ function hcaptcha_get_function_mocker_whitelist( string $hcaptcha_path, array $e
 	$paths = array_merge(
 		[
 			$hcaptcha_path . '/src/php',
+			$hcaptcha_path . '/uninstall.php',
 			$hcaptcha_path . '/tests/php/integration/Stubs',
 		],
 		$extra_whitelist
@@ -146,6 +147,7 @@ function hcaptcha_get_redefinable_internals(): array {
 		'filter_input',
 		'function_exists',
 		'is_readable',
+		'method_exists',
 		'setcookie',
 		'time',
 		'uniqid',

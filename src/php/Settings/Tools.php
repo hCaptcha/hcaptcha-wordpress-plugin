@@ -88,13 +88,30 @@ class Tools extends PluginSettingsBase {
 	private MigrationWizard $migration_wizard;
 
 	/**
+	 * AJAX requests can reach admin-ajax.php without a tab referer.
+	 */
+	public function init(): void {
+		parent::init();
+
+		if ( wp_doing_ajax() && ! isset( $this->migration_wizard ) ) {
+			$this->register_ajax_actions();
+		}
+	}
+
+	/**
 	 * Init hooks.
 	 *
 	 * @return void
 	 */
 	protected function init_hooks(): void {
 		parent::init_hooks();
+		$this->register_ajax_actions();
+	}
 
+	/**
+	 * Register handlers with their own nonce and capability checks.
+	 */
+	private function register_ajax_actions(): void {
 		$this->migration_wizard = new MigrationWizard();
 		$this->migration_wizard->init();
 
@@ -204,11 +221,26 @@ class Tools extends PluginSettingsBase {
 
 		if ( is_wp_error( $result ) ) {
 			wp_send_json_error( [ 'message' => $result->get_error_message() ] );
+
+			return; // For testing purposes.
 		}
 
-		$message = $result ?? __( 'hCaptcha settings were successfully imported.', 'hcaptcha-for-forms-and-more' );
+		$response = [
+			'message' => $result ?? __( 'hCaptcha settings were successfully imported.', 'hcaptcha-for-forms-and-more' ),
+		];
 
-		wp_send_json_success( [ 'message' => $message ] );
+		if ( $transfer->has_skipped_hosts( $data, $include_keys ) ) {
+			$response['message'] .= ' ' . __( 'Enterprise hosts were not imported, because you are not allowed to change them.', 'hcaptcha-for-forms-and-more' );
+		}
+
+		// The importer rebuilds the settings tabs. This AJAX handler still uses the previous menu.
+		$tools = hcaptcha()->settings()->get_tab( self::class );
+
+		if ( $tools && $tools->admin_mode !== $this->admin_mode ) {
+			$response['redirect'] = $tools->tab_url( $tools );
+		}
+
+		wp_send_json_success( $response );
 	}
 
 	/**
@@ -257,7 +289,7 @@ class Tools extends PluginSettingsBase {
 		<?php $this->print_section_header( 'import', __( 'Import', 'hcaptcha-for-forms-and-more' ) ); ?>
 
 		<div id="hcaptcha-section-import" class="hcaptcha-section-import">
-			<p><?php esc_html_e( 'Import your hCaptcha settings from a JSON file. This will replace your current settings.', 'hcaptcha-for-forms-and-more' ); ?></p>
+			<p><?php esc_html_e( 'Import your hCaptcha settings from a JSON file. Missing settings keep their current values. An empty form list disables all forms for that integration.', 'hcaptcha-for-forms-and-more' ); ?></p>
 			<div class="hcaptcha-file-upload">
 				<label for="hcaptcha-import-file" class="button button-secondary">
 					<?php esc_html_e( 'Select JSON file', 'hcaptcha-for-forms-and-more' ); ?>
@@ -267,6 +299,11 @@ class Tools extends PluginSettingsBase {
 				</span>
 				<input type="file" id="hcaptcha-import-file" name="import_file" accept=".json,application/json"/>
 			</div>
+			<p id="hcaptcha-import-preserved" hidden aria-live="polite"
+					data-groups="<?php echo esc_attr( (string) wp_json_encode( $this->get_enabled_integrations() ) ); ?>">
+				<?php esc_html_e( 'The file omits these integrations. Their current form selections will be kept.', 'hcaptcha-for-forms-and-more' ); ?>
+				<span></span>
+			</p>
 			<fieldset>
 				<label for="include_keys_import">
 					<input id="include_keys_import" name="include_keys_import" type="checkbox" value="on">
@@ -285,6 +322,25 @@ class Tools extends PluginSettingsBase {
 			</p>
 		</div>
 		<?php
+	}
+
+	/**
+	 * Get integration labels for saved form selections in the import preview.
+	 *
+	 * @return string[]
+	 */
+	protected function get_enabled_integrations(): array {
+		$integrations = hcaptcha()->settings()->get_tab( Integrations::class );
+		$selected     = array_filter( (array) $this->get_raw_settings() );
+		$labels       = [];
+
+		if ( $integrations instanceof Integrations ) {
+			foreach ( array_intersect_key( $integrations->get_form_fields(), $selected ) as $key => $field ) {
+				$labels[ $key ] = $field['label'];
+			}
+		}
+
+		return $labels;
 	}
 
 	/**

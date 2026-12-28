@@ -9,7 +9,7 @@ document.addEventListener( 'DOMContentLoaded', function() {
 		'hcaptcha.ajaxSubmitButton',
 		'hcaptcha',
 		( isAjaxSubmitButton, submitButtonElement ) => {
-			if ( submitButtonElement.classList.contains( 'wc_comm_submit' ) ) {
+			if ( submitButtonElement.classList.contains( 'wc_comm_submit' ) || submitButtonElement.classList.contains( 'wpd-inline-submit' ) ) {
 				return true;
 			}
 
@@ -53,10 +53,10 @@ document.addEventListener( 'DOMContentLoaded', function() {
 } );
 
 jQuery( document ).on( 'ajaxComplete', function( event, xhr, settings ) {
-	const params = new URLSearchParams( settings.data );
+	const params = settings.data instanceof FormData ? settings.data : new URLSearchParams( settings.data );
 	const action = params.get( 'action' );
 
-	if ( ! [ 'wpdAddComment', 'wpdAddSubscription' ].includes( action ) ) {
+	if ( ! [ 'wpdAddComment', 'wpdAddSubscription', 'wpdGetInlineCommentForm', 'wpdAddInlineComment' ].includes( action ) ) {
 		return;
 	}
 

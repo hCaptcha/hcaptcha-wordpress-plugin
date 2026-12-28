@@ -59,7 +59,7 @@ class EssentialAddonsDetector extends AbstractDetector {
 
 		$this->each_post(
 			[
-				'post_type'   => 'any',
+				'post_type'   => array_merge( get_post_types( [ 'exclude_from_search' => false ] ), [ 'elementor_library' ] ),
 				'post_status' => [ 'publish', 'private' ],
 				'meta_key'    => '_elementor_data', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Querying indexed meta keys only.
 			],
@@ -145,32 +145,30 @@ class EssentialAddonsDetector extends AbstractDetector {
 			return;
 		}
 
-		$forms = [
-			'essential_addons_login'    => 'enable_login_recaptcha',
-			'essential_addons_register' => 'enable_register_recaptcha',
-		];
+		if ( $this->has_login_form( $settings ) && $this->is_recaptcha_enabled( $settings, $version, 'login' ) ) {
+			$found['recaptcha']['essential_addons_login'] = true;
+		}
 
-		foreach ( $forms as $surface => $setting ) {
-			if ( 'v3' === $version || 'yes' === ( $settings[ $setting ] ?? '' ) ) {
-				$found['recaptcha'][ $surface ] = true;
-			}
+		if ( $this->has_registration_form( $settings ) && $this->is_recaptcha_enabled( $settings, $version, 'register' ) ) {
+			$found['recaptcha']['essential_addons_register'] = true;
 		}
 
 		if ( $this->has_lost_password_form( $settings )
-			&& $this->is_recaptcha_enabled_for_lost_password( $settings, $version ) ) {
+			&& $this->is_recaptcha_enabled( $settings, $version, 'lostpassword' ) ) {
 			$found['recaptcha']['essential_addons_lost_pass'] = true;
 		}
 	}
 
 	/**
-	 * Check the recovery form's reCAPTCHA switch.
+	 * Check the form's reCAPTCHA switch.
 	 *
 	 * @param array  $settings Widget settings.
 	 * @param string $version  reCAPTCHA version.
+	 * @param string $form     Widget form.
 	 * @return bool
 	 */
-	private function is_recaptcha_enabled_for_lost_password( array $settings, string $version ): bool {
-		return 'v3' === $version || 'yes' === ( $settings['enable_lostpassword_recaptcha'] ?? '' );
+	private function is_recaptcha_enabled( array $settings, string $version, string $form ): bool {
+		return 'v3' === $version || 'yes' === ( $settings[ 'enable_' . $form . '_recaptcha' ] ?? '' );
 	}
 
 	/**
@@ -187,11 +185,11 @@ class EssentialAddonsDetector extends AbstractDetector {
 			get_option( 'eael_cloudflare_turnstile_sitekey' ) &&
 			get_option( 'eael_cloudflare_turnstile_secretkey' )
 		) {
-			if ( 'yes' === ( $settings['enable_cloudflare_turnstile_on_login'] ?? '' ) ) {
+			if ( $this->has_login_form( $settings ) && 'yes' === ( $settings['enable_cloudflare_turnstile_on_login'] ?? '' ) ) {
 				$found['turnstile']['essential_addons_login'] = true;
 			}
 
-			if ( 'yes' === ( $settings['enable_cloudflare_turnstile_on_register'] ?? '' ) ) {
+			if ( $this->has_registration_form( $settings ) && 'yes' === ( $settings['enable_cloudflare_turnstile_on_register'] ?? '' ) ) {
 				$found['turnstile']['essential_addons_register'] = true;
 			}
 
@@ -200,6 +198,32 @@ class EssentialAddonsDetector extends AbstractDetector {
 				$found['turnstile']['essential_addons_lost_pass'] = true;
 			}
 		}
+	}
+
+	/**
+	 * Match the login visibility rules of the Login / Register widget.
+	 *
+	 * @param array $settings Widget settings.
+	 * @return bool
+	 */
+	private function has_login_form( array $settings ): bool {
+		// When registration is disabled, the widget defaults its login link to "no".
+		$login_link = $settings['show_login_link'] ?? ( get_option( 'users_can_register' ) ? 'yes' : 'no' );
+
+		return 'login' === ( $settings['default_form_type'] ?? 'login' )
+			|| 'yes' === $login_link
+			|| 'yes' === ( $settings['show_login_link_lostpassword'] ?? 'yes' );
+	}
+
+	/**
+	 * Match the registration visibility rules of the Login / Register widget.
+	 *
+	 * @param array $settings Widget settings.
+	 * @return bool
+	 */
+	private function has_registration_form( array $settings ): bool {
+		return get_option( 'users_can_register' ) &&
+			( 'register' === ( $settings['default_form_type'] ?? 'login' ) || 'yes' === ( $settings['show_register_link'] ?? 'yes' ) );
 	}
 
 	/**

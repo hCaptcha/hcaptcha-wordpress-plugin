@@ -75,6 +75,7 @@ describe( 'whats-new.js', () => {
 	let openSpy;
 
 	beforeEach( () => {
+		document.body.style.overflow = '';
 		jest.clearAllMocks();
 		postSpy = jest.spyOn( $, 'post' ).mockImplementation( ( options ) => {
 			const deferred = $.Deferred();
@@ -131,8 +132,22 @@ describe( 'whats-new.js', () => {
 		expect( document.body.style.overflow ).toBe( '' );
 	} );
 
-	test( 'close button click calls closePopup and markShown with correct data', () => {
+	test( 'moves focus into the dialog and restores it after browsing releases', () => {
 		bootWhatsNew();
+		const link = document.getElementById( 'hcaptcha-whats-new-link' );
+		link.focus();
+		link.click();
+		const close = document.getElementById( 'hcaptcha-whats-new-close' );
+		expect( document.activeElement ).toBe( close );
+		$( '.hcaptcha-whats-new-version-list a' ).last().trigger( 'click' );
+		expect( document.activeElement ).not.toBe( close );
+		expect( document.activeElement ).toBe( document.getElementById( 'hcaptcha-whats-new-close' ) );
+		$( document ).trigger( $.Event( 'keydown', { key: 'Escape' } ) );
+		expect( document.activeElement ).toBe( link );
+	} );
+
+	test( 'close button click calls closePopup and markShown with correct data', () => {
+		bootWhatsNew( { display: 'flex' } );
 		$( '#hcaptcha-whats-new-close' ).trigger( 'click' );
 		expect( fadeOutSpy ).toHaveBeenCalledWith( 200, expect.any( Function ) );
 		expect( postSpy ).toHaveBeenCalledWith(
@@ -148,26 +163,56 @@ describe( 'whats-new.js', () => {
 	} );
 
 	test( 'modal background click calls done()', () => {
-		bootWhatsNew();
+		bootWhatsNew( { display: 'flex' } );
 		$( '.hcaptcha-whats-new-modal-bg' ).trigger( 'click' );
 		expect( fadeOutSpy ).toHaveBeenCalled();
 		expect( postSpy ).toHaveBeenCalled();
 	} );
 
 	test( 'fadeOut callback resets body overflow and sets modal display to none', () => {
-		bootWhatsNew();
-		document.body.style.overflow = 'hidden';
+		bootWhatsNew( { display: 'flex' } );
 		$( '#hcaptcha-whats-new-close' ).trigger( 'click' );
 		expect( document.body.style.overflow ).toBe( '' );
 		const modal = document.getElementById( 'hcaptcha-whats-new-modal' );
 		expect( modal.style.display ).toBe( 'none' );
 	} );
 
-	test( 'Escape keydown triggers done()', () => {
+	test( 'Escape dismisses an enlarged image before the release dialog', () => {
 		bootWhatsNew();
+		$( '.hcaptcha-whats-new-version-link[data-version="4.13.0"]' ).trigger( 'click' );
+		postSpy.mockClear();
+		const close = jest.fn();
+		$( '#hcaptcha-lightbox-modal' ).css( 'display', 'flex' ).on( 'click', close );
+		$( document ).trigger( $.Event( 'keydown', { key: 'Escape' } ) );
+		expect( close ).toHaveBeenCalledTimes( 1 );
+		expect( postSpy ).not.toHaveBeenCalled();
+	} );
+
+	test( 'Escape keydown triggers done()', () => {
+		bootWhatsNew( { display: 'flex' } );
 		$( document ).trigger( $.Event( 'keydown', { key: 'Escape' } ) );
 		expect( fadeOutSpy ).toHaveBeenCalled();
 		expect( postSpy ).toHaveBeenCalled();
+	} );
+
+	test( 'Escape ignores a hidden release and preserves another dialog’s scroll lock', () => {
+		bootWhatsNew();
+		document.body.style.overflow = 'hidden';
+		$( document ).trigger( $.Event( 'keydown', { key: 'Escape' } ) );
+		expect( postSpy ).not.toHaveBeenCalled();
+		expect( document.body.style.overflow ).toBe( 'hidden' );
+	} );
+
+	test( 'restores the original scrolling after switching releases and only dismisses once', () => {
+		document.body.style.overflow = 'auto';
+		bootWhatsNew();
+		$( '#hcaptcha-whats-new-link' ).trigger( 'click' );
+		$( '.hcaptcha-whats-new-version-link[data-version="4.13.0"]' ).trigger( 'click' );
+		postSpy.mockClear();
+		$( document ).trigger( $.Event( 'keydown', { key: 'Escape' } ) );
+		$( document ).trigger( $.Event( 'keydown', { key: 'Escape' } ) );
+		expect( postSpy ).toHaveBeenCalledTimes( 1 );
+		expect( document.body.style.overflow ).toBe( 'auto' );
 	} );
 
 	test( 'non-Escape keydown does not trigger done()', () => {
@@ -240,6 +285,21 @@ describe( 'whats-new.js', () => {
 		expect( $control.hasClass( 'is-open' ) ).toBe( false );
 		expect( $toggle.attr( 'aria-expanded' ) ).toBe( 'false' );
 		expect( $list.attr( 'hidden' ) ).toBe( 'hidden' );
+	} );
+
+	test.each( [ 'resolve', 'reject' ] )( 'ignores a late archive %s after closing the popup', ( method ) => {
+		const pending = $.Deferred();
+		postSpy.mockReturnValueOnce( pending.promise() );
+		bootWhatsNew( { display: 'flex' } );
+		$( '.hcaptcha-whats-new-version-link' ).last().trigger( 'click' );
+		$( '#hcaptcha-whats-new-link' ).trigger( 'click' );
+		$( '#hcaptcha-whats-new-close' ).trigger( 'click' );
+
+		pending[ method ]( { success: true, data: { html: getPopupResponseHtml() } } );
+
+		expect( $( '#hcaptcha-whats-new-modal' ).css( 'display' ) ).toBe( 'none' );
+		expect( $( '#hcaptcha-whats-new-version' ).text() ).toBe( '4.20.0' );
+		expect( document.body.style.overflow ).toBe( '' );
 	} );
 
 	test( 'version link click loads and replaces popup via ajax', () => {

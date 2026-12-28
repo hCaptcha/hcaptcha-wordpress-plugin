@@ -10,6 +10,8 @@ namespace HCaptcha\Blocksy;
 use HCaptcha\Abstracts\CommentBase;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\WP\Comment;
+use WP_Error;
+use WP_REST_Request;
 
 /**
  * Class Product Review.
@@ -39,10 +41,32 @@ class ProductReview extends CommentBase {
 	 * @return void
 	 */
 	protected function init_hooks(): void {
-		// The priority must be lower than in the HCaptcha\WP\Comment class to block its hook.
+		// The priority must be lower than in the HCaptcha\WP\Comment class to handle reviews first.
 		add_filter( 'comment_form_submit_field', [ $this, 'add_hcaptcha' ], 0, 2 );
+		add_filter( 'rest_preprocess_comment', [ $this, 'verify_rest_comment' ], 10, 2 );
 
 		parent::init_hooks();
+	}
+
+	/**
+	 * Protect product comments when the general WordPress comment verifier is absent.
+	 *
+	 * @param array|WP_Error  $prepared_comment Prepared comment or an earlier error.
+	 * @param WP_REST_Request $request          REST request.
+	 *
+	 * @return array|WP_Error
+	 */
+	public function verify_rest_comment( $prepared_comment, WP_REST_Request $request ) {
+		$comment = hcaptcha()->get( Comment::class );
+		if ( $comment && false !== has_filter( 'rest_preprocess_comment', [ $comment, 'verify_rest_comment' ] ) ) {
+			return $prepared_comment;
+		}
+
+		if ( ! is_array( $prepared_comment ) || empty( $prepared_comment['comment_post_ID'] ) || 'product' !== get_post_type( $prepared_comment['comment_post_ID'] ) ) {
+			return $prepared_comment;
+		}
+
+		return parent::verify_rest_comment( $prepared_comment, $request );
 	}
 
 	/**
@@ -53,25 +77,23 @@ class ProductReview extends CommentBase {
 	 *
 	 * @return string
 	 * @noinspection PhpUnusedParameterInspection
-	 * @noinspection PhpUndefinedFunctionInspection
 	 */
 	public function add_hcaptcha( $submit_field, array $comment_args ): string {
 		$submit_field = (string) $submit_field;
 
-		$screen = blocksy_manager()->screen;
+		$this->form_id        = self::get_comment_post_id( $submit_field );
+		$this->hcaptcha_shown = 'product' === get_post_type( $this->form_id );
 
-		if ( ! $screen || ! $screen->is_product() ) {
-			$search  = '<button';
-			$replace = $this->get_signature() . $search;
+		if ( ! $this->hcaptcha_shown ) {
+			$comment = hcaptcha()->get( Comment::class );
 
-			return str_replace( $search, $replace, $submit_field );
+			// The WordPress form already includes signatures for both integrations.
+			if ( $comment && false !== has_filter( 'comment_form_submit_field', [ $comment, 'add_captcha' ] ) ) {
+				return $submit_field;
+			}
+
+			return $this->get_signature() . $submit_field;
 		}
-
-		// Prevent adding hCaptcha by the HCaptcha\WP\Comment class.
-		remove_action( 'comment_form_submit_field', [ hcaptcha()->get( Comment::class ), 'add_captcha' ] );
-
-		$product       = get_queried_object();
-		$this->form_id = (int) ( $product->ID ?? 0 );
 
 		$args = [
 			'action' => self::ACTION,
@@ -82,8 +104,6 @@ class ProductReview extends CommentBase {
 				'form_id' => $this->form_id,
 			],
 		];
-
-		$this->hcaptcha_shown = true;
 
 		$search  = '<button';
 		$replace = HCaptcha::form( $args ) . $search;

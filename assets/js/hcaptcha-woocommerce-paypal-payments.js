@@ -4,11 +4,15 @@ import { helper } from './hcaptcha-helper.js';
 
 const app = {
 	observer: null,
+	blockCaptcha: null,
 	widgetBuilderTimer: null,
 	widgetBuilderAttempts: 0,
 	payPalSdkTimer: null,
 	payPalSdkAttempts: 0,
 	checkoutCaptchaData: null,
+
+	// Response that saved a payment method. The server accepts it once more, with the checkout form.
+	savedResponse: '',
 	payPalNamespaces: [
 		'paypal',
 		'ppcpBlocksPaypalExpressButtons',
@@ -200,20 +204,22 @@ const app = {
 		return {
 			...options,
 			__hCaptchaWooCommercePayPalPaymentsWrapped: true,
-			onClick( data, actions ) {
-				return Promise.resolve( app.executeCaptchaBeforePayPal( wrapper ) )
-					.then( () => {
-						return typeof onClick === 'function'
-							? onClick.call( this, data, actions )
-							: undefined;
-					} )
-					.then( ( result ) => {
-						if ( result !== undefined ) {
-							return result;
-						}
+			async onClick( data, actions ) {
+				try {
+					await app.executeCaptchaBeforePayPal( wrapper );
+				} catch ( error ) {
+					if ( actions?.reject ) {
+						return actions.reject();
+					}
 
-						return actions?.resolve ? actions.resolve() : undefined;
-					} );
+					throw error;
+				}
+
+				const result = typeof onClick === 'function'
+					? await onClick.call( this, data, actions )
+					: undefined;
+
+				return result === undefined && actions?.resolve ? actions.resolve() : result;
 			},
 		};
 	},
@@ -227,6 +233,10 @@ const app = {
 
 		window.fetch = async ( resource, config = {} ) => {
 			const url = app.getUrl( resource );
+
+			if ( url.includes( 'wc-ajax=ppc-create-setup-token' ) ) {
+				return app.savePaymentMethod( previousFetch, resource, config );
+			}
 
 			if ( ! url.includes( 'wc-ajax=ppc-create-order' ) ) {
 				return previousFetch( resource, config );
@@ -248,17 +258,116 @@ const app = {
 				requestConfig = app.prepareCreateOrderConfig( config );
 			}
 
-			return previousFetch( resource, requestConfig ).finally( () => {
-				app.checkoutCaptchaData = null;
-				window.hCaptchaBindEvents?.();
-
-				if ( app.hasPayPalCaptcha() ) {
-					app.moveBlockCaptcha();
-				}
-			} );
+			return previousFetch( resource, requestConfig ).finally( app.resetCaptcha );
 		};
 
 		window.__hCaptchaWooCommercePayPalPaymentsFetchWrapped = true;
+	},
+
+	resetCaptcha() {
+		app.checkoutCaptchaData = null;
+		window.hCaptchaBindEvents?.();
+
+		if ( app.hasPayPalCaptcha() ) {
+			app.moveBlockCaptcha();
+		}
+	},
+
+	/**
+	 * Send the request that starts saving of a payment method with the fields of the widget.
+	 *
+	 * @param {function(string|Request, Object): Promise<Response>} previousFetch Original fetch function.
+	 * @param {string|Request}                                      resource      Requested resource.
+	 * @param {Object}                                              config        Request options.
+	 *
+	 * @return {Promise<Response>} Response.
+	 */
+	async savePaymentMethod( previousFetch, resource, config ) {
+		const { root, nonceName, isCheckout } = app.getSavingCaptcha();
+
+		await ( isCheckout ? app.executeCheckoutCaptcha() : app.executeCaptcha( root ) );
+
+		if ( root?.querySelector( '[name="hcap_fst_token"]' ) ) {
+			await window.hCaptchaFST?.runWhenReady?.( root, () => {} );
+		}
+
+		const fields = isCheckout ? app.getCheckoutCaptchaData() : helper.getHCaptchaData( root, nonceName );
+		const body = JSON.stringify( { ...app.getJsonBody( config.body ), ...fields } );
+		let saved = false;
+
+		try {
+			const response = await previousFetch( resource, { ...config, body } );
+			const result = await response.clone().json().catch( () => null );
+
+			saved = result?.success === true;
+
+			return response;
+		} finally {
+			if ( isCheckout && saved ) {
+				// PayPal submits the checkout with the same response after the approval.
+				app.checkoutCaptchaData = null;
+				app.savedResponse = fields[ 'h-captcha-response' ];
+				window.hCaptchaFST?.getToken?.();
+			} else {
+				app.resetCaptcha();
+			}
+		}
+	},
+
+	/**
+	 * Get the widget of the form in which PayPal saves a payment method.
+	 *
+	 * @return {{root: Element|null, nonceName: string, isCheckout: boolean}} Element with the widget, and its nonce field.
+	 */
+	getSavingCaptcha() {
+		const accountCaptcha = app.getAccountCaptcha();
+
+		if ( accountCaptcha ) {
+			return { ...accountCaptcha, isCheckout: false };
+		}
+
+		const checkoutRoot = app.getCheckoutCaptchaRoot();
+
+		if ( app.hasCheckoutCaptcha( checkoutRoot ) ) {
+			return {
+				root: checkoutRoot,
+				nonceName: 'hcaptcha_wc_checkout_nonce',
+				isCheckout: true,
+			};
+		}
+
+		return {
+			root: app.getClosestPayPalCaptchaRoot( '' ),
+			nonceName: 'hcaptcha_woocommerce_paypal_payments_nonce',
+			isCheckout: false,
+		};
+	},
+
+	/**
+	 * Get the widget of the form that adds a payment method to the account or changes the card of a subscription.
+	 *
+	 * @return {{root: Element, nonceName: string}|null} Element with the widget, and its nonce field.
+	 */
+	getAccountCaptcha() {
+		const form = document.querySelector( 'form#add_payment_method, form#order_review' );
+		const paypalRoot = form?.querySelector( '.hcaptcha-woocommerce-paypal-payments' );
+
+		if ( paypalRoot ) {
+			return {
+				root: paypalRoot,
+				nonceName: 'hcaptcha_woocommerce_paypal_payments_nonce',
+			};
+		}
+
+		// A form excluded from the protection has only the ID of the widget.
+		if ( form?.id === 'add_payment_method' && form.querySelector( '[name="hcaptcha-widget-id"]' ) ) {
+			return {
+				root: form,
+				nonceName: 'hcaptcha_wc_add_payment_method_nonce',
+			};
+		}
+
+		return null;
 	},
 
 	storeCheckoutCaptchaData() {
@@ -314,6 +423,14 @@ const app = {
 	},
 
 	async executeCaptchaBeforePayPal( wrapper ) {
+		const accountCaptcha = app.getAccountCaptcha();
+
+		if ( accountCaptcha ) {
+			await app.executeCaptcha( accountCaptcha.root );
+
+			return;
+		}
+
 		if ( wrapper && ! app.isCheckoutButtonWrapper( wrapper ) ) {
 			await app.executePayPalCaptcha( wrapper );
 
@@ -332,7 +449,7 @@ const app = {
 	},
 
 	async executeCheckoutCaptcha() {
-		if ( app.getCheckoutCaptchaData()[ 'h-captcha-response' ] ) {
+		if ( app.isUnused( app.getCheckoutCaptchaData()[ 'h-captcha-response' ] ) ) {
 			return;
 		}
 
@@ -349,9 +466,9 @@ const app = {
 
 	async executeCaptcha( root ) {
 		const captcha = root?.querySelector( '.h-captcha' );
-		const response = root?.querySelector( '[name="h-captcha-response"]' );
+		const response = root?.querySelector( '[name="h-captcha-response"]' )?.value;
 
-		if ( ! captcha || response?.value ) {
+		if ( ! captcha || app.isUnused( response ) ) {
 			return;
 		}
 
@@ -361,21 +478,23 @@ const app = {
 			return;
 		}
 
-		await app.waitForCaptcha( () => {
-			hcaptcha.execute( widgetId, { async: false } );
-		} );
+		if ( response ) {
+			hcaptcha.reset( widgetId );
+		}
+
+		// The SDK settles this widget's own promise on solve, error or challenge close.
+		await hcaptcha.execute( widgetId, { async: true } );
 	},
 
-	waitForCaptcha( execute ) {
-		return new Promise( ( resolve ) => {
-			const listener = () => {
-				document.removeEventListener( 'hCaptchaSubmitted', listener );
-				resolve();
-			};
-
-			document.addEventListener( 'hCaptchaSubmitted', listener );
-			execute();
-		} );
+	/**
+	 * Whether the response can confirm a new request of PayPal.
+	 *
+	 * @param {string|undefined} response Response of the widget.
+	 *
+	 * @return {boolean} False when there is no response, or it has already saved a payment method.
+	 */
+	isUnused( response ) {
+		return !! response && response !== app.savedResponse;
 	},
 
 	isCheckoutButtonWrapper( wrapper ) {
@@ -521,12 +640,22 @@ const app = {
 
 		for ( const buttonContainer of buttonContainers ) {
 			const wrapper = buttonContainer.closest( '.wc-block-components-express-payment' );
+
+			// WooCommerce also uses this container for wallets provided by other gateways.
+			if ( ! buttonContainer.querySelector( '[id^="express-payment-method-ppcp-"]' ) ) {
+				if ( app.blockCaptcha && wrapper?.contains( app.blockCaptcha ) ) {
+					app.blockCaptcha.style.display = 'none';
+				}
+				continue;
+			}
+
 			const captcha = app.getBlockCaptcha( wrapper );
 
 			if ( ! captcha ) {
 				continue;
 			}
 
+			app.blockCaptcha = captcha;
 			if ( buttonContainer.previousElementSibling !== captcha ) {
 				buttonContainer.before( captcha );
 			}
@@ -573,9 +702,12 @@ const app = {
 			return currentCaptcha;
 		}
 
-		return Array.from( document.querySelectorAll( captchaSelector ) ).find( ( element ) => {
+		const available = Array.from( document.querySelectorAll( captchaSelector ) ).find( ( element ) => {
 			return ! element.closest( '.wc-block-components-express-payment' );
 		} );
+
+		// WooCommerce removes the whole express area while no wallets are eligible.
+		return available || ( ! app.blockCaptcha?.isConnected ? app.blockCaptcha : null );
 	},
 };
 

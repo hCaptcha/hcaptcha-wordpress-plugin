@@ -7,6 +7,12 @@
 
 // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI diagnostics.
 
+if ( isset( $argv[0] ) && realpath( $argv[0] ) === __FILE__ ) {
+	// Keep CLI diagnostics separate from the JSON consumed by the workflow.
+	// phpcs:ignore WordPress.PHP.IniSet.display_errors_Disallowed -- CLI output stream only.
+	ini_set( 'display_errors', 'stderr' );
+}
+
 require_once __DIR__ . '/run-parallel.php';
 
 // phpcs:disable Generic.Metrics.CyclomaticComplexity.TooHigh -- Class metadata and dependency validation.
@@ -49,7 +55,10 @@ function hcaptcha_ci_shard_dependencies( array $units ): array {
 
 			if ( $reflection->hasProperty( 'plugin' ) ) {
 				$property = $reflection->getProperty( 'plugin' );
-				$property->setAccessible( true );
+
+				if ( PHP_VERSION_ID < 80100 ) {
+					$property->setAccessible( true );
+				}
 
 				foreach ( (array) $property->getValue() as $plugin ) {
 					$slug = strtok( $plugin, '/' );
@@ -69,7 +78,11 @@ function hcaptcha_ci_shard_dependencies( array $units ): array {
 
 			if ( $reflection->hasProperty( 'theme' ) ) {
 				$property = $reflection->getProperty( 'theme' );
-				$property->setAccessible( true );
+
+				if ( PHP_VERSION_ID < 80100 ) {
+					$property->setAccessible( true );
+				}
+
 				$theme = $property->getValue();
 
 				if ( 'blocksy' === $theme ) {

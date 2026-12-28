@@ -47,6 +47,28 @@ describe( 'hCaptcha Divi Email Optin', () => {
 		jest.restoreAllMocks();
 	} );
 
+	test.each( [
+		[ 'invisible', false, true ],
+		[ 'normal', true, true ],
+		[ 'normal', false, false ],
+	] )( 'Enter uses the button only for %s with force=%s', ( size, force, intercept ) => {
+		const form = document.querySelector( '.et_pb_newsletter_form form' );
+		form.innerHTML = `
+			<p class="et_pb_newsletter_field"><input class="input"></p>
+			<div class="h-captcha" data-size="${ size }" data-force="${ force }"></div>
+			<a class="et_pb_newsletter_button et_pb_button">Subscribe</a>
+		`;
+		const input = form.querySelector( 'input' );
+		const direct = jest.fn();
+		const click = jest.fn();
+		input.addEventListener( 'keypress', direct );
+		form.querySelector( 'a' ).addEventListener( 'click', click );
+		input.dispatchEvent( new KeyboardEvent( 'keypress', { key: 'Enter', bubbles: true, cancelable: true } ) );
+
+		expect( click ).toHaveBeenCalledTimes( Number( intercept ) );
+		expect( direct ).toHaveBeenCalledTimes( Number( ! intercept ) );
+	} );
+
 	test( 'adds hCaptcha data from the active form', () => {
 		const options = {
 			data: 'action=et_pb_submit_subscribe_form',

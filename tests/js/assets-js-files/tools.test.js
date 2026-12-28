@@ -47,6 +47,7 @@ function getDom( { includeKeysChecked = false, includeKeysImportChecked = false,
 	<input type="file" id="hcaptcha-import-file" />
 	<button id="hcaptcha-import-btn" type="button">Import</button>
 
+	<p id="hcaptcha-import-preserved" data-groups='{"cf7_status":"Contact Form 7","wp_status":"WP Core"}' hidden><span></span></p>
 	<span class="hcaptcha-file-name" data-empty="No file chosen">No file chosen</span>
 </div>
 	`.trim();
@@ -132,9 +133,18 @@ describe( 'tools.js', () => {
 		expect( calls[ 0 ].data.include_keys ).toBe( 'on' );
 	} );
 
-	test( 'export: success with truthy response creates blob and triggers download', () => {
+	test.each( [ null, '0', '<html>Maintenance</html>', { settings: {} } ] )( 'rejects invalid backups %j', ( success ) => {
 		bootTools();
-		const response = { success: true, data: { settings: {} } };
+		ajaxSpy = mockAjax( { success, complete: true } );
+		$( '#hcaptcha-export-btn' ).trigger( 'click' );
+		expect( URL.createObjectURL ).not.toHaveBeenCalled();
+		expect( baseMock.showErrorMessage ).toHaveBeenCalledWith( defaultToolsObject.exportFailed );
+		expect( $( '#hcaptcha-export-btn' ).prop( 'disabled' ) ).toBe( false );
+	} );
+
+	test( 'downloads settings with export metadata', () => {
+		bootTools();
+		const response = { meta: { plugin: 'hCaptcha', schema_version: '1.0' }, settings: {} };
 		ajaxSpy = mockAjax( { success: response, complete: true } );
 
 		const appendSpy = jest.spyOn( document.body, 'appendChild' );
@@ -182,6 +192,24 @@ describe( 'tools.js', () => {
 
 	// ── Import ────────────────────────────────────────────────────────────────
 
+	test( 'import preview distinguishes omitted integration groups from empty selections', async () => {
+		bootTools();
+
+		const $file = $( '#hcaptcha-import-file' );
+		const $preview = $( '#hcaptcha-import-preserved' );
+		const files = [ { name: 'forms.json', text: async () => '{"settings":{"wp_status":[]}}' } ];
+
+		Object.defineProperty( $file[ 0 ], 'files', { value: files, configurable: true } );
+		$file.trigger( 'change' );
+		await Promise.resolve();
+		expect( $preview.prop( 'hidden' ) ).toBe( false );
+		expect( $preview.find( 'span' ).text() ).toBe( 'Contact Form 7' );
+
+		files.pop();
+		$file.trigger( 'change' );
+		expect( $preview.prop( 'hidden' ) ).toBe( true );
+	} );
+
 	test( 'import: shows selectJsonFile error when no file is selected', () => {
 		bootTools();
 		ajaxSpy = jest.spyOn( $, 'ajax' ).mockImplementation( () => {} );
@@ -221,6 +249,31 @@ describe( 'tools.js', () => {
 		expect( $( '#hcaptcha-import-btn' ).prop( 'disabled' ) ).toBe( false );
 	} );
 
+	test( 'import: clearing the file input on completion also clears the visible selection', () => {
+		bootTools();
+
+		const $file = $( '#hcaptcha-import-file' );
+		const $label = $( '.hcaptcha-file-name' );
+
+		Object.defineProperty( $file[ 0 ], 'files', {
+			value: [ new File( [ '{}' ], 'settings.json' ) ],
+			configurable: true,
+		} );
+		$file.trigger( 'change' );
+		expect( $label.text() ).toBe( 'settings.json' );
+
+		ajaxSpy = jest.spyOn( $, 'ajax' ).mockImplementation( ( opts ) => {
+			// Restore the native FileList so clearing the input is reflected in jsdom.
+			delete $file[ 0 ].files;
+			opts.complete();
+		} );
+
+		$( '#hcaptcha-import-btn' ).trigger( 'click' );
+
+		expect( $label.text() ).toBe( 'No file chosen' );
+		expect( $label.hasClass( 'is-selected' ) ).toBe( false );
+	} );
+
 	test( 'import: sends include_keys_import=on when checkbox is checked', () => {
 		bootTools( { includeKeysImportChecked: true } );
 
@@ -242,6 +295,17 @@ describe( 'tools.js', () => {
 		expect( formData.get( 'include_keys_import' ) ).toBe( 'on' );
 	} );
 
+	test( 'an empty import response leaves the button usable', () => {
+		bootTools();
+		Object.defineProperty( document.getElementById( 'hcaptcha-import-file' ), 'files', {
+			value: [ new File( [ '{}' ], 'settings.json' ) ], configurable: true,
+		} );
+		ajaxSpy = mockAjax( { success: null, complete: true } );
+		$( '#hcaptcha-import-btn' ).trigger( 'click' );
+		expect( baseMock.showErrorMessage ).toHaveBeenCalledWith( defaultToolsObject.importFailed );
+		expect( $( '#hcaptcha-import-btn' ).prop( 'disabled' ) ).toBe( false );
+	} );
+
 	test( 'import: success response shows success message', () => {
 		bootTools();
 
@@ -256,6 +320,20 @@ describe( 'tools.js', () => {
 		$( '#hcaptcha-import-btn' ).trigger( 'click' );
 
 		expect( baseMock.showSuccessMessage ).toHaveBeenCalledWith( 'Imported!' );
+	} );
+
+	test( 'import follows the new Tools URL when the menu changes', () => {
+		bootTools();
+		Object.defineProperty( document.getElementById( 'hcaptcha-import-file' ), 'files', {
+			value: [ new File( [ '{}' ], 'settings.json' ) ],
+			configurable: true,
+		} );
+		ajaxSpy = mockAjax( { success: { success: true, data: { message: 'Imported!', redirect: '#tools' } }, complete: true } );
+
+		$( '#hcaptcha-import-btn' ).trigger( 'click' );
+
+		expect( window.location.hash ).toBe( '#tools' );
+		window.history.replaceState( null, '', window.location.pathname );
 	} );
 
 	test( 'import: success false with response.data.message shows that message', () => {

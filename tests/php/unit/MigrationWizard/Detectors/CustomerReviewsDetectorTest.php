@@ -34,6 +34,7 @@ class CustomerReviewsDetectorTest extends HCaptchaTestCase {
 				],
 			]
 		);
+		WP_Mock::userFunction( 'get_option' )->with( 'ivole_qna_captcha_type', false )->andReturn( false, 'turnstile', 'recaptcha3', 'hcaptcha', '' );
 		WP_Mock::userFunction( 'get_option' )->with( 'ivole_qna_enable_captcha', 'no' )->andReturn( 'yes' );
 		WP_Mock::userFunction( 'get_option' )->with( 'ivole_qna_captcha_site_key', '' )->andReturn( 'site' );
 		WP_Mock::userFunction( 'get_option' )->with( 'ivole_qna_captcha_secret_key', '' )->andReturn( 'secret' );
@@ -44,6 +45,12 @@ class CustomerReviewsDetectorTest extends HCaptchaTestCase {
 		self::assertSame( 'turnstile', $results[0]->get_provider() );
 		self::assertSame( 'customer_reviews_review', $results[0]->get_surface() );
 		self::assertSame( 'customer_reviews_qa', $results[1]->get_surface() );
+		$detector = new CustomerReviewsDetector();
+		self::assertSame( 'recaptcha', $results[1]->get_provider() );
+		self::assertSame( 'turnstile', $detector->detect()[1]->get_provider() );
+		self::assertSame( 'recaptcha', $detector->detect()[1]->get_provider() );
+		self::assertCount( 1, $detector->detect() );
+		self::assertCount( 1, $detector->detect() );
 	}
 
 	/**
@@ -63,6 +70,7 @@ class CustomerReviewsDetectorTest extends HCaptchaTestCase {
 				],
 			]
 		);
+		WP_Mock::userFunction( 'get_option' )->with( 'ivole_qna_captcha_type', false )->andReturn( false );
 		WP_Mock::userFunction( 'get_option' )->with( 'ivole_qna_enable_captcha', 'no' )->andReturn( 'no' );
 
 		self::assertSame( [], ( new CustomerReviewsDetector() )->detect() );

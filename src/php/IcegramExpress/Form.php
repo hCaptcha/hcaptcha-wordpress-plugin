@@ -79,6 +79,9 @@ class Form {
 	private function init_hooks(): void {
 		// In shortcode.
 		add_filter( 'do_shortcode_tag', [ $this, 'add_hcaptcha' ], 10, 4 );
+		add_filter( 'elementor/widget/render_content', [ $this, 'builder_content' ] );
+		add_filter( 'fl_builder_render_module_content', [ $this, 'builder_content' ] );
+		add_filter( 'widget_display_callback', [ $this, 'direct_widget' ], PHP_INT_MAX, 3 );
 
 		// In dynamic sidebar.
 		add_action( 'dynamic_sidebar', [ $this, 'dynamic_sidebar' ] );
@@ -103,14 +106,64 @@ class Form {
 	public function add_hcaptcha( $output, string $tag, $attr, array $m ): string {
 		$output = (string) $output;
 
-		if ( 'email-subscribers-form' !== $tag ) {
+		if ( ! in_array( $tag, [ 'email-subscribers-form', 'email-subscribers', 'email-subscribers-advanced-form' ], true ) ) {
 			return $output;
 		}
 
 		$attr    = (array) $attr;
-		$form_id = (int) ( $attr['id'] ?? 0 );
+		$form_id = preg_match( '/<form\b[^>]*\bdata-form-id="(\d+)"/i', $output, $matches )
+			? (int) $matches[1]
+			: (int) ( $attr['id'] ?? 0 );
 
 		return $this->add_hcaptcha_to_form( $form_id, $attr, $output );
+	}
+
+	/**
+	 * Render an Icegram widget invoked by the_widget() without a sidebar.
+	 *
+	 * @param mixed  $instance Widget settings or false when suppressed.
+	 * @param object $widget   Widget object.
+	 * @param array  $args     Display arguments.
+	 *
+	 * @return mixed
+	 */
+	public function direct_widget( $instance, $widget, array $args ) {
+		if ( $this->in_widget || ! is_array( $instance ) || ! ( $widget instanceof ES_Form_Widget ) || isset( $args['widget_id'] ) ) {
+			return $instance;
+		}
+
+		$widget->_set( -1 );
+		ob_start();
+		$widget->widget( $args, $instance );
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Native widget output.
+		echo $this->builder_content( ob_get_clean() );
+
+		return false;
+	}
+
+	/**
+	 * Builders call widget() directly, bypassing WordPress sidebar actions.
+	 *
+	 * @param mixed $content Rendered module.
+	 *
+	 * @return mixed
+	 */
+	public function builder_content( $content ) {
+		if ( ! is_string( $content ) || false === strpos( $content, 'data-source="ig-es"' ) ) {
+			return $content;
+		}
+
+		return preg_replace_callback(
+			'~<form\b(?=[^>]*\sdata-source="ig-es")[^>]*\sdata-form-id="(\d+)"[^>]*>.*?</form>~is',
+			function ( array $matches ): string {
+				if ( false !== strpos( $matches[0], self::NONCE ) ) {
+					return $matches[0];
+				}
+
+				return $this->add_hcaptcha_to_form( (int) $matches[1], null, $matches[0] );
+			},
+			$content
+		) ?? $content;
 	}
 
 	/**
@@ -121,6 +174,13 @@ class Form {
 	 * @return void
 	 */
 	public function dynamic_sidebar( array $widget ): void {
+		// WordPress fires dynamic_sidebar for each widget but dynamic_sidebar_after only once.
+		$this->finish_widget();
+
+		if ( ! is_array( $widget['callback'] ?? null ) ) {
+			return;
+		}
+
 		$callback_class  = $widget['callback'][0] ?? null;
 		$callback_method = $widget['callback'][1] ?? null;
 
@@ -144,13 +204,22 @@ class Form {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function dynamic_sidebar_after( $index, bool $has_widgets ): void {
+		$this->finish_widget();
+	}
+
+	/** Process the output of one Icegram widget. */
+	private function finish_widget(): void {
 		if ( ! $this->in_widget ) {
 			return;
 		}
 
-		$output  = (string) ob_get_clean();
-		$form_id = preg_match( '/data-form-id="(\d+)"/', $output, $m ) ? (int) $m[1] : 0;
-		$output  = $this->add_hcaptcha_to_form( $form_id, null, $output );
+		$output = (string) ob_get_clean();
+
+		// A hidden widget has no form. A rendered form without an ID requires a challenge.
+		if ( preg_match( '/<form\b[^>]*>/i', $output, $form ) ) {
+			$form_id = preg_match( '/\bdata-form-id="(\d+)"/i', $form[0], $m ) ? (int) $m[1] : 0;
+			$output  = $this->add_hcaptcha_to_form( $form_id, null, $output );
+		}
 
 		$this->in_widget = false;
 
@@ -275,7 +344,7 @@ class Form {
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
 	private function show_in_popup( int $form_id, ?array $attr ): bool {
-		if ( null === $attr && $this->in_widget ) {
+		if ( null === $attr ) {
 			// In the sidebar widget, the popup form works standardly.
 			return false;
 		}
@@ -290,7 +359,7 @@ class Form {
 
 		$show_in_popup_attr = isset( $attr['show-in-popup'] ) ? sanitize_text_field( $attr['show-in-popup'] ) : '';
 		$show_in_popup_attr = $show_in_popup_attr ?: 'yes';
-		$es_form_popup      = $data['show_in_popup'] ?? 'no';
+		$es_form_popup      = $data['show_in_popup'] ?? $data['settings']['show_in_popup'] ?? 'no';
 
 		$show_in_popup = false;
 

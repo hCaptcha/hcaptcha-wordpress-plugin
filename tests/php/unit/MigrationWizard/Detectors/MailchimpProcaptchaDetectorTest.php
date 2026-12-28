@@ -32,6 +32,7 @@ class MailchimpProcaptchaDetectorTest extends HCaptchaTestCase {
 				],
 			]
 		);
+		WP_Mock::userFunction( 'wp_using_ext_object_cache' )->andReturn( true );
 		WP_Mock::userFunction( 'get_posts' )->andReturn( [ 12 ] );
 		WP_Mock::userFunction( 'get_post_field' )
 			->with( 'post_content', 12 )
@@ -45,11 +46,13 @@ class MailchimpProcaptchaDetectorTest extends HCaptchaTestCase {
 	}
 
 	/**
-	 * Configured integration without a Procaptcha form is not migratable.
+	 * Only the literal placeholder is replaced by MC4WP_Procaptcha::inject_captcha_element().
 	 *
-	 * @return void
+	 * @param string $content Saved form content.
+	 *
+	 * @dataProvider non_placeholders
 	 */
-	public function test_skip_form_without_procaptcha_field(): void {
+	public function test_skip_form_without_procaptcha_field( string $content ): void {
 		WP_Mock::userFunction( 'get_option' )->with( 'mc4wp_integrations', [] )->andReturn(
 			[
 				'prosopo-procaptcha' => [
@@ -59,11 +62,25 @@ class MailchimpProcaptchaDetectorTest extends HCaptchaTestCase {
 				],
 			]
 		);
+		WP_Mock::userFunction( 'wp_using_ext_object_cache' )->andReturn( true );
 		WP_Mock::userFunction( 'get_posts' )->andReturn( [ 12 ] );
 		WP_Mock::userFunction( 'get_post_field' )
 			->with( 'post_content', 12 )
-			->andReturn( '<input type="email" name="EMAIL">' );
+			->andReturn( $content );
 
 		self::assertSame( [], ( new MailchimpProcaptchaDetector() )->detect() );
+	}
+
+	/**
+	 * Form fields left untouched by Mailchimp.
+	 *
+	 * @return array
+	 */
+	public function non_placeholders(): array {
+		return [
+			'email'        => [ '<input type="email" name="EMAIL">' ],
+			'self-closing' => [ '<input type="hidden" name="procaptcha" />' ],
+			'data-name'    => [ '<input type="text" data-name="procaptcha">' ],
+		];
 	}
 }

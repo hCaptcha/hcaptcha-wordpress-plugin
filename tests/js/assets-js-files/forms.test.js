@@ -18,6 +18,7 @@ global.HCaptchaListPageBaseObject = {
 	noAction: 'No action selected',
 	noItems: 'No items selected',
 	DoingBulk: 'Doing bulk...',
+	bulkError: 'Unknown result.',
 };
 
 // Default forms object
@@ -33,6 +34,8 @@ const defaultFormsObject = {
 };
 
 global.HCaptchaFormsObject = { ...defaultFormsObject };
+require( '../../../assets/js/settings-list-page-base.js' );
+window.hCaptchaBulkNotice = { save: jest.fn(), take: jest.fn( () => defaultFormsObject.bulkMessage ) };
 
 // Chart mock (constructor spy)
 const ChartMock = jest.fn();
@@ -68,7 +71,7 @@ function getDom( { withButton = true, withDatepicker = true } = {} ) {
 							<input type="checkbox" name="bulk-checkbox[]" value="202" />
 						</label>
 					</th>
-					<th class="name"><span class="hcaptcha-excerpt" data-source="wpforms"></span></th>
+					<th scope="row" class="name column-name column-primary"><span class="hcaptcha-excerpt" data-source="wpforms"></span></th>
 					<td class="form_id">34</td>
 				</tr>
 			</tbody>
@@ -121,6 +124,44 @@ describe( 'forms.js', () => {
 		expect( cfg.data.datasets[ 0 ].data ).toEqual( defaultFormsObject.served );
 		expect( cfg.options.aspectRatio ).toBe( 3 );
 		expect( cfg.options.scales.x.time.unit ).toBe( defaultFormsObject.unit );
+	} );
+
+	test.each( [
+		[ 'second', 'dd.MM.yyyy HH:mm:ss' ],
+		[ 'minute', 'dd.MM.yyyy HH:mm' ],
+	] )( 'chart tooltips show the precision of the %s scale', ( unit, expected ) => {
+		const previous = defaultFormsObject.unit;
+		try {
+			defaultFormsObject.unit = unit;
+			bootForms();
+			expect( ChartMock.mock.calls[ 0 ][ 1 ].options.scales.x.time.tooltipFormat ).toBe( expected );
+		} finally {
+			defaultFormsObject.unit = previous;
+		}
+	} );
+
+	test.each( [ true, false ] )( 'Apply blocks duplicate submissions and allows retry after an error (network: %s)', ( network ) => {
+		bootForms();
+		$( 'select[name="action"]' ).val( 'export' );
+		$( 'input[name="bulk-checkbox[]"]' ).first().prop( 'checked', true );
+		const button = document.getElementById( 'doaction' );
+		const pending = $.Deferred();
+		postSpy.mockReturnValueOnce( pending ).mockReturnValue( $.Deferred() );
+
+		button.click();
+		button.dispatchEvent( new MouseEvent( 'click' ) );
+		expect( button.disabled ).toBe( true );
+		expect( postSpy ).toHaveBeenCalledTimes( 1 );
+
+		if ( network ) {
+			pending.reject( { statusText: 'Offline' } );
+		} else {
+			pending.resolve( { success: false, data: 'Failed' } );
+		}
+
+		expect( button.disabled ).toBe( false );
+		button.click();
+		expect( postSpy ).toHaveBeenCalledTimes( 2 );
 	} );
 
 	test( 'initChart sets aspect ratio 2 on small screens', () => {
@@ -188,6 +229,7 @@ describe( 'forms.js', () => {
 
 		// Reload in jsdom triggers a navigation not implemented error; treat it as a proxy for a reload attempt
 		expect( consoleSpy ).toHaveBeenCalled();
+		expect( window.hCaptchaBulkNotice.save ).toHaveBeenCalledWith( defaultFormsObject.bulkAction, 'Done' );
 		expect( captured ).toBeTruthy();
 		expect( captured.url ).toBe( defaultFormsObject.ajaxUrl );
 		expect( captured.data.action ).toBe( defaultFormsObject.bulkAction );
@@ -206,7 +248,7 @@ describe( 'forms.js', () => {
 	test.each( [ 'trash', 'restore', 'delete' ] )( '%s uses the applied period even while editing dates', ( action ) => {
 		bootForms();
 		document.querySelector( 'select[name="action"]' ).add( new Option( action, action, true, true ) );
-		document.querySelector( 'input[type="checkbox"]' ).checked = true;
+		$( 'input[name="bulk-checkbox[]"]' ).prop( 'checked', true );
 		document.getElementById( 'hcaptcha-datepicker' ).value = '2025-10-01 - 2025-11-01';
 		postSpy.mockImplementation( () => $.Deferred() );
 
@@ -214,6 +256,10 @@ describe( 'forms.js', () => {
 
 		expect( postSpy ).toHaveBeenCalledTimes( 1 );
 		expect( postSpy.mock.calls[ 0 ][ 0 ].data ).toMatchObject( { bulk: action, date: '2025-11-01' } );
+		expect( JSON.parse( postSpy.mock.calls[ 0 ][ 0 ].data.ids ) ).toEqual( [
+			{ source: 'gravityforms', formId: '12' },
+			{ source: 'wpforms', formId: '34' },
+		] );
 	} );
 
 	test.each( [ true, false ] )( 'does not post without an applied period (picker present: %s)', ( withDatepicker ) => {
@@ -254,6 +300,20 @@ describe( 'forms.js', () => {
 		expect( consoleSpy ).not.toHaveBeenCalled();
 
 		consoleSpy.mockRestore();
+	} );
+
+	test.each( [ null, undefined, '0', '<html>', { success: false } ] )( 'reports a missing bulk result for %p', ( response ) => {
+		bootForms();
+		$( 'select[name="action"]' ).val( 'export' );
+		$( 'input[name="bulk-checkbox[]"]' ).first().prop( 'checked', true );
+
+		const d = $.Deferred();
+		postSpy.mockImplementation( () => d );
+		$( '#doaction' ).trigger( 'click' );
+		d.resolve( response );
+
+		expect( baseMock.showErrorMessage ).toHaveBeenCalledWith( HCaptchaListPageBaseObject.bulkError );
+		expect( $( '#doaction' ).prop( 'disabled' ) ).toBe( false );
 	} );
 
 	test( 'fail path shows error message statusText', async () => {

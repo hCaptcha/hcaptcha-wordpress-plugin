@@ -7,6 +7,7 @@
 
 namespace HCaptcha\Jetpack;
 
+use HCaptcha\Helpers\Interactivity;
 use HCaptcha\Helpers\Utils;
 
 /**
@@ -20,24 +21,33 @@ class Form extends Base {
 	 * @param string|mixed $content Content.
 	 *
 	 * @return string
-	 * @noinspection UnnecessaryCastingInspection
 	 */
 	public function add_hcaptcha( $content ): string {
 		$content = (string) $content;
 
-		// Jetpack classic form.
-		$content = (string) preg_replace_callback(
-			"~<form [\s\S]*?class='contact-form[\s\S]*?(<button type='submit')[\s\S]*?</form>~",
-			[ $this, 'replace_callback' ],
+		// Jetpack classic form. Find the button in the callback, as checking each character in the pattern fails on a large form.
+		$content = preg_replace_callback(
+			"~<form\b[^>]*\sclass='contact-form[\s'].*?</form>~s",
+			function ( array $matches ): string {
+				$form   = $matches[0];
+				$button = "<button type='submit'";
+
+				return $this->get_form_hash( $form ) && false !== strpos( $form, $button )
+					? $this->replace_callback( [ $form, $button ] )
+					: $form;
+			},
 			$content
-		);
+		) ?? $content;
 
 		// Jetpack block form.
-		return (string) preg_replace_callback(
+		$content = preg_replace_callback(
 			'~<form [\s\S]*?wp-block-jetpack-contact-form[\s\S]*?(<div class="(?:[^"]*\s)?wp-block-(?:jetpack-)?button(?:\s[^"]*)?"[\s\S]*?<button [\s\S]*?type="submit"[\s\S]*?</button>)[\s\S]*?</form>~',
 			[ $this, 'replace_callback' ],
 			$content
-		);
+		) ?? $content;
+
+		// Jetpack also renders forms outside the block editor via shortcodes.
+		return Interactivity::prepare( $content );
 	}
 
 	/**
@@ -116,7 +126,15 @@ class Form extends Base {
 		];
 
 		foreach ( $patterns as $pattern ) {
-			$updated_form = preg_replace( $pattern, $hcaptcha, $form, 1 );
+			// Do not use the widget as a replacement string. See HCaptcha::insert_before().
+			$updated_form = preg_replace_callback(
+				$pattern,
+				static function () use ( $hcaptcha ): string {
+					return $hcaptcha;
+				},
+				$form,
+				1
+			);
 
 			if ( null !== $updated_form && $updated_form !== $form ) {
 				return $updated_form;

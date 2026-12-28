@@ -109,4 +109,14 @@ abstract class Base extends LoginBase {
 
 		return HCaptcha::add_type_module( $tag );
 	}
+
+	/**
+	 * Both native modules sanitize the slashed POST value directly.
+	 *
+	 * @return string
+	 */
+	protected function native_email(): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Match Beaver Builder before API validation.
+		return isset( $_POST['email'] ) && is_string( $_POST['email'] ) ? sanitize_email( $_POST['email'] ) : '';
+	}
 }

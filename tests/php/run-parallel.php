@@ -615,6 +615,7 @@ function hcaptcha_start_parallel_task(
 			'HCAPTCHA_FUNCTION_MOCKER_CACHE' => $temp_dir . '/function-mocker-' . $task_number,
 			'HCAPTCHA_FUNCTION_MOCKER_LOCK'  => $temp_dir . '/function-mocker.lock',
 			'HCAPTCHA_TEST_SHARD'            => (string) $slot_number,
+			'HCAPTCHA_TEST_UPLOADS'          => hcaptcha_normalize_parallel_path( $temp_dir . '/uploads-' . $task_number ),
 		]
 	);
 

@@ -16,6 +16,7 @@ use HCaptcha\CF7\Base;
 use HCaptcha\CF7\CF7;
 use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\HCaptcha;
+use HCaptcha\NativeCaptcha\CF7Apps;
 use HCaptcha\Settings\General;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use Mockery;
@@ -133,122 +134,88 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 	 * @dataProvider dp_test_wpcf7_shortcode
 	 */
 	public function test_wpcf7_shortcode( bool $mode_auto, bool $mode_embed ): void {
-		$output            =
-			'<form>' .
-			'<input type="submit" value="Send">' .
-			'</form>';
-		$cf7_hcaptcha      = '[cf7-hcaptcha some_args]';
-		$output_stripe     =
-			'<form>' .
-			'<div class="wpcf7-stripe"></div>' .
-			$cf7_hcaptcha .
-			'<input type="submit" value="Send">' .
-			'</form>';
-		$tag               = 'contact-form-7';
-		$form_id           = 177;
-		$attr              = [ 'id' => $form_id ];
-		$m                 = [
-			'[contact-form-7 id="177" title="Contact form 1"]',
-			'',
-			'contact-form-7',
-			'id="177" title="Contact form 1"',
-			'',
-			'',
-			'',
-		];
-		$uniqid            = 'hcap_cf7-6004092a854114.24546665';
-		$nonce             = wp_nonce_field( 'wp_rest', '_wpnonce', true, false );
-		$hcaptcha_site_key = General::MODE_TEST_PUBLISHER_SITE_KEY;
-		$hcaptcha_theme    = 'some theme';
-		$hcaptcha_size     = 'normal';
-		$id                = [
-			'source'  => [ 'contact-form-7/wp-contact-form-7.php' ],
-			'form_id' => $form_id,
-		];
-		$cf7_status        = array_filter( [ $mode_auto ? 'form' : '', $mode_embed ? 'embed' : '' ] );
-
+		$output = '<form><div class="wpcf7-stripe"></div>' .
+			'[cf7-hcaptcha class:some-class]<input type="submit" value="Send"></form>';
+		$modes  = array_filter( [ $mode_auto ? 'form' : '', $mode_embed ? 'embed' : '' ] );
 		update_option(
 			'hcaptcha_settings',
 			[
-				'site_key'   => $hcaptcha_site_key,
-				'theme'      => $hcaptcha_theme,
-				'size'       => $hcaptcha_size,
-				'cf7_status' => $cf7_status,
+				'site_key'   => General::MODE_TEST_PUBLISHER_SITE_KEY,
+				'cf7_status' => $modes,
 			]
 		);
+		hcaptcha()->init_hooks();
+		$subject = new CF7();
+		$actual  = $subject->wpcf7_shortcode( $output, 'contact-form-7', [ 'id' => 177 ], [] );
 
+		self::assertStringContainsString( 'wpcf7-stripe', $actual );
+		self::assertStringContainsString( '[cf7-hcaptcha class:some-class]', $actual );
+		self::assertSame( $mode_auto ? 1 : 0, substr_count( $actual, 'data-name="hcap-cf7"' ) );
+
+		if ( ! $mode_auto ) {
+			self::assertSame( $output, $actual );
+
+			return;
+		}
+
+		self::assertStringContainsString(
+			$this->get_hcap_widget(
+				[
+					'source'  => [ 'contact-form-7/wp-contact-form-7.php' ],
+					'form_id' => 177,
+				]
+			),
+			$actual
+		);
+		self::assertLessThan( strpos( $actual, '<input type="submit"' ), strpos( $actual, 'data-name="hcap-cf7"' ) );
+	}
+
+	/**
+	 * The preceding field and its wrapper must not become part of the submit match.
+	 */
+	public function test_auto_add_before_submit_on_the_same_line(): void {
+		update_option( 'hcaptcha_settings', [ 'cf7_status' => [ 'form' ] ] );
 		hcaptcha()->init_hooks();
 
-		FunctionMocker::replace(
-			'uniqid',
-			static function ( $prefix, $more_entropy ) use ( $uniqid ) {
-				if ( 'hcap_cf7-' === $prefix && $more_entropy ) {
-					return $uniqid;
-				}
-
-				return null;
-			}
-		);
-
-		$expected_form =
-			'<form>' .
-			'<span class="wpcf7-form-control-wrap" data-name="hcap-cf7">' .
-			$this->get_hcap_widget( $id ) . '
-				<span id="' . $uniqid . '" class="wpcf7-form-control h-captcha "
-			data-sitekey="' . $hcaptcha_site_key . '"
-			data-theme="' . $hcaptcha_theme . '"
-			data-size="' . $hcaptcha_size . '"
-			data-auto="false"
-			data-ajax="false"
-			data-force="false">' . '
-		</span>
-		' . $nonce . $this->get_hp_field( $id ) .
-			'</span><input type="submit" value="Send">' .
-			'</form>';
-
-		$expected1 = '';
-		$expected2 = '';
-		$expected3 = '';
-
-		if ( ( ! $mode_auto && ! $mode_embed ) ) {
-			$expected1 = $output;
-			$expected2 = $output;
-			$expected3 = str_replace( 'h-captcha ', 'h-captcha some-class', $expected2 );
-		}
-
-		if ( $mode_auto && ! $mode_embed ) {
-			$expected1 = $expected_form;
-			$expected2 = $expected_form;
-			$expected3 = str_replace( 'h-captcha ', 'h-captcha ', $expected2 );
-		}
-
-		if ( ! $mode_auto && $mode_embed ) {
-			$expected1 = $output;
-			$expected2 = $expected_form;
-			$expected3 = str_replace( 'h-captcha ', 'h-captcha some-class', $expected2 );
-		}
-
-		if ( $mode_auto && $mode_embed ) {
-			$expected1 = $expected_form;
-			$expected2 = $expected_form;
-			$expected3 = str_replace( 'h-captcha ', 'h-captcha some-class', $expected2 );
-		}
-
 		$subject = new CF7();
+		$email   = '<span data-name="your-email"><input type="email" name="your-email"></span>';
+		$submit  = '<input class="wpcf7-submit" type="submit" value="Subscribe">';
+		$attr    = [ 'id' => 177 ];
+		$actual  = $subject->wpcf7_shortcode( $email . $submit, 'contact-form-7', $attr, [] );
 
-		self::assertSame( $expected1, $subject->wpcf7_shortcode( $output, $tag, $attr, $m ) );
-		$stripe = $subject->wpcf7_shortcode( $output_stripe, $tag, $attr, $m );
-		self::assertStringContainsString( 'wpcf7-stripe', $stripe );
-		$has_widget = false !== strpos( $stripe, 'data-name="hcap-cf7"' );
-		self::assertSame( $mode_auto || $mode_embed, $has_widget );
+		self::assertSame( 0, strpos( $actual, $email ) );
+		self::assertSame( 1, substr_count( $actual, 'data-name="hcap-cf7"' ) );
+		self::assertLessThan( strpos( $actual, $submit ), strpos( $actual, 'data-name="hcap-cf7"' ) );
+		self::assertStringEndsWith( $submit, $actual );
 
-		$output = str_replace( '<input', '[cf7-hcaptcha]<input', $output );
+		$other = '<input data-type="submit" value=\' type="submit"\'>';
+		self::assertSame( $other, $subject->wpcf7_shortcode( $other, 'contact-form-7', $attr, [] ) );
+	}
 
-		self::assertSame( $expected2, $subject->wpcf7_shortcode( $output, $tag, $attr, $m ) );
+	/**
+	 * Replacement syntax in a generated referer must remain literal HTML data.
+	 *
+	 * @return void
+	 */
+	public function test_auto_add_preserves_dollar_sequences_in_the_referer(): void {
+		update_option( 'hcaptcha_settings', [ 'cf7_status' => [ 'form' ] ] );
+		hcaptcha()->init_hooks();
+		$subject = new CF7();
+		$output  = '<form><input type="submit" value="Send"></form>';
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Preserve the request exactly around the synthetic test.
+		$referer = $_SERVER['REQUEST_URI'] ?? '';
 
-		$output = str_replace( '[cf7-hcaptcha]', '[cf7-hcaptcha form_id=' . $form_id . ' class:some-class]', $output );
+		$_SERVER['REQUEST_URI'] = '/literal-$1-$0/';
 
-		self::assertSame( $expected3, $subject->wpcf7_shortcode( $output, $tag, $attr, $m ) );
+		try {
+			$actual = $subject->wpcf7_shortcode( $output, 'contact-form-7', [ 'id' => 177 ], [] );
+		} finally {
+			$_SERVER['REQUEST_URI'] = $referer;
+		}
+
+		self::assertStringContainsString( 'value="/literal-$1-$0/"', $actual );
+		self::assertSame( 1, substr_count( $actual, 'type="submit"' ) );
+		self::assertSame( 1, substr_count( $actual, 'data-name="hcap-cf7"' ) );
 	}
 
 	/**
@@ -302,7 +269,7 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 		self::assertSame( 0, $executions );
 		self::assertStringContainsString( '<textarea name="message">[hcap-cf7-probe]</textarea>', $actual );
 		self::assertStringContainsString( '<input value="[hcap-cf7-probe]">', $actual );
-		self::assertSame( 2, substr_count( $actual, 'data-name="hcap-cf7"' ) );
+		self::assertSame( $output, $actual );
 	}
 
 
@@ -448,6 +415,7 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 		];
 		$expected          =
 			'<form>' .
+			'<input type="hidden" name="_wpcf7" value="177">' .
 			'<span class="wpcf7-form-control-wrap" data-name="hcap-cf7">' .
 			$this->get_hcap_widget( $id ) . '
 				<span id="' . $uniqid . '" class="wpcf7-form-control h-captcha "
@@ -459,7 +427,7 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 			data-force="false">' . '
 		</span>
 		' . $nonce . $this->get_hp_field( $id ) .
-			'</span><input type="hidden" name="_wpcf7" value="177"><input type="submit" value="Send">' .
+			'</span><input type="submit" value="Send">' .
 			'</form>';
 
 		update_option(
@@ -500,30 +468,33 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * Values lost in callbacks of other plugins must not stop a form.
+	 */
+	public function test_lost_filter_values(): void {
+		new CF7();
+
+		self::assertSame( [], apply_filters( 'wpcf7_form_hidden_fields', null ) );
+		self::assertSame( '', apply_filters( 'hcap_cf7_form_template', null, WPCF7_ContactForm::get_template() ) );
+	}
+
+	/**
 	 * A saved RSC tag is found when CF7 has no current matching form.
 	 */
 	public function test_form_has_rsc_tag_uses_saved_form(): void {
-		$contact_form       = WPCF7_ContactForm::get_template(
-			[
-				'locale' => 'en_US',
-				'title'  => 'Saved RSC form',
-			]
-		);
+		$contact_form       = WPCF7_ContactForm::get_template( [ 'locale' => 'en_US' ] );
 		$properties         = $contact_form->get_properties();
 		$properties['form'] = '[captchar captcha-1]';
 		$contact_form->set_properties( $properties );
-		$form_id = $contact_form->save();
-
-		$subject = new CF7();
-		$method  = $this->set_method_accessibility( $subject, 'form_has_rsc_tag' );
-		self::assertFalse( $method->invoke( $subject, 0, 'captchar' ) );
+		$form_id          = $contact_form->save();
+		$saved_form       = wpcf7_contact_form( $form_id );
 		$current          = WPCF7_ContactForm::get_current();
 		$current_property = new ReflectionProperty( WPCF7_ContactForm::class, 'current' );
 		$current_property->setAccessible( true );
 		$current_property->setValue( null, null );
 
 		try {
-			self::assertTrue( $method->invoke( $subject, $form_id, 'captchar' ) );
+			self::assertTrue( CF7::has_rsc_tag( $saved_form, 'captchar' ) );
+			self::assertFalse( CF7::has_rsc_tag( $saved_form, 'captchac' ) );
 		} finally {
 			$current_property->setValue( null, $current );
 		}
@@ -964,6 +935,141 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * CF7 Apps verifies the response in its forms, while our sender restrictions still apply.
+	 *
+	 * @param array  $modes      CF7 modes.
+	 * @param bool   $denylisted Whether the sender's IP is denylisted.
+	 * @param string $email      Sender's email.
+	 * @param array  $expected   Expected errors by field name.
+	 *
+	 * @dataProvider dp_test_verify_hcaptcha_in_cf7_apps_form
+	 */
+	public function test_verify_hcaptcha_in_cf7_apps_form( array $modes, bool $denylisted, string $email, array $expected ): void {
+		hcaptcha()->settings()->set( 'cf7_status', $modes );
+		hcaptcha()->settings()->set( 'disposable_email', [ 'on' ] );
+		set_transient( 'hcaptcha_disposable_email_blocklist', [ 'disposable.test' => true ] );
+
+		if ( $denylisted ) {
+			add_filter( 'hcap_blacklist_ip', '__return_true' );
+		}
+
+		add_filter(
+			'pre_http_request',
+			static function () {
+				self::fail( 'The single-use response must be redeemed by CF7 Apps only.' );
+			}
+		);
+
+		self::assertSame( $expected, $this->verify_with_cf7_apps( true, true, $email ) );
+	}
+
+	/**
+	 * Data provider for test_verify_hcaptcha_in_cf7_apps_form().
+	 *
+	 * @return array
+	 */
+	public function dp_test_verify_hcaptcha_in_cf7_apps_form(): array {
+		$permanent  = 'person@example.com';
+		$disposable = 'person@disposable.test';
+
+		return [
+			'allowed sender'         => [ [ 'form' ], false, $permanent, [] ],
+			'denylisted sender'      => [ [ 'form' ], true, $permanent, [ 'cf7apps-hcaptcha' => 'The hCaptcha is invalid.' ] ],
+			'disposable email'       => [ [ 'form' ], false, $disposable, [ 'cf7apps-hcaptcha' => 'Please use a permanent email address.' ] ],
+			'embed mode, other form' => [ [ 'embed' ], true, $disposable, [] ],
+			'no mode selected'       => [ [], true, $disposable, [] ],
+		];
+	}
+
+	/**
+	 * A form is fully verified by us unless the enabled CF7 Apps owns its hCaptcha tag.
+	 *
+	 * @param bool $enabled Whether CF7 Apps verifies its tag.
+	 * @param bool $has_tag Whether the form has the CF7 Apps tag.
+	 *
+	 * @dataProvider dp_test_verify_hcaptcha_when_cf7_apps_does_not_verify
+	 */
+	public function test_verify_hcaptcha_when_cf7_apps_does_not_verify( bool $enabled, bool $has_tag ): void {
+		$this->prepare_verify_request( 'some response', false );
+		$this->prepare_widget_id( 23 );
+		hcaptcha()->settings()->set( 'cf7_status', [ 'form' ] );
+
+		self::assertSame(
+			[ 'hcap-cf7' => 'The hCaptcha is invalid.' ],
+			$this->verify_with_cf7_apps( $enabled, $has_tag, 'person@example.com' )
+		);
+	}
+
+	/**
+	 * Data provider for test_verify_hcaptcha_when_cf7_apps_does_not_verify().
+	 *
+	 * @return array
+	 */
+	public function dp_test_verify_hcaptcha_when_cf7_apps_does_not_verify(): array {
+		return [
+			'app is disabled'               => [ false, true ],
+			'form without the CF7 Apps tag' => [ true, false ],
+		];
+	}
+
+	/**
+	 * Verify a submission while CF7 Apps is active.
+	 *
+	 * @param bool   $enabled Whether CF7 Apps verifies its tag.
+	 * @param bool   $has_tag Whether the form has the CF7 Apps tag.
+	 * @param string $email   Submitted email.
+	 *
+	 * @return array Errors by field name.
+	 */
+	private function verify_with_cf7_apps( bool $enabled, bool $has_tag, string $email ): array {
+		$template = '[email* your-email]';
+		$tags     = [
+			new WPCF7_FormTag(
+				[
+					'type'     => 'email*',
+					'basetype' => 'email',
+					'name'     => 'your-email',
+				]
+			),
+		];
+
+		if ( $has_tag ) {
+			$template .= '[' . CF7Apps::TAG . ' hcaptcha-1]';
+			$tags[]    = new WPCF7_FormTag(
+				[
+					'type'     => CF7Apps::TAG,
+					'basetype' => CF7Apps::TAG,
+					'name'     => 'hcaptcha-1',
+				]
+			);
+		}
+
+		$contact_form = Mockery::mock( WPCF7_ContactForm::class );
+		$contact_form->shouldReceive( 'id' )->andReturn( 23 );
+		$contact_form->shouldReceive( 'prop' )->with( 'form' )->andReturn( $template );
+		$contact_form->shouldReceive( 'scan_form_tags' )->andReturn( $tags );
+
+		$submission = Mockery::mock( WPCF7_Submission::class );
+		$submission->shouldReceive( 'get_contact_form' )->andReturn( $contact_form );
+		$submission->shouldReceive( 'get_posted_data' )->andReturn( [ 'your-email' => $email ] );
+		FunctionMocker::replace( 'WPCF7_Submission::get_instance', $submission );
+
+		$cf7_apps = Mockery::mock( CF7Apps::class );
+		$cf7_apps->shouldReceive( 'is_enabled' )->andReturn( $enabled );
+
+		$loaded_classes = $this->get_protected_property( hcaptcha(), 'loaded_classes' );
+		$this->set_protected_property( hcaptcha(), 'loaded_classes', [ CF7Apps::class => $cf7_apps ] + $loaded_classes );
+
+		try {
+			$result = ( new CF7() )->verify_hcaptcha( new WPCF7_Validation(), $tags );
+		} finally {
+			$this->set_protected_property( hcaptcha(), 'loaded_classes', $loaded_classes );
+		}
+
+		return wp_list_pluck( $result->get_invalid_fields(), 'reason' );
+	}
+
+	/**
 	 * Test verify_hcaptcha() when widget id is bad.
 	 *
 	 * @noinspection PhpVariableIsUsedOnlyInClosureInspection
@@ -1036,7 +1142,7 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 		$field_type   = 'hcaptcha';
 		$field->type  = $field_type;
 		$form_fields  = [];
-		$form_html    = 'some cf7 html [cf7-hcaptcha] more html';
+		$template     = 'some cf7 html [cf7-hcaptcha] more html';
 
 		$submission->shouldReceive( 'get_contact_form' )->andReturn( $contact_form );
 		$contact_form->shouldReceive( 'scan_form_tags' )->andReturnUsing(
@@ -1044,9 +1150,9 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 				return $form_fields;
 			}
 		);
-		$contact_form->shouldReceive( 'form_html' )->andReturnUsing(
-			static function () use ( &$form_html ) {
-				return $form_html;
+		$contact_form->shouldReceive( 'prop' )->with( 'form' )->andReturnUsing(
+			static function () use ( &$template ) {
+				return $template;
 			}
 		);
 
@@ -1058,7 +1164,7 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 		self::assertTrue( $subject->has_field( $submission, $field_type ) );
 
 		$form_fields = [ $field ];
-		$form_html   = 'some cf7 html';
+		$template    = 'some cf7 html';
 
 		// Field type is hcaptcha, no shortcode.
 		self::assertTrue( $subject->has_field( $submission, $field_type ) );
@@ -1067,6 +1173,19 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 
 		// Some field type.
 		self::assertFalse( $subject->has_field( $submission, $field_type ) );
+	}
+
+	/**
+	 * A standalone WPB popup includes no Contact Form 7 markup until opened.
+	 */
+	public function test_wpcf7_shortcode_popup(): void {
+		$subject               = new CF7();
+		$output                = '<button>Open</button>';
+		hcaptcha()->form_shown = false;
+		self::assertSame( $output, $subject->wpcf7_shortcode( $output, 'wpb-pcf-button', [ 'id' => 13 ], [] ) );
+		self::assertTrue( hcaptcha()->form_shown );
+		$subject->enqueue_scripts();
+		self::assertTrue( wp_script_is( CF7::HANDLE, 'registered' ) );
 	}
 
 	/**
@@ -1143,30 +1262,31 @@ CSS;
 	}
 
 	/**
-	 * Test add_form_id_to_cf7_hcap_shortcode().
+	 * CF7 generates a separate class option for each class entered in the builder.
+	 */
+	public function test_multiple_embed_classes(): void {
+		update_option( 'hcaptcha_settings', [ 'cf7_status' => [ 'embed' ] ] );
+		hcaptcha()->init_hooks();
+		new CF7();
+		$html = do_shortcode( '[cf7-hcaptcha widget id:my-widget class:badge class:spaced]' );
+
+		self::assertStringContainsString( 'id="my-widget"', $html );
+		self::assertStringContainsString( 'h-captcha badge spaced"', $html );
+	}
+
+	/**
+	 * Rendered values retain their own tags without adding attributes.
 	 *
 	 * @return void
 	 */
-	public function test_add_form_id_to_cf7_hcap_shortcode(): void {
-		$subject = Mockery::mock( CF7::class )->makePartial();
+	public function test_rendered_own_tags_are_not_rewritten(): void {
+		update_option( 'hcaptcha_settings', [ 'cf7_status' => [ 'embed' ] ] );
+		hcaptcha()->init_hooks();
+		$subject = new CF7();
+		$output  = '<form><input value="[[[cf7-hcaptcha]]] autofocus onfocus=alert(1) x">' .
+			'<textarea>[cf7-hcaptcha form_id=177 class:visitor]</textarea></form>';
 
-		$subject->shouldAllowMockingProtectedMethods();
-
-		// No hcap_cf7 shortcode.
-		$output = 'some output';
-
-		self::assertSame( $output, $subject->add_form_id_to_cf7_hcap_shortcode( $output, 177 ) );
-
-		// Shortcode has the same form_id.
-		$output = '[cf7-hcaptcha form_id="177"]';
-
-		self::assertSame( $output, $subject->add_form_id_to_cf7_hcap_shortcode( $output, 177 ) );
-
-		// Shortcode does not have form_id.
-		$output   = '[cf7-hcaptcha class:some-class]';
-		$expected = '[cf7-hcaptcha class:some-class form_id="177"]';
-
-		self::assertSame( $expected, $subject->add_form_id_to_cf7_hcap_shortcode( $output, 177 ) );
+		self::assertSame( $output, $subject->wpcf7_shortcode( $output, 'contact-form-7', [ 'id' => 177 ], [] ) );
 	}
 
 	/**

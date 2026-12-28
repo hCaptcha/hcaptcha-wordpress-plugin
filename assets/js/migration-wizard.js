@@ -6,22 +6,20 @@
 
 /**
  * @typedef  {Object}   HCaptchaMigrationWizardI18n
- * @property {string}   providerRecaptcha  - Display name for reCAPTCHA provider.
- * @property {string}   providerTurnstile  - Display name for Turnstile provider.
- * @property {string}   providerMtCaptcha  - Display name for MTCaptcha provider.
- * @property {string}   providerRsc        - Display name for Really Simple CAPTCHA provider.
- * @property {string}   providerProcaptcha - Display name for ProCaptcha provider.
- * @property {string}   confidenceHigh     - Display name for high confidence level.
- * @property {string}   confidenceMedium   - Display name for medium confidence level.
- * @property {string}   confidenceLow      - Display name for low confidence level.
- * @property {string[]} foundSurfaces      - Message templates [singular, plural] for found surfaces count.
- * @property {string[]} migratableCount    - Message templates [singular, plural] for migratable count.
- * @property {string}   alreadyEnabled     - Message for already enabled surfaces.
- * @property {string}   enabledFailed      - Message for failed surfaces.
- * @property {string}   scanError          - Generic scan error message.
- * @property {string}   applyError         - Generic apply error message.
- * @property {string}   noSurfacesSelected - Message when no surfaces are selected.
- * @property {string}   okBtnText          - Text for the OK button.
+ * @property {string} providerRecaptcha  - Display name for reCAPTCHA provider.
+ * @property {string} providerTurnstile  - Display name for Turnstile provider.
+ * @property {string} providerMtCaptcha  - Display name for MTCaptcha provider.
+ * @property {string} providerRsc        - Display name for Really Simple CAPTCHA provider.
+ * @property {string} providerProcaptcha - Display name for ProCaptcha provider.
+ * @property {string} confidenceHigh     - Display name for high confidence level.
+ * @property {string} confidenceMedium   - Display name for medium confidence level.
+ * @property {string} confidenceLow      - Display name for low confidence level.
+ * @property {string} alreadyEnabled     - Message for already enabled surfaces.
+ * @property {string} enabledFailed      - Message for failed surfaces.
+ * @property {string} scanError          - Generic scan error message.
+ * @property {string} applyError         - Generic apply error message.
+ * @property {string} noSurfacesSelected - Message when no surfaces are selected.
+ * @property {string} okBtnText          - Text for the OK button.
  */
 
 /**
@@ -52,6 +50,7 @@
  * @property {ScanResult[]} results         - Array of scan results.
  * @property {string[]}     already_enabled - Array of surface identifiers already enabled.
  * @property {number}       migratable      - Count of migratable surfaces.
+ * @property {boolean}      [has_keys]      - Current connection status for a fresh scan.
  */
 
 /**
@@ -66,6 +65,14 @@
 
 	const wizard = document.getElementById( 'hcaptcha-migration-wizard' );
 
+	if ( new URLSearchParams( window.location.search ).get( 'hcap_review_migration' ) === '1' ) {
+		try {
+			sessionStorage.removeItem( 'hcapOnbAutoSetup' );
+		} catch {
+			// Storage may be disabled.
+		}
+	}
+
 	if ( ! wizard ) {
 		return;
 	}
@@ -73,19 +80,6 @@
 	const config = HCaptchaMigrationWizardObject;
 	const i18n = config.i18n;
 	let scanData = null;
-
-	/**
-	 * Get the plural or singular form based on count.
-	 *
-	 * @param {string[]} forms Array with [singular, plural] forms.
-	 * @param {number}   count Count to determine the form.
-	 * @return {string} The appropriate form with %d replaced.
-	 */
-	const pluralize = ( forms, count ) => {
-		const template = count === 1 ? forms[ 0 ] : forms[ 1 ];
-
-		return template.replace( '%d', count.toString() );
-	};
 
 	/**
 	 * Show a specific wizard step and hide all others.
@@ -172,6 +166,53 @@
 	};
 
 	/**
+	 * Group detections that enable the same surface, keeping all provider names.
+	 *
+	 * @param {ScanResult[]} results Scan results.
+	 * @return {ScanResult[]} One row per migratable surface.
+	 */
+	const groupSurfaces = ( results ) => {
+		const groups = new Map();
+
+		results.forEach( ( result ) => {
+			if ( ! result.is_migratable ) {
+				return;
+			}
+
+			const group = groups.get( result.surface ) || [];
+			group.push( result );
+			groups.set( result.surface, group );
+		} );
+
+		return Array.from( groups.values(), ( group ) => {
+			const first = group.find( ( item ) => item.confidence !== 'low' ) || group[ 0 ];
+			const unique = ( values ) => [ ...new Set( values.filter( Boolean ) ) ].join( ', ' );
+
+			return {
+				...first,
+				provider: unique( group.map( ( item ) => getProviderName( item.provider ) ) ),
+				source_name: unique( group.map( ( item ) => item.source_name ) ),
+				notes: unique( group.map( ( item ) => item.notes ) ),
+			};
+		} );
+	};
+
+	/**
+	 * Reflect the current selection, excluding integrations already enabled.
+	 */
+	const syncSelectAll = () => {
+		if ( ! selectAll ) {
+			return;
+		}
+
+		const enabled = wizard.querySelectorAll( '.wizard-surface-cb:not(:disabled)' ).length;
+		const checked = wizard.querySelectorAll( '.wizard-surface-cb:checked:not(:disabled)' ).length;
+		selectAll.disabled = ! enabled;
+		selectAll.checked = enabled > 0 && checked === enabled;
+		selectAll.indeterminate = checked > 0 && checked < enabled;
+	};
+
+	/**
 	 * Build results UI from scan data.
 	 *
 	 * @param {ScanData} data Scan data from server.
@@ -179,11 +220,20 @@
 	const buildResultsUI = ( data ) => {
 		const noResults = document.getElementById( 'wizard-no-results' );
 		const hasResults = document.getElementById( 'wizard-has-results' );
+		const supportedSection = document.getElementById( 'wizard-supported-section' );
+		const unsupportedSection = document.getElementById( 'wizard-unsupported-section' );
+		const supportedBody = supportedSection.querySelector( 'tbody' );
+		const unsupportedBody = unsupportedSection.querySelector( 'tbody' );
+
+		// Hidden rows from the previous scan can still be selected for migration.
+		supportedBody.replaceChildren();
+		unsupportedBody.replaceChildren();
 
 		const results = data.results || [];
 		const alreadyEnabled = data.already_enabled || [];
 
 		if ( results.length === 0 ) {
+			syncSelectAll();
 			noResults.style.display = '';
 			hasResults.style.display = 'none';
 			showIncompleteWarning( noResults, data.incomplete );
@@ -202,15 +252,25 @@
 		noResults.style.display = 'none';
 		hasResults.style.display = '';
 
-		const supportedSection = document.getElementById( 'wizard-supported-section' );
-		const unsupportedSection = document.getElementById( 'wizard-unsupported-section' );
 		const keysWarning = document.getElementById( 'wizard-keys-warning' );
 		const applySection = document.getElementById( 'wizard-apply-section' );
 		const summaryMessage = document.getElementById( 'wizard-summary-message' );
 
 		// Summary message.
-		const totalMsg = pluralize( i18n.foundSurfaces, results.length );
-		const migratableMsg = pluralize( i18n.migratableCount, data.migratable );
+		const supported = groupSurfaces( results );
+		const unsupported = results.filter( ( r ) => ! r.is_migratable );
+		const total = supported.length + unsupported.length;
+		const totalMsg = wp.i18n.sprintf(
+			/* translators: %d: number of detected surfaces. */
+			wp.i18n._n( 'We found existing CAPTCHA protection on %d surface.', 'We found existing CAPTCHA protection on %d surfaces.', total, 'hcaptcha-for-forms-and-more' ),
+			total,
+		);
+		const available = supported.filter( ( result ) => ! alreadyEnabled.includes( result.surface ) ).length;
+		const migratableMsg = wp.i18n.sprintf(
+			/* translators: %d: number of migratable surfaces. */
+			wp.i18n._n( '%d surface can be migrated to hCaptcha.', '%d surfaces can be migrated to hCaptcha.', available, 'hcaptcha-for-forms-and-more' ),
+			available,
+		);
 
 		summaryMessage.innerHTML =
 			'<p><strong>' + escapeHtml( totalMsg ) + '</strong></p>' +
@@ -219,13 +279,8 @@
 		showIncompleteWarning( summaryMessage, data.incomplete );
 
 		// Supported results.
-		const supported = results.filter( ( r ) => r.is_migratable );
-		const unsupported = results.filter( ( r ) => ! r.is_migratable );
-
 		if ( supported.length > 0 ) {
 			supportedSection.style.display = '';
-			const tbody = supportedSection.querySelector( 'tbody' );
-			tbody.innerHTML = '';
 
 			supported.forEach( ( result, index ) => {
 				const isAlready = alreadyEnabled.indexOf( result.surface ) !== -1;
@@ -245,6 +300,8 @@
 				tr.innerHTML =
 					'<td class="check-column">' +
 					'<input type="checkbox" class="wizard-surface-cb" ' +
+					'id="wizard-surface-' + index + '" ' +
+					'aria-labelledby="wizard-label-' + index + ' wizard-provider-' + index + '" ' +
 					'data-index="' + index + '" ' +
 					'data-surface="' + escapeHtml( result.surface ) + '" ' +
 					'data-option-key="' + escapeHtml( result.hcaptcha_option_key ) + '" ' +
@@ -252,14 +309,14 @@
 					( isChecked ? 'checked' : '' ) +
 					( isAlready ? ' disabled' : '' ) +
 					'></td>' +
-					'<td>' + escapeHtml( result.surface_label ) + '</td>' +
-					'<td>' + escapeHtml( getProviderName( result.provider ) ) + '</td>' +
+					'<td><label id="wizard-label-' + index + '" for="wizard-surface-' + index + '">' + escapeHtml( result.surface_label ) + '</label></td>' +
+					'<td id="wizard-provider-' + index + '">' + escapeHtml( result.provider ) + '</td>' +
 					'<td>' + escapeHtml( result.source_name ) + '</td>' +
 					'<td><span class="confidence-badge ' + escapeHtml( getConfidenceClass( result.confidence ) ) + '">' +
 					escapeHtml( getConfidenceName( result.confidence ) ) + '</span></td>' +
 					'<td>' + notes.join( '<br>' ) + '</td>';
 
-				tbody.appendChild( tr );
+				supportedBody.appendChild( tr );
 			} );
 		} else {
 			supportedSection.style.display = 'none';
@@ -268,8 +325,6 @@
 		// Unsupported results.
 		if ( unsupported.length > 0 ) {
 			unsupportedSection.style.display = '';
-			const tbody = unsupportedSection.querySelector( 'tbody' );
-			tbody.innerHTML = '';
 
 			unsupported.forEach( ( result ) => {
 				const tr = document.createElement( 'tr' );
@@ -279,24 +334,21 @@
 					'<td>' + escapeHtml( result.source_name ) + '</td>' +
 					'<td>' + escapeHtml( result.notes ) + '</td>';
 
-				tbody.appendChild( tr );
+				unsupportedBody.appendChild( tr );
 			} );
 		} else {
 			unsupportedSection.style.display = 'none';
 		}
 
 		// Keys check.
-		const hasKeys = wizard.dataset.hasKeys === '1';
+		const hasKeys = data.has_keys ?? ( wizard.dataset.hasKeys === '1' );
 		const hasEnabledCb = wizard.querySelectorAll( '.wizard-surface-cb:not(:disabled)' ).length > 0;
 
 		keysWarning.style.display = hasKeys ? 'none' : '';
 		applySection.style.display = '';
 
 		// Disable select-all and apply button when no enabled checkboxes exist.
-		if ( selectAll ) {
-			selectAll.disabled = ! hasEnabledCb;
-			selectAll.checked = hasEnabledCb && selectAll.checked;
-		}
+		syncSelectAll();
 
 		if ( applyBtn ) {
 			applyBtn.disabled = ! hasEnabledCb;
@@ -422,13 +474,15 @@
 		} )
 			.then( ( response ) => response.json() )
 			.then( ( response ) => {
-				if ( response.success ) {
+				const failed = response.data?.failed;
+				const noneApplied = failed?.length && ! response.data?.enabled?.length;
+				if ( response.success && ! noneApplied ) {
 					buildCompleteSummary( response.data );
 					showStep( 'complete' );
 				} else {
 					showStep( 'results' );
 					kaggDialog.confirm( {
-						title: response.data?.message || i18n.applyError,
+						title: noneApplied ? i18n.applyError : response.data?.message || i18n.applyError,
 						content: '',
 						type: 'info',
 						buttons: {
@@ -495,12 +549,33 @@
 	const selectAll = document.getElementById( 'wizard-select-all' );
 
 	if ( selectAll ) {
+		let invert = false;
+
+		selectAll.addEventListener( 'click', ( event ) => {
+			invert = event.shiftKey;
+		} );
+
 		selectAll.addEventListener( 'change', () => {
+			// WordPress common.js already inverted the rows on Shift-click.
+			if ( invert ) {
+				invert = false;
+				syncSelectAll();
+
+				return;
+			}
+
 			const checkboxes = wizard.querySelectorAll( '.wizard-surface-cb:not(:disabled)' );
 
 			checkboxes.forEach( ( cb ) => {
 				cb.checked = selectAll.checked;
 			} );
+			syncSelectAll();
+		} );
+
+		wizard.addEventListener( 'change', ( event ) => {
+			if ( event.target.matches( '.wizard-surface-cb' ) ) {
+				syncSelectAll();
+			}
 		} );
 	}
 

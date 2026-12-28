@@ -123,6 +123,8 @@ class SendinblueTest extends HCaptchaPluginWPTestCase {
 	 * @return void
 	 */
 	public function test_add_hcaptcha(): void {
+		$this->open_page_with_references();
+
 		$subject = new Sendinblue();
 		$output  = '<form><div id="sib_captcha" class="g-recaptcha"></div><button class="sib" type="submit">Send</button></form>';
 
@@ -130,8 +132,37 @@ class SendinblueTest extends HCaptchaPluginWPTestCase {
 
 		self::assertStringContainsString( 'h-captcha', $result );
 		self::assertStringContainsString( 'hcaptcha_sendinblue_nonce', $result );
+		self::assertStringContainsString( wp_referer_field( false ), $result );
 		self::assertStringContainsString( '<button class="sib" type="submit">Send</button>', $result );
 		self::assertStringNotContainsString( 'sib_captcha', $result );
+	}
+
+	/** Buttons default to submit only inside the rendered subscription form. */
+	public function test_implicit_submit(): void {
+		$before = '<button>Outside</button><form><button type="button">Preview</button>';
+		$submit = '<button class="sib-default-btn">Abonnieren</button>';
+		$output = $before . $submit . '<input type="submit"></form>';
+		$result = ( new Sendinblue() )->add_hcaptcha( $output, 'sibwp_form', [ 'id' => 5 ], [] );
+
+		self::assertStringStartsWith( $before, $result );
+		self::assertSame( 1, substr_count( $result, 'name="hcaptcha-widget-id"' ) );
+		self::assertLessThan( strpos( $result, $submit ), strpos( $result, 'name="hcaptcha-widget-id"' ) );
+	}
+
+	/** Elementor's WordPress widget bypasses the native widget filter. */
+	public function test_elementor_widget(): void {
+		$widget = new class() {
+			/** Return Elementor's WordPress widget identifier. */
+			public function get_name(): string {
+				return 'wp-widget-sib_subscribe_form';
+			}
+		};
+		$html   = '<form><input name="sib_form_id" value="4"><input type="submit"></form>';
+		$form   = new Sendinblue();
+		$result = $form->protect_elementor_widget( $html, $widget );
+
+		self::assertStringContainsString( 'hcaptcha_sendinblue_nonce', $result );
+		self::assertSame( $result, $form->protect_elementor_widget( $result, $widget ) );
 	}
 
 	/**

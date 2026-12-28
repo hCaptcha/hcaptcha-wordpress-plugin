@@ -51,6 +51,15 @@
 		<exclude name="Generic.Functions.CallTimePassByReference"/>
 	</rule>
 
+	<!-- BuddyPress registers its moderation capability for site administrators. -->
+	<rule ref="WordPress.WP.Capabilities">
+		<properties>
+			<property name="custom_capabilities" type="array">
+				<element value="bp_moderate"/>
+			</property>
+		</properties>
+	</rule>
+
 	<!-- Complexity rules -->
 	<rule ref="Generic.Metrics.CyclomaticComplexity">
 	</rule>

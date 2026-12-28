@@ -1,3 +1,12 @@
+= 5.7.0 =
+* Clear the page cache and CDN cache after the update. Pages cached before it load the old hCaptcha scripts, so file uploads and some forms on them can be rejected.
+* Added support for express checkout with WooCommerce Stripe Gateway. This fixes the “Bad hCaptcha signature!” error for guests using Apple Pay, Google Pay, or Link.
+* Improved form and checkout handling across 30 integrations, preserved site-specific settings during imports, and fixed uninstall cleanup on multisite networks with more than 100 sites.
+* Fixed GitHub links for long reports. The Help dialog now copies the full report when you continue to GitHub or WordPress.org.
+* Fixed an intermittent issue where Jetpack forms could lose fields or fail to submit while WordPress initialized the form.
+* Fixed password resets for accounts with a disposable email address when the site does not accept such addresses.
+* Fixed comments and product reviews being rejected on Divi and Extra sites where hCaptcha protects only one of the WordPress and Divi comment forms.
+
 = 5.6.0 =
 * Raised the minimum required WordPress version to 6.1.
 * Added Elementor Pro Atomic Form support with a manually placed hCaptcha element.

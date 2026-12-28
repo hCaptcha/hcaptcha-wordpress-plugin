@@ -63,9 +63,18 @@ class ClassifiedListingDetector extends AbstractDetector {
 			return [];
 		}
 
-		$results = [];
+		$single   = get_option( 'rtcl_single_listing_settings', [] );
+		$switches = [
+			'contact'      => 'has_contact_form',
+			'report_abuse' => 'has_report_abuse',
+		];
+		$results  = [];
 
 		foreach ( self::SURFACE_MAP as $form => $surface ) {
+			if ( isset( $switches[ $form ] ) && 'yes' !== ( $single[ $switches[ $form ] ] ?? null ) ) {
+				continue;
+			}
+
 			if ( in_array( $form, $options['recaptcha_forms'], true ) ) {
 				$results[] = $this->build_result( 'recaptcha', $surface, DetectionResult::CONFIDENCE_HIGH );
 			}

@@ -12,6 +12,10 @@ jQuery( document ).ready( function( $ ) {
 	const settingSelector = '.qfb-setting';
 	const $hcaptchaHeading = $( '.qfb-icon.qfb-icon-hand-paper-o' ).closest( '.qfb-settings-heading' );
 
+	if ( ! $hcaptchaHeading.length ) {
+		return;
+	}
+
 	const html = $hcaptchaHeading.html();
 	const text = $hcaptchaHeading.text();
 
@@ -26,7 +30,7 @@ jQuery( document ).ready( function( $ ) {
 	const blockHCaptchaSettings = () => {
 		if ( $provider.val() === 'hcaptcha' ) {
 			$size.hide();
-			$theme.hide();
+			$theme.prop( 'hidden', true );
 			$lang.hide();
 
 			// Remove label and description which can be here from the previous opening of the captcha field settings panel.
@@ -36,18 +40,22 @@ jQuery( document ).ready( function( $ ) {
 			$( descriptionHtml ).insertAfter( $provider );
 			$( labelHtml ).insertAfter( $provider );
 		} else {
-			$size.show();
-			$theme.show();
-			$lang.show();
+			// Quform controls size and language for each provider and reCAPTCHA version.
+			$theme.prop( 'hidden', false );
 
 			$( '.' + noticeLabelClass ).remove();
 			$( '.' + noticeDescriptionClass ).remove();
 		}
 	};
 
-	const providerId = 'qfb_recaptcha_provider';
-	const $provider = $( '#' + providerId );
+	const $provider = $( '#qfb_recaptcha_provider' );
 	const settingSelector = '.qfb-setting';
+	const setting = $provider.closest( settingSelector )[ 0 ];
+
+	if ( ! window.location.href.includes( 'page=quform.forms' ) || ! setting ) {
+		return;
+	}
+
 	const $size = $( '#qfb_recaptcha_size' ).closest( settingSelector );
 	const $theme = $( '#qfb_recaptcha_theme' ).closest( settingSelector );
 	const $lang = $( '#qfb_hcaptcha_lang' ).closest( settingSelector );
@@ -58,15 +66,11 @@ jQuery( document ).ready( function( $ ) {
 	const descriptionHtml = '<div class="qfb-setting-inner ' + noticeDescriptionClass + '">' +
 		HCaptchaQuformObject.noticeDescription + '</div>';
 
-	if ( ! window.location.href.includes( 'page=quform.forms' ) ) {
-		return;
-	}
-
 	// We need observer for the first opening of the captcha field settings panel.
 	const observer = new MutationObserver( blockHCaptchaSettings );
 
 	observer.observe(
-		document.getElementById( providerId ).closest( settingSelector ),
+		setting,
 		{
 			attributes: true,
 		},

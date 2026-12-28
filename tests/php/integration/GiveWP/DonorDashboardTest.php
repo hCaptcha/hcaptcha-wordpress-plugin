@@ -8,12 +8,56 @@
 namespace HCaptcha\Tests\Integration\GiveWP;
 
 use HCaptcha\GiveWP\DonorDashboard;
-use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
+use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use WP_REST_Request;
 use WP_REST_Response;
 
 /** Test donor dashboard email access protection. */
-class DonorDashboardTest extends HCaptchaWPTestCase {
+class DonorDashboardTest extends HCaptchaPluginWPTestCase {
+
+	/**
+	 * GiveWP provides the email access settings API.
+	 *
+	 * @var string
+	 */
+	protected static $plugin = 'give/give.php';
+
+	/** No widget or scripts are needed when the dashboard has no email form. */
+	public function test_disabled_email_access(): void {
+		new DonorDashboard();
+		add_filter( 'give_get_option_email_access', '__return_false' );
+
+		$_GET['give-embed']    = 'donor-dashboard';
+		hcaptcha()->form_shown = false;
+		ob_start();
+		do_action( 'give_embed_head' );
+		$dashboard = ob_get_clean();
+
+		self::assertStringNotContainsString( 'hcaptcha-api-delayed', $dashboard );
+		self::assertFalse( hcaptcha()->form_shown );
+		self::assertFalse( wp_script_is( 'hcaptcha-give-wp-donor-dashboard' ) );
+	}
+
+	/** Reserve widget space only in the donor dashboard iframe. */
+	public function test_dashboard_embed_styles(): void {
+		new DonorDashboard();
+		add_filter( 'give_get_option_email_access', '__return_true' );
+
+		$_GET['give-embed'] = 'donation-form';
+		ob_start();
+		do_action( 'give_embed_head' );
+		$other = ob_get_clean();
+
+		$_GET['give-embed'] = 'donor-dashboard';
+		ob_start();
+		do_action( 'give_embed_head' );
+		$dashboard = ob_get_clean();
+
+		self::assertStringNotContainsString( 'hcaptcha-api-delayed', $other );
+		self::assertStringContainsString( 'hcaptcha-api-delayed', $dashboard );
+		self::assertStringContainsString( '.h-captcha[data-size="normal"]', $dashboard );
+	}
+
 	/** The verifier must only intercept the email access route. */
 	public function test_unrelated_route_is_untouched(): void {
 		$subject = new DonorDashboard();

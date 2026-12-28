@@ -168,8 +168,8 @@ HTML;
 			],
 		];
 
-		// Do not replace reCaptcha.
-		self::assertSame( $content, $subject->render_block( $content, $block, $instance ) );
+		// Stale markup alone cannot delegate verification.
+		self::assertStringContainsString( 'hcaptcha_spectra_form_nonce', $subject->render_block( $content, $block, $instance ) );
 
 		$args     = [
 			'action' => 'hcaptcha_spectra_form',
@@ -185,6 +185,8 @@ HTML;
 		$expected = str_replace( $placeholder, $hcaptcha, $template );
 
 		self::assertSame( $expected, $subject->render_block( $content, $block, $instance ) );
+		$subject->render_block( 'uagb-forms-recaptcha', $block, $instance );
+		self::assertTrue( $subject->print_hcaptcha_scripts( false ) );
 
 		add_filter( 'hcap_delay_api_event', '__return_true' );
 
@@ -607,11 +609,8 @@ CSS;
 	public function test_print_hcaptcha_scripts(): void {
 		$subject = new Form();
 
-		self::assertTrue( $subject->print_hcaptcha_scripts( false ) );
-
-		$this->set_protected_property( $subject, 'has_recaptcha_field', true );
-
 		self::assertFalse( $subject->print_hcaptcha_scripts( false ) );
+		self::assertTrue( $subject->print_hcaptcha_scripts( true ) );
 	}
 
 	/**
@@ -719,7 +718,38 @@ HTML;
 		$post_id          = wp_insert_post( [ 'post_content' => $post_content ] );
 		$_POST['post_id'] = $post_id;
 
-		self::assertTrue( $subject->has_recaptcha() );
+		self::assertFalse( $subject->has_recaptcha() );
+		wp_publish_post( $post_id );
+		self::assertFalse( $subject->has_recaptcha() );
+
+		foreach ( [ 'v2', 'v3' ] as $type ) {
+			$attrs = [
+				'block_id'        => $block_id,
+				'reCaptchaEnable' => true,
+				'reCaptchaType'   => $type,
+			];
+			$block = [
+				'blockName' => 'uagb/forms',
+				'attrs'     => $attrs,
+			];
+			$html  = '<div class="uagb-forms-main-submit-button-wrap"></div>';
+			$data  = str_replace( $recaptcha_placeholder, '"reCaptchaEnable":true,"reCaptchaType":"' . $type . '",', $template );
+			wp_update_post(
+				[
+					'ID'           => $post_id,
+					'post_content' => $data,
+				]
+			);
+			$instance = new WP_Block( $block );
+
+			self::assertFalse( $subject->has_recaptcha() );
+			self::assertStringContainsString( 'hcaptcha_spectra_form_nonce', $subject->render_block( $html, $block, $instance ) );
+			update_option( 'uag_recaptcha_site_key_' . $type, 'site' );
+			self::assertFalse( $subject->has_recaptcha() );
+			update_option( 'uag_recaptcha_secret_key_' . $type, 'secret' );
+			self::assertTrue( $subject->has_recaptcha() );
+			self::assertSame( $html, $subject->render_block( $html, $block, $instance ) );
+		}
 	}
 
 	/**
@@ -1161,5 +1191,25 @@ HTML;
 		$method  = $this->set_method_accessibility( $subject, 'get_astra_post_ids' );
 		self::assertSame( [ 42 ], $method->invoke( $subject ) );
 		self::assertSame( [], $method->invoke( $subject ) );
+	}
+
+	/** Use the native numeric selector. */
+	public function test_native_post_selector(): void {
+		$subject          = new Form();
+		$_POST['post_id'] = '123%204';
+
+		self::assertSame( 123, $this->set_method_accessibility( $subject, 'get_post_id' )->invoke( $subject ) );
+	}
+
+	/** The fixed Reply-To is consumed even without a configured email field. */
+	public function test_native_reply_to(): void {
+		$subject           = new Form();
+		$_POST['post_id']  = $this->factory()->post->create(
+			[ 'post_content' => '<!-- wp:uagb/forms {"block_id":"ordinary"} --><form></form><!-- /wp:uagb/forms -->' ]
+		);
+		$_POST['block_id'] = 'ordinary';
+		$entry             = $this->set_method_accessibility( $subject, 'get_entry' )->invoke( $subject, [], [ 'Email' => 'reader@example.org' ] );
+
+		self::assertSame( [ 'reader@example.org' ], $entry['email_addresses'] );
 	}
 }

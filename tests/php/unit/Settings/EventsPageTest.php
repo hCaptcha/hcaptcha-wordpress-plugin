@@ -128,6 +128,7 @@ class EventsPageTest extends HCaptchaTestCase {
 		WP_Mock::userFunction( 'get_option' )->with( 'time_format' )->andReturn( 'some time format' );
 		WP_Mock::userFunction( 'get_plugins' )->with()->andReturn( [] );
 		WP_Mock::userFunction( 'get_plugin_page_hook' )->with( $option_page, $parent_slug )->andReturn( $page_hook );
+		WP_Mock::userFunction( 'is_network_admin' )->with()->times( $times )->andReturn( false );
 
 		WP_Mock::userFunction( 'set_screen_options' )->with()->times( $times );
 
@@ -166,7 +167,6 @@ class EventsPageTest extends HCaptchaTestCase {
 		$language_code  = 'en';
 		$times          = $allowed ? 1 : 0;
 		$nonce          = 'some nonce';
-		$transient      = 'some message';
 
 		$subject = Mockery::mock( EventsPage::class )->makePartial();
 		$subject->shouldAllowMockingProtectedMethods();
@@ -175,7 +175,6 @@ class EventsPageTest extends HCaptchaTestCase {
 		$this->set_protected_property( $subject, 'succeed', $succeed );
 		$this->set_protected_property( $subject, 'failed', $failed );
 		$this->set_protected_property( $subject, 'unit', $unit );
-		$subject->shouldReceive( 'get_clean_transient' )->andReturn( $transient );
 
 		FunctionMocker::replace(
 			'constant',
@@ -255,7 +254,7 @@ class EventsPageTest extends HCaptchaTestCase {
 			->with(
 				ListPageBase::HANDLE,
 				$plugin_url . "/assets/js/settings-list-page-base$min_suffix.js",
-				[ ListPageBase::FLATPICKR_HANDLE ],
+				[ 'jquery', ListPageBase::FLATPICKR_HANDLE ],
 				$plugin_version,
 				true
 			)
@@ -266,11 +265,13 @@ class EventsPageTest extends HCaptchaTestCase {
 				ListPageBase::HANDLE,
 				ListPageBase::OBJECT,
 				[
-					'noAction'  => 'Please select a bulk action.',
-					'noItems'   => 'Please select at least one item to perform this action on.',
-					'DoingBulk' => 'Doing bulk action...',
-					'delimiter' => ListPageBase::TIMESPAN_DELIMITER,
-					'locale'    => $language_code,
+					'noAction'   => 'Please select a bulk action.',
+					'noItems'    => 'Please select at least one item to perform this action on.',
+					'DoingBulk'  => 'Doing bulk action...',
+					'bulkError'  => 'The bulk action result is unknown. Refresh the page to check the selected items.',
+					'delimiter'  => ListPageBase::TIMESPAN_DELIMITER,
+					'locale'     => $language_code,
+					'columnPage' => '',
 				]
 			)
 			->times( $times );
@@ -279,7 +280,7 @@ class EventsPageTest extends HCaptchaTestCase {
 			->with(
 				EventsPage::HANDLE,
 				$plugin_url . "/assets/js/events$min_suffix.js",
-				[ 'chart', 'chart-adapter-date-fns' ],
+				[ 'chart', 'chart-adapter-date-fns', ListPageBase::HANDLE ],
 				$plugin_version,
 				true
 			)
@@ -293,7 +294,6 @@ class EventsPageTest extends HCaptchaTestCase {
 					'ajaxUrl'      => 'admin-ajax.php',
 					'bulkAction'   => EventsPage::BULK_ACTION,
 					'bulkNonce'    => $nonce,
-					'bulkMessage'  => $transient,
 					'succeed'      => $succeed,
 					'failed'       => $failed,
 					'succeedLabel' => __( 'Succeed', 'hcaptcha-for-forms-and-more' ),
@@ -399,6 +399,8 @@ class EventsPageTest extends HCaptchaTestCase {
 		$subject = Mockery::mock( EventsPage::class )->makePartial();
 		$subject->shouldAllowMockingProtectedMethods();
 		$settings = Mockery::mock( Settings::class );
+		$settings->shouldReceive( 'is_pro' )->andReturn( false );
+		$settings->shouldReceive( 'is_on' )->with( 'statistics' )->andReturn( false );
 		$settings->shouldReceive( 'tab_url' )->with( Advanced::class )
 			->andReturn( 'options-general.php?page=hcaptcha&tab=advanced' );
 		$main = Mockery::mock( Main::class );
@@ -423,7 +425,7 @@ class EventsPageTest extends HCaptchaTestCase {
 	 * @throws ReflectionException ReflectionException.
 	 */
 	public function test_prepare_chart_data( array $items, array $expected ): void {
-		$gmt_offset = 3.0;
+		$timezone = new \DateTimeZone( $expected['timezone'] ?? '+03:00' );
 
 		$list_table = Mockery::mock( EventsTable::class )->makePartial();
 		$list_table->shouldAllowMockingProtectedMethods();
@@ -465,11 +467,9 @@ class EventsPageTest extends HCaptchaTestCase {
 			}
 		);
 
-		WP_Mock::userFunction( 'get_option' )->with( 'gmt_offset' )->andReturn( $gmt_offset );
 		WP_Mock::userFunction( 'wp_date' )->andReturnUsing(
-			function ( $format, $timestamp ) use ( $gmt_offset ) {
-				// phpcs:ignore WordPress.DateTime.RestrictedFunctions.date_date
-				return date( $format, $timestamp + $gmt_offset * 3600 );
+			static function ( $format, $timestamp ) use ( $timezone ) {
+				return ( new \DateTimeImmutable( '@' . $timestamp ) )->setTimezone( $timezone )->format( $format );
 			}
 		);
 
@@ -704,6 +704,90 @@ class EventsPageTest extends HCaptchaTestCase {
 						'2024-04-13 11:17' => 1,
 					],
 					'unit'    => 'minute',
+				],
+			],
+			'one minute'            => [
+				'items'    => [
+					(object) [
+						'error_codes' => '[]',
+						'date_gmt'    => '2026-01-21 00:00:00',
+					],
+					(object) [
+						'error_codes' => '[]',
+						'date_gmt'    => '2026-01-21 00:00:55',
+					],
+					(object) [
+						'error_codes' => '[]',
+						'date_gmt'    => '2026-01-21 00:01:00',
+					],
+				],
+				'expected' => [
+					'timezone' => 'UTC',
+					'succeed'  => [
+						'2026-01-21 00:00:00' => 1,
+						'2026-01-21 00:00:55' => 1,
+						'2026-01-21 00:01:00' => 1,
+					],
+					'failed'   => [
+						'2026-01-21 00:00:00' => 0,
+						'2026-01-21 00:00:55' => 0,
+						'2026-01-21 00:01:00' => 0,
+					],
+					'unit'     => 'second',
+				],
+			],
+			'one day'               => [
+				'items'    => [
+					(object) [
+						'error_codes' => '[]',
+						'date_gmt'    => '2026-01-21 00:00:00',
+					],
+					(object) [
+						'error_codes' => '[]',
+						'date_gmt'    => '2026-01-21 23:00:00',
+					],
+					(object) [
+						'error_codes' => '[]',
+						'date_gmt'    => '2026-01-22 00:00:00',
+					],
+				],
+				'expected' => [
+					'timezone' => 'UTC',
+					'succeed'  => [
+						'2026-01-21 00:00' => 1,
+						'2026-01-21 23:00' => 1,
+						'2026-01-22 00:00' => 1,
+					],
+					'failed'   => [
+						'2026-01-21 00:00' => 0,
+						'2026-01-21 23:00' => 0,
+						'2026-01-22 00:00' => 0,
+					],
+					'unit'     => 'hour',
+				],
+			],
+			'repeated local hour'   => [
+				'items'    => [
+					(object) [
+						'error_codes' => '[]',
+						'date_gmt'    => '2026-10-25 00:30:00',
+					],
+					(object) [
+						'error_codes' => '[]',
+						'date_gmt'    => '2026-10-25 01:30:00',
+					],
+				],
+				'expected' => [
+					'timezone' => 'Europe/Riga',
+					'succeed'  => [
+						'2026-10-25T03:30+03:00' => 1,
+						'2026-10-25T03:30+02:00' => 1,
+					],
+					'failed'   => [
+						'2026-10-25T03:30+03:00' => 0,
+						'2026-10-25T03:30+02:00' => 0,
+					],
+					'unit'     => 'minute',
 				],
 			],
 			'items within a minute' => [
@@ -1035,5 +1119,22 @@ class EventsPageTest extends HCaptchaTestCase {
 		);
 		self::assertStringContainsString( '<span class="hcaptcha-hide">WordPress</span>', $actual );
 		self::assertSame( 1, substr_count( $actual, 'unexpected-array' ) );
+		self::assertStringNotContainsString( 'tabindex=', $actual );
+	}
+
+	/** Keyboard focus is reserved for sources with hidden text. */
+	public function test_truncated_source_is_focusable(): void {
+		new WP_List_Table();
+
+		$subject = Mockery::mock( EventsTable::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+
+		WP_Mock::passthruFunction( 'esc_attr' );
+		WP_Mock::passthruFunction( 'esc_html' );
+
+		$html = $subject->column_name( (object) [ 'source' => '["WooCommerce PayPal Payments"]' ] );
+
+		self::assertStringContainsString( 'tabindex="0"', $html );
+		self::assertStringContainsString( '<span class="hcaptcha-hide">WooCommerce PayPal Payments</span>', $html );
 	}
 }

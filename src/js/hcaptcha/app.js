@@ -9,12 +9,14 @@
 import HCaptcha from './hcaptcha';
 import HCaptchaCustomElement from './hcaptcha-custom-element';
 import FormInteraction from './form-interaction';
+import { deferBinding } from './interactivity';
 import ReadyGate from './ready-gate';
 
 if ( ! window.hCaptcha ) {
 	const hCaptcha = new HCaptcha();
 	const readyGate = new ReadyGate();
 	const cf7AppsWidgetIds = new WeakMap();
+	const pendingBindings = new WeakSet();
 
 	window.hCaptcha = hCaptcha;
 
@@ -25,7 +27,21 @@ if ( ! window.hCaptcha ) {
 	};
 
 	window.hCaptchaBindEvents = ( el ) => {
+		// Moving a custom element before the DOM or API is ready reconnects it.
+		if ( el instanceof HTMLElement ) {
+			if ( pendingBindings.has( el ) ) {
+				return;
+			}
+			pendingBindings.add( el );
+		}
+
 		readyGate.runWhenReady( () => {
+			pendingBindings.delete( el );
+
+			if ( deferBinding( el ) ) {
+				return;
+			}
+
 			document.dispatchEvent( new CustomEvent( 'hCaptchaBeforeBindEvents' ) );
 
 			if ( el instanceof HTMLElement && el.hasAttribute( 'data-hcap-cf7apps' ) ) {

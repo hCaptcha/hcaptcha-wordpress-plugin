@@ -38,6 +38,26 @@ class WaitlistTest extends HCaptchaPluginWPTestCase {
 	];
 
 	/**
+	 * Skip installation side effects when loading WooCommerce.
+	 *
+	 * @var string[]
+	 */
+	protected static array $plugin_silent_activation = [ 'woocommerce/woocommerce.php' ];
+
+	/**
+	 * Avoid running WooCommerce's installer in a partially bootstrapped theme.
+	 */
+	protected function before_load_test_plugins(): void {
+		// In this fixture the theme is loaded before WooCommerce.
+		if ( ! blocksy_manager()->woocommerce ) {
+			add_action( 'woocommerce_loaded', [ blocksy_manager(), 'boot_woocommerce_integration' ] );
+		}
+
+		$plugin = get_plugin_data( WP_PLUGIN_DIR . '/woocommerce/woocommerce.php', false, false );
+		update_option( 'woocommerce_version', $plugin['Version'] );
+	}
+
+	/**
 	 * Blocksy theme stylesheet.
 	 *
 	 * @var string
@@ -97,12 +117,8 @@ class WaitlistTest extends HCaptchaPluginWPTestCase {
 		$subject = new Waitlist();
 
 		self::assertSame(
-			0,
-			has_action( 'blocksy:woocommerce:product:custom:layer', [ $subject, 'before_layer' ] )
-		);
-		self::assertSame(
-			20,
-			has_action( 'blocksy:woocommerce:product:custom:layer', [ $subject, 'after_layer' ] )
+			10,
+			has_action( 'blocksy:ext:woocommerce-extra:waitlist:subscribe:fields', [ $subject, 'render_field' ] )
 		);
 		self::assertSame(
 			10,
@@ -114,62 +130,109 @@ class WaitlistTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
-	 * Test before_layer() with the wrong layer.
+	 * Another plugin can lose the value of the script filter.
 	 *
 	 * @return void
 	 */
-	public function test_before_layer_wrong_layer(): void {
+	public function test_needs_scripts(): void {
 		$subject = new Waitlist();
 
-		$level = ob_get_level();
-
-		$subject->before_layer( [ 'id' => 'some_other' ] );
-
-		// ob_start() should not have been called, so ob_get_level should be the same.
-		self::assertSame( $level, ob_get_level() );
+		self::assertFalse( $subject->needs_scripts( null ) );
+		self::assertTrue( $subject->needs_scripts( true ) );
 	}
 
 	/**
-	 * Test before_layer() and after_layer().
-	 *
-	 * @return void
+	 * A product in stock has no subscription form and must not schedule the SDK.
 	 */
-	public function test_before_and_after_layer(): void {
-		$layer = [
-			'id'   => 'product_waitlist',
-			'__id' => 'waitlist_123',
-		];
-
-		$subject = new Waitlist();
-
-		// Capture everything: before_layer starts its own ob, after_layer consumes it and echoes.
-		ob_start();
-
-		$subject->before_layer( $layer );
-
-		echo '<form><button class="ct-button" type="submit">Subscribe</button></form>';
-
-		$subject->after_layer( $layer );
-
-		$output = ob_get_clean();
-
-		self::assertStringContainsString( 'h-captcha', $output );
-		self::assertStringContainsString( '<button class="ct-button" type="submit">', $output );
-	}
-
-	/**
-	 * Test after_layer() with the wrong layer.
-	 *
-	 * @return void
-	 */
-	public function test_after_layer_wrong_layer(): void {
-		$subject = new Waitlist();
+	public function test_empty_waitlist_layer(): void {
+		$hook = 'blocksy:woocommerce:product:custom:layer';
+		remove_all_actions( $hook );
+		new Waitlist();
+		hcaptcha()->form_shown = false;
 
 		ob_start();
-		$subject->after_layer( [ 'id' => 'some_other' ] );
+		do_action( $hook, [ 'id' => 'product_waitlist' ] );
 		$output = ob_get_clean();
 
 		self::assertSame( '', $output );
+		self::assertFalse( hcaptcha()->form_shown );
+	}
+
+	/**
+	 * The subscription form has one widget with any version of Blocksy Companion.
+	 *
+	 * @param string $layer_id Layer ID.
+	 * @param bool   $action   Whether the form has the action for its fields. Older versions do not have it.
+	 * @param int    $expected Expected number of widgets.
+	 *
+	 * @dataProvider dp_test_waitlist_layer
+	 */
+	public function test_waitlist_layer( string $layer_id, bool $action, int $expected ): void {
+		$hook   = 'blocksy:woocommerce:product:custom:layer';
+		$fields = 'blocksy:ext:woocommerce-extra:waitlist:subscribe:fields';
+		$button = '<button class="ct-button" type="submit"><span>Join Waitlist</span></button>';
+
+		remove_all_actions( $hook );
+		remove_all_actions( $fields );
+		new Waitlist();
+
+		add_action(
+			$hook,
+			static function () use ( $action, $fields, $button ) {
+				echo '<form class="ct-product-waitlist-form"><input type="email" name="email">';
+
+				// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Test fixture.
+				echo $button;
+
+				if ( $action ) {
+					do_action( $fields ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Third-party hook.
+				}
+
+				echo '</form><button class="ct-button unsubscribe" type="submit">Unsubscribe</button>';
+			}
+		);
+
+		ob_start();
+		do_action( $hook, [ 'id' => $layer_id ] ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Third-party hook.
+		$output = ob_get_clean();
+
+		self::assertSame( $expected, substr_count( $output, '<h-captcha' ) );
+		self::assertSame( $expected, substr_count( $output, 'name="hcaptcha_blocksy_waitlist_nonce"' ) );
+		self::assertSame( 1, substr_count( $output, $button ) );
+
+		if ( $expected ) {
+			self::assertLessThan( strpos( $output, '</form>' ), strpos( $output, '<h-captcha' ) );
+		}
+	}
+
+	/**
+	 * Data provider for test_waitlist_layer().
+	 *
+	 * @return array
+	 */
+	public function dp_test_waitlist_layer(): array {
+		return [
+			'current version' => [ 'product_waitlist', true, 1 ],
+			'older version'   => [ 'product_waitlist', false, 1 ],
+			'other layer'     => [ 'some_other', false, 0 ],
+		];
+	}
+
+	/**
+	 * Every call to the common subscription template gets an independent field.
+	 */
+	public function test_shared_waitlist_fields(): void {
+		$hook = 'blocksy:ext:woocommerce-extra:waitlist:subscribe:fields';
+		remove_all_actions( $hook );
+		new Waitlist();
+
+		foreach ( [ 'product', 'quick-view', 'shortcode' ] as $location ) {
+			ob_start();
+			do_action( $hook );
+			$output = ob_get_clean();
+
+			self::assertSame( 1, substr_count( $output, 'name="hcaptcha_blocksy_waitlist_nonce"' ), $location );
+		}
 	}
 
 	/**
@@ -314,13 +377,14 @@ class WaitlistTest extends HCaptchaPluginWPTestCase {
 			'some_other_field'   => 'value',
 		];
 
-		$actual = $method->invoke( $subject, $form_data );
+		$actual = $method->invoke( $subject, $form_data, $product_id, 'native@example.com' );
 
 		self::assertSame( 'hcaptcha_blocksy_waitlist_nonce', $actual['nonce_name'] );
 		self::assertSame( 'hcaptcha_blocksy_waitlist', $actual['nonce_action'] );
 		self::assertSame( 'some-response', $actual['h-captcha-response'] );
 		self::assertNotNull( $actual['form_date_gmt'] );
-		self::assertSame( 'test@example.com', $actual['data']['email'] );
+		self::assertSame( 'native@example.com', $actual['data']['email'] );
+		self::assertSame( [ 'native@example.com' ], $actual['email_addresses'] );
 		self::assertSame( (string) $product_id, $actual['data']['product_id'] );
 		self::assertSame(
 			[

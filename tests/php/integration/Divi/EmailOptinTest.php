@@ -24,6 +24,9 @@ use Mockery;
  * @group divi-email-optin
  */
 class EmailOptinTest extends HCaptchaPluginWPTestCase {
+	/** WordPress render filter for the native Divi 5 signup block. */
+	private const SIGNUP_BLOCK_FILTER = 'render_block_divi/signup';
+
 	/**
 	 * Divi's saved spam switch stays on, and only a signed submission sees it off.
 	 */
@@ -112,6 +115,7 @@ class EmailOptinTest extends HCaptchaPluginWPTestCase {
 	public function test_constructor_and_init_hooks(): void {
 		$subject = new EmailOptin();
 
+		self::assertSame( 10, has_filter( self::SIGNUP_BLOCK_FILTER, [ $subject, 'add_captcha' ] ) );
 		self::assertSame( 10, has_filter( 'et_pb_signup_form_field_html_submit_button', [ $subject, 'add_captcha' ] ) );
 		self::assertSame( 9, has_action( 'wp_ajax_et_pb_submit_subscribe_form', [ $subject, 'verify' ] ) );
 		self::assertSame( 9, has_action( 'wp_ajax_nopriv_et_pb_submit_subscribe_form', [ $subject, 'verify' ] ) );
@@ -157,8 +161,36 @@ class EmailOptinTest extends HCaptchaPluginWPTestCase {
 
 		self::assertStringContainsString( 'et_pb_feedburner_form', $output );
 		self::assertStringContainsString( 'feedburner.google.com/fb/a/mailverify', $output );
-		self::assertStringContainsString( '<h-captcha', $output );
-		self::assertStringContainsString( 'name="hcaptcha_divi_email_optin_nonce"', $output );
+		self::assertSame( 1, substr_count( $output, '<h-captcha' ) );
+		self::assertSame( 1, substr_count( $output, 'name="hcaptcha_divi_email_optin_nonce"' ) );
+
+		// A shortcode already processed by Divi 4 must not receive a second widget.
+		self::assertSame( $output, apply_filters( self::SIGNUP_BLOCK_FILTER, $output ) );
+	}
+
+	/** Divi 5 renders the button without the legacy submit field filter. */
+	public function test_native_signup_block(): void {
+		new EmailOptin();
+
+		$button = '<p class="et_pb_newsletter_button_wrap">Subscribe</p>';
+		$html   = '<form><input name="et_pb_signup_email">' . $button . '</form>';
+		$output = apply_filters( self::SIGNUP_BLOCK_FILTER, $html );
+
+		self::assertSame( 1, substr_count( $output, '<h-captcha' ) );
+		self::assertSame( 1, substr_count( $output, 'name="hcaptcha_divi_email_optin_nonce"' ) );
+		self::assertStringEndsWith( $button . '</form>', $output );
+	}
+
+	/** Divi 5 omits the form when no mailing list is selected. */
+	public function test_native_signup_block_without_form(): void {
+		$subject = new EmailOptin();
+		$html    = '<div class="et_pb_signup"><div class="et_pb_newsletter_description"></div></div>';
+
+		self::assertSame( $html, apply_filters( self::SIGNUP_BLOCK_FILTER, $html ) );
+		self::assertFalse( hcaptcha()->form_shown );
+
+		$subject->enqueue_scripts();
+		self::assertFalse( wp_script_is( EmailOptin::HANDLE ) );
 	}
 
 	/**

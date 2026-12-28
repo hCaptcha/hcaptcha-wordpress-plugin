@@ -78,6 +78,13 @@ class Form extends LoginBase {
 	private bool $form_shown = false;
 
 	/**
+	 * IDs of conversational forms rendered on this page.
+	 *
+	 * @var int[]
+	 */
+	private array $conversational_ids = [];
+
+	/**
 	 * Verified credentials awaiting a successful native submission.
 	 *
 	 * @var array<int, WP_User>
@@ -102,6 +109,8 @@ class Form extends LoginBase {
 		add_filter( 'pre_option', [ $this, 'pre_option' ], 10, 3 );
 		add_filter( 'fluentform/rendering_field_html_hcaptcha', [ $this, 'render_field_hcaptcha' ], 10, 3 );
 		add_action( 'fluentform/render_item_submit_button', [ $this, 'add_hcaptcha' ], 9, 2 );
+		add_action( 'fluentform/starting_file_upload', [ $this, 'verify_upload' ], 0, 2 );
+		add_action( 'fluentform/starting_file_processing', [ $this, 'verify_promotion' ], 0, 4 );
 		add_action( 'fluentform/validation_errors', [ $this, 'verify' ], 10, 4 );
 		add_action( 'fluentform/submission_inserted', [ $this, 'submission_inserted' ], 10, 3 );
 		add_filter( 'fluentform/rendering_form', [ $this, 'fluentform_rendering_form_filter' ] );
@@ -262,20 +271,31 @@ class Form extends LoginBase {
 			$html
 		);
 
-		return (string) preg_replace( '#<div\s*data-sitekey.*?</div>#s', $this->get_hcaptcha(), $html );
+		$hcaptcha = $this->get_hcaptcha();
+
+		// Do not use the widget as a replacement string. See HCaptcha::insert_before().
+		return (string) preg_replace_callback(
+			'#<div\s*data-sitekey.*?</div>#s',
+			static function () use ( $hcaptcha ): string {
+				return $hcaptcha;
+			},
+			$html
+		);
 	}
 
 	/**
 	 * Insert hCaptcha before the 'submit' button.
 	 * Works for auto-added hCaptcha.
 	 *
-	 * @param array    $submit_button Form data and settings.
-	 * @param stdClass $form          Form data and settings.
+	 * @param array|mixed $submit_button Form data and settings.
+	 * @param stdClass    $form          Form data and settings.
 	 *
 	 * @return void
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function add_hcaptcha( array $submit_button, stdClass $form ): void {
+	public function add_hcaptcha( $submit_button, stdClass $form ): void {
+		$submit_button = (array) $submit_button;
+
 		// Do not add if the form has its own hcaptcha.
 		if ( $this->has_own_hcaptcha( $form ) ) {
 			return;
@@ -290,17 +310,19 @@ class Form extends LoginBase {
 	/**
 	 * Filter errors during form validation.
 	 *
-	 * @param array      $errors Errors.
-	 * @param array      $data   Sanitized entry fields.
-	 * @param FluentForm $form   Form data and settings.
-	 * @param array      $fields Form fields.
+	 * @param array|mixed $errors Errors.
+	 * @param array       $data   Sanitized entry fields.
+	 * @param FluentForm  $form   Form data and settings.
+	 * @param array       $fields Form fields.
 	 *
 	 * @return array
 	 * @noinspection PhpUnusedParameterInspection
 	 * @noinspection PhpUndefinedMethodInspection
 	 * @noinspection PhpUndefinedFieldInspection
 	 */
-	public function verify( array $errors, array $data, FluentForm $form, array $fields ): array {
+	public function verify( $errors, array $data, FluentForm $form, array $fields ): array {
+		$errors = (array) $errors;
+
 		// Fluent Forms has checked its native CAPTCHA by now.
 		$this->reset_native_captcha_form();
 
@@ -344,21 +366,13 @@ class Form extends LoginBase {
 
 		$errors['h-captcha-response'] = [ $error_message ];
 
-		$form_fields_json = $form->getAttributes()['form_fields'] ?? [];
-		$form_fields      = Utils::json_decode_arr( $form_fields_json );
-		$multi_step       = isset( $form_fields['stepsWrapper'] );
-
-		if ( $multi_step ) {
-			wp_send_json_error( $errors );
-		}
-
 		return $errors;
 	}
 
 	/**
 	 * Reset captured failures after the verified form has a native submission.
 	 *
-	 * @param int        $submission_id Native submission id.
+	 * @param int|mixed  $submission_id Native submission id.
 	 * @param array      $data          Native submission data.
 	 * @param FluentForm $form          Saved native form.
 	 *
@@ -366,7 +380,9 @@ class Form extends LoginBase {
 	 * @noinspection PhpUndefinedFieldInspection
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function submission_inserted( int $submission_id, array $data, FluentForm $form ): void {
+	public function submission_inserted( $submission_id, array $data, FluentForm $form ): void {
+		$submission_id = (int) $submission_id;
+
 		$form_id = (int) $form->id;
 
 		if ( $submission_id <= 0 || ! isset( $this->pending_login_users[ $form_id ] ) ) {
@@ -410,6 +426,7 @@ class Form extends LoginBase {
 			return;
 		}
 
+		HCaptcha::enqueue_form_upload();
 		$min = hcap_min_suffix();
 
 		wp_register_script(
@@ -444,13 +461,32 @@ class Form extends LoginBase {
 		wp_dequeue_script( self::FLUENT_FORMS_CONVERSATIONAL_HANDLE );
 		wp_deregister_script( self::FLUENT_FORMS_CONVERSATIONAL_HANDLE );
 
+		$current_id = $this->form_id;
+
+		foreach ( $this->conversational_ids ?: [ $current_id ] as $id ) {
+			$this->form_id = $id;
+			$this->print_conversational_template();
+		}
+
+		$this->form_id = $current_id;
+	}
+
+	/**
+	 * Print the signed template for one conversational form.
+	 *
+	 * @return void
+	 */
+	private function print_conversational_template(): void {
 		$hcap_form = $this->get_hcaptcha();
 		$hcap_form = preg_replace(
 			'#class="[^"]*\bh-captcha\b[^"]*"#',
 			'class=""',
 			$hcap_form
 		);
-		$hcap_form = '<div class="h-captcha-hidden" style="display: none;">' . "\n$hcap_form\n</div>";
+
+		// The script shows the widget at the last question. A file sent earlier needs a timing token as old as the page.
+		$hcap_form .= '<input type="hidden" name="hcap_fst_token">';
+		$hcap_form  = '<div class="h-captcha-hidden" data-form-id="' . $this->form_id . '" style="display: none;">' . "\n$hcap_form\n</div>";
 
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 		echo $hcap_form;
@@ -535,6 +571,7 @@ class Form extends LoginBase {
 
 		$fluent_forms_admin_pages = [
 			'fluent-forms_page_fluent_forms_settings',
+			'fluent-forms-pro_page_fluent_forms_settings',
 		];
 
 		return in_array( $screen->id, $fluent_forms_admin_pages, true );
@@ -554,6 +591,10 @@ class Form extends LoginBase {
 
 		$this->form_id    = (int) ( $form->id ?? 0 );
 		$this->form_shown = true;
+
+		if ( $this->form_id && $this->is_conversational_form( $this->form_id ) ) {
+			$this->conversational_ids[ $this->form_id ] = $this->form_id;
+		}
 
 		return $form;
 	}
@@ -772,6 +813,7 @@ class Form extends LoginBase {
 		// Keep only real form inputs (drop tokens, nonce, etc.).
 		$data   = $this->filter_post_data_by_fields_map( $post_data, $fields_map );
 		$emails = $this->get_emails( $form, $native_data ?? $post_data, null === $native_data );
+		$emails = array_merge( $emails, $this->repeater_emails( $fields, $native_data ?? $post_data, null === $native_data ) );
 
 		return EntryData::with_emails(
 			[
@@ -963,5 +1005,72 @@ class Form extends LoginBase {
 		}
 
 		return $filtered;
+	}
+
+	/**
+	 * Verify before the Pro uploader stores an attachment.
+	 *
+	 * @param mixed  $files Native files.
+	 * @param object $form Form resolved by Fluent Forms.
+	 */
+	public function verify_upload( $files, $form ): void {
+		if ( $this->is_login_form( $form ) && ! $this->is_login_limit_exceeded() ) {
+			return;
+		}
+
+		remove_filter( 'pre_http_request', [ $this, 'pre_http_request' ] );
+		$error = API::verify_upload( self::NONCE, self::ACTION, $this->get_form_expected_id( (int) $form->id ) );
+		if ( null !== $error ) {
+			wp_send_json( [ 'errors' => [ 'h-captcha-response' => [ $error ] ] ], 422 );
+		}
+	}
+
+	/**
+	 * Fluent Forms Pro numbers inputs across columns and submits one array per row.
+	 *
+	 * @param array $fields    Saved form fields.
+	 * @param array $data      Canonical input values.
+	 * @param bool  $normalize Whether the native sanitizer has yet to run.
+	 */
+	private function repeater_emails( array $fields, array $data, bool $normalize ): array {
+		$emails = [];
+		foreach ( $fields as $field ) {
+			$children = array_merge( [], ...array_column( $field['columns'] ?? [], 'fields' ) );
+			if ( 'repeater_container' !== ( $field['element'] ?? '' ) ) {
+				$emails = array_merge( $emails, $this->repeater_emails( $children, $data, false ) );
+				continue;
+			}
+
+			$rows = (array) ArrayHelper::get( $data, (string) ( $field['attributes']['name'] ?? '' ), [] );
+			foreach ( array_values( $children ) as $index => $child ) {
+				if ( 'input_email' === ( $child['element'] ?? '' ) ) {
+					$emails = array_merge( $emails, array_column( $rows, $index ) );
+				}
+			}
+		}
+
+		return $normalize ? array_map( 'sanitize_text_field', $emails ) : $emails;
+	}
+
+	/**
+	 * Check the final form before Pro copies temporary files into the media library.
+	 *
+	 * @param array      $files    Decrypted upload references.
+	 * @param string     $location Saved storage location.
+	 * @param array      $data     Submitted form data.
+	 * @param FluentForm $form     Native form.
+	 */
+	public function verify_promotion( $files, $location, $data, $form ): void {
+		if ( ! $files || 'wp_media' !== $location || ( $this->is_login_form( $form ) && ! $this->is_login_limit_exceeded() ) ) {
+			return;
+		}
+
+		remove_filter( 'pre_http_request', [ $this, 'pre_http_request' ] );
+
+		$error = API::verify( $this->get_entry( $form, $data ) );
+
+		if ( null !== $error ) {
+			wp_send_json( [ 'errors' => [ 'h-captcha-response' => [ $error ] ] ], 422 );
+		}
 	}
 }

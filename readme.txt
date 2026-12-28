@@ -4,7 +4,7 @@ Tags: captcha, hcaptcha, recaptcha, antispam, spam
 Requires at least: 6.1
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 5.6.0
+Stable tag: 5.7.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -115,6 +115,20 @@ Sign up at [hCaptcha.com](https://www.hcaptcha.com/) to get your sitekey and sec
 
 == Frequently Asked Questions ==
 
+= How do I use Protect Content with a page cache or CDN? =
+
+Exclude protected URLs from shared page caches, including any CDN or reverse proxy. Bypass caching for requests with the `hcaptcha_content_protection` or `hcaptcha_content_protection_session` cookie. Purge existing entries at every cache layer when you enable Protect Content, change its rules, or update the plugin. A cache hit can serve an old page before WordPress runs.
+
+= What does Protect Content cover? =
+
+A visitor has to pass a challenge before a page at a protected URL opens. Until then, the text of this page is also hidden in search results, archives, feeds, embeds, comments and the REST API.
+
+Links to this page are hidden in menus and page lists too. If visitors need a link, put it in the text of an open page.
+
+A theme or a plugin can still show parts of this text, for example an excerpt, on another page. WordPress does not apply filters to a list that comes from `get_posts()` or from a direct database query. Add the URL of the page with such a list to the protected URLs, or ask the developer to pass `'suppress_filters' => false` to `get_posts()`.
+
+Protect Content keeps bots away from public content. It is not a replacement for access rules: anyone who passes the challenge can read the page.
+
 = How do I use the hCaptcha plugin? =
 
 The hCaptcha plugin supports WordPress core and many plugins with forms automatically. You should select the supported forms on the hCaptcha Integrations settings page.
@@ -124,6 +138,27 @@ For non-standard cases, you can use the `[hcaptcha]` shortcode provided by the p
 For example, we support Contact Forms 7 automatically. However, sometimes a theme can modify the form. In this case, you can manually add the `[cf7-hcaptcha]` shortcode to the CF7 form.
 
 To make hCaptcha work, the shortcode must be inside the <form ...> ... </form> tag.
+
+= How do I protect WordPress and frontend login forms? =
+
+Each login integration has its own protection setting. On Settings → hCaptcha → Integrations, WP Core → Login Form controls the standard WordPress login form, and Elementor Pro → Login controls Elementor Pro login widgets.
+
+For maximum login protection, enable protection on all login forms available on your site, including the standard WordPress form and any frontend login forms you use.
+
+Both forms can submit to `wp-login.php`. Sharing this address does not combine their protection settings:
+
+<pre>
+WordPress setting | Elementor Pro setting | WordPress login | Elementor Pro login
+----------------- | --------------------- | --------------- | -------------------
+On                | On                    | Protected       | Protected
+On                | Off                   | Protected       | Unprotected
+Off               | On                    | Unprotected     | Protected
+Off               | Off                   | Unprotected     | Unprotected
+</pre>
+
+To protect both forms, turn on both settings. Mixed configurations, with protection enabled for some login forms and disabled for others, are not recommended because disabled forms remain available without CAPTCHA verification.
+
+Protected forms follow the Login Attempts Before hCaptcha setting, so a challenge is not necessarily required on every login attempt.
 
 = How do I add hCaptcha to an Elementor Pro form? =
 
@@ -251,7 +286,7 @@ Import settings from a JSON file path with WP-CLI or send the exported settings 
 Using WP-CLI:
 
 `
-wp ability run hcaptcha/import-settings --allow_keys --dry-run=false --user=igor --input_file=1.json
+wp ability run hcaptcha/import-settings --allow_keys --user=igor --input_file=1.json
 `
 
 Using REST API (authenticated):
@@ -378,6 +413,8 @@ and insert this shortcode into your form.
 
 Auto-verification works with forms sent by POST on frontend only. It works with forms in the post content and in widgets.
 
+A form with the widget is verified at any address of the site. A request without the fields of the widget is rejected only at the address of the post or page that has the form. If your code accepts the form at any address, it must verify the response itself with `\HCaptcha\Helpers\API::verify_post()`.
+
 You can add also `force="true"` or `force="1"` argument to prevent sending a form without checking the hCaptcha.
 
 `
@@ -405,7 +442,7 @@ hCaptcha starts early, so you cannot use standard WP functions to determine the 
  * @return bool
  */
 function my_hcap_activate( $activate ): bool {
-  $status = (bool) $status;
+  $activate = (bool) $activate;
 
   $url = isset( $_SERVER['REQUEST_URI'] ) ?
     filter_var( wp_unslash( $_SERVER['REQUEST_URI'] ), FILTER_SANITIZE_FULL_SPECIAL_CHARS ) :
@@ -419,6 +456,25 @@ function my_hcap_activate( $activate ): bool {
 }
 
 add_filter( 'hcap_activate', 'my_hcap_activate' );
+`
+
+= Why is Adaptive Pricing of Stripe turned off at the WooCommerce checkout? =
+
+With Adaptive Pricing, Stripe starts the payment session when a visitor opens the page, before hCaptcha is solved. The plugin turns this feature off while hCaptcha protects the WooCommerce checkout or the Pay for Order page. The prices are then shown in the currency of the store.
+
+If you need Adaptive Pricing more than this protection, add the following code to your plugin's (or mu-plugin's) main file:
+
+`
+add_action(
+  'init',
+  static function () {
+    // WooCommerce Stripe Gateway.
+    remove_filter( 'wc_stripe_is_adaptive_pricing_supported', '__return_false' );
+
+    // Payment Plugins for Stripe WooCommerce.
+    remove_filter( 'wc_stripe_adaptive_pricing_is_available', '__return_false' );
+  }
+);
 `
 
 = How do I block hCaptcha scripts everywhere except on a specific page? =
@@ -444,9 +500,10 @@ function my_hcap_print_hcaptcha_scripts( $status ): bool {
 add_filter( 'hcap_print_hcaptcha_scripts', 'my_hcap_print_hcaptcha_scripts' );
 `
 
-= How do I block hCaptcha scripts everywhere except on a specific page? =
+= How do I keep hCaptcha inline styles and DNS prefetch on just one page? =
 
-As an example, to block hCaptcha scripts everywhere except on the `contact` page:
+This example removes the inline styles and the DNS prefetch hint from every page except `contact`.
+The hCaptcha scripts and API loader still run wherever a protected form appears.
 
 `
 /**
@@ -492,7 +549,7 @@ BBPress
 
 Beaver Builder
 `$source: 'bb-plugin/fl-builder.php'`
-`$form_id: 'contact' or 'login'`
+`$form_id: 'contact', 'login' or 'subscribe'`
 
 Blocksy
 `$source: 'blocksy'`
@@ -506,6 +563,8 @@ BuddyPress
 `$source: 'buddypress/bp-loader.php'`
 `$form_id: 'create_group' or 'register'`
 
+These forms also cover members and groups created via the BuddyPress REST API. Only users with the `bp_moderate` capability can create them without hCaptcha. An application password does not remove the check, as any member can have one. To let a trusted application create members or groups, return `false` from the filter for its requests: check `rest_get_authenticated_app_password()` and the current user.
+
 Classified Listing
 `$source: 'classified-listing/classified-listing.php'`
 `$form_id: 'contact', 'login', 'lost_password' or 'register'`
@@ -516,7 +575,7 @@ Divi
 
 Download Manager
 `$source: 'download-manager/download-manager.php'`
-`$form_id: post_id of download item in the admin`
+`$form_id: post_id of the download item, 'login' or 'register'`
 
 Easy Digital Downloads
 `$source: 'easy-digital-downloads/easy-digital-downloads.php'`
@@ -556,7 +615,9 @@ LearnDash
 
 LearnPress
 `$source: 'learnpress/learnpress.php'`
-`$form_id: 'checkout', ''login', or 'register'`
+`$form_id: 'checkout', 'login' or 'register'`
+
+These forms also cover login, registration and checkout via the LearnPress REST API. To let your own mobile app in, see "How do I let my LearnPress mobile app work without hCaptcha?"
 
 Login/Signup Popup
 `$source: 'easy-login-woocommerce/xoo-el-main.php'`
@@ -564,7 +625,11 @@ Login/Signup Popup
 
 MemberPress
 `$source: 'memberpress/memberpress.php'`
-`$form_id: 'login' or 'register'`
+`$form_id: 'login', 'lost_password' or 'register'`
+
+Modern Events Calendar Pro
+`$source: 'modern-events-calendar/mec.php'`
+`$form_id: event_id for a booking, 0 for a new event or 'fes-{event_id}' for editing an event`
 
 Passster
 `$source: 'content-protector/content-protector.php'`
@@ -588,7 +653,7 @@ Subscriber
 
 Support Candy
 `$source: 'supportcandy/supportcandy.php'`
-`$form_id: 'form'`
+`$form_id: 'form', 'login', 'register', 'profile' or 'upload'`
 
 Theme My Login
 `$source: 'theme-my-login/theme-my-login.php'`
@@ -628,7 +693,7 @@ WPForms
 
 wpForo
 `$source: 'wpforo/wpforo.php'`
-`$form_id: 'new_topic' for a new topic form and topicid for a reply form. Topicid can be found in HTML code searching for 'data-topicid' in Elements.`
+`$form_id: 'login', 'register', 'lost_password', 'new_topic' for a new topic or the numeric topicid from 'data-topicid' for a reply`
 
 Wordfence Login Security
 `$source: 'wordfence-login-security/wordfence-login-security.php'`
@@ -764,7 +829,9 @@ add_filter(
 
 = How to set hCaptcha language programmatically? =
 
-hCaptcha defaults to using the user's language as reported by the browser. However, on multilingual sites you can override this to set the hCaptcha language to match the current page language. For this, you can use the following filter:
+With Auto-Detect selected, the plugin uses the current WordPress locale to choose a supported hCaptcha language. If no language matches, the plugin omits the `hl` parameter and lets hCaptcha choose the language. An explicit language setting takes precedence over Auto-Detect.
+
+On multilingual sites, use the `hcap_language` filter to override the setting for the current page.
 
 `
 /**
@@ -888,6 +955,52 @@ function my_hcap_allowlist_ip( $allowlisted, $ip ): bool {
 add_filter( 'hcap_whitelist_ip', 'my_hcap_allowlist_ip', 10, 2 );
 `
 
+= How do I let my LearnPress mobile app work without hCaptcha? =
+
+Bots can use the REST API instead of a form. So when the LearnPress forms are protected, a mobile app also needs hCaptcha to log in, register a student or place an order. An app that does not show hCaptcha gets the `invalid_hcaptcha` error.
+
+If it is your own app, let it send a secret key in the `X-My-App-Key` header. Add the same key to the `wp-config.php` file:
+
+`
+define( 'MY_APP_KEY', '' ); // Put a long random string between the quotes.
+`
+
+Then turn off the protection for requests with this key:
+
+`
+/**
+ * Filters the protection status of a form.
+ *
+ * @param string|mixed $value   The protection status of a form.
+ * @param string[]     $source  Plugin(s) serving the form.
+ * @param int|string   $form_id Form id.
+ *
+ * @return bool
+ */
+function my_hcap_trusted_app( $value, $source, $form_id ): bool {
+  $value = (bool) $value;
+
+  if ( ! in_array( 'learnpress/learnpress.php', $source, true ) ) {
+    // The form is not sourced by LearnPress plugin.
+    return $value;
+  }
+
+  $key = (string) wp_unslash( $_SERVER['HTTP_X_MY_APP_KEY'] ?? '' );
+
+  if ( ! defined( 'MY_APP_KEY' ) || '' === $key || ! hash_equals( MY_APP_KEY, $key ) ) {
+    // The request is not from our app.
+    return $value;
+  }
+
+  // Turn off protection for our app.
+  return false;
+}
+
+add_filter( 'hcap_protect_form', 'my_hcap_trusted_app', 10, 3 );
+`
+
+Anyone who has the key can skip hCaptcha. Do not publish the key, and replace it if bots start to use it: a key can be extracted from an app installed on a phone.
+
 = How do I change the appearance of the admin menu? =
 
 Starting from 4.1.0, the admin menu was moved to the top level with subpages.
@@ -982,17 +1095,18 @@ For developers, ordinary calls to `hcap_send_plugin_stats` require Statistics to
 
 == Plugins, Themes, and Forms Supported ==
 
-* WordPress Login, Register, Lost Password, Comment, and Post/Page Password Forms
+* WordPress Login, Register, Lost Password, Comment, and Post/Page Password Forms, plus Signup on multisite
 * ACF Extended Form
 * Affiliates Login and Register Forms
 * Asgaros Forum New Topic and Reply Form
 * Avada standard and multistep Forms
 * Back In Stock Notifier Form
 * bbPress New Topic, Reply, Login, Register, and Lost Password Forms
-* Beaver Builder Contact and Login Forms
+* Beaver Builder Contact, Login, and Subscribe Forms
 * Blocksy Companion Newsletter Subscribe, Waitlist, and Product Review Forms
+* Brizy Form
 * BuddyPress — Create Group and Registration Forms
-* Classified Listing Contact, Login, Lost Password, and Listing Register Forms
+* Classified Listing — Contact, Login, Lost Password, Register, Report Abuse, and Listing Forms
 * CoBlocks Form
 * Colorlib Customizer Login, Lost Password, and Customizer Register Forms
 * Contact Form 7
@@ -1000,35 +1114,38 @@ For developers, ordinary calls to `hcap_send_plugin_stats` require Statistics to
 * Customer Reviews for WooCommerce Review and Q&A Forms
 * Divi Comment, Contact, Email Optin, and Login Forms
 * Divi Builder Comment, Contact, Email Optin, and Login Forms
-* Download Manager Form
+* Download Manager — Download Button, Login Form, and Register Form
 * Droit Dark Mode
 * Easy Digital Downloads Checkout, Login, Lost Password, and Register Forms
 * Elementor Pro Form, Atomic Form, and Login Form
-* Essential Addons for Elementor Login and Register Forms
+* Essential Addons for Elementor Login, Lost Password, and Register Forms
 * Essential Blocks Form
 * Events Manager Booking Form
 * Extra Comment, Contact, Email Optin, and Login Forms
 * Fluent Forms, including Conversational, Multi-Step, and Login Forms
 * Forminator Forms
 * Formidable Forms
-* GiveWP Form
+* GiveWP Donation Form and Donor Dashboard Email Access
 * Gravity Forms
 * Gravity Perks Nested Forms
+* HTML Forms
 * Icegram Express Form
 * Jetpack Forms
 * Kadence Form and Advanced Form
 * LearnDash Login, Lost Password, and Register Forms
+* LearnPress Checkout, Login, and Register Forms
 * Login/Signup Popup Login and Register Forms
 * Mailchimp for WP Form
 * MailPoet Form
 * Maintenance Login Form
-* MemberPress Login and Register Forms
+* MemberPress Login, Forgot Password, and Register Forms
 * MetForm
-* Modern Events Calendar Pro Booking Form
+* Modern Events Calendar Pro Booking and Frontend Event Submission Forms
 * Ninja Forms
 * Otter Blocks Forms
 * Passster Protection Form
 * Password Protected Form
+* Payment Plugins for Stripe WooCommerce — Express Checkout and Pay for Order
 * Profile Builder Login, Recover Password, and Register Forms
 * Really Simple CAPTCHA
 * Quform Forms
@@ -1037,22 +1154,24 @@ For developers, ordinary calls to `hcap_send_plugin_stats` require Statistics to
 * Simple Membership Login, Lost Password, and Register Forms
 * Spectra — WordPress Gutenberg Blocks Form
 * Subscriber Form
-* Support Candy New Ticket Form
-* Theme My Login — Login, Lost Password, and Register Form
+* Support Candy New Ticket, Portal Login, Portal Registration, and Profile Forms, plus File Upload
+* Theme My Login — Login, Lost Password, and Register (Signup on multisite) Forms
 * Tutor LMS — Checkout, Login, Lost Password, and Register Form
 * Ultimate Addons for Elementor Login and Register Forms
 * Ultimate Member Login, Lost Password, and Member Register Forms
 * UsersWP Forgot Password, Login, and Register Forms
-* WooCommerce Login, Registration, Lost Password, Checkout, Pay for Order, Order Tracking, and Order Withdrawal Forms
+* WooCommerce Login, Registration, Lost Password, Checkout, Add Payment Method, Pay for Order, Order Tracking, and Order Withdrawal Forms
 * WooCommerce Germanized Return Request Form
+* WooCommerce PayPal Payments — PayPal Button
+* WooCommerce Stripe Gateway — Express Checkout and Pay for Order
 * WooCommerce Wishlist Form
 * Wordfence Security Login Form
 * Wordfence Login Security Login Form
 * WP Dark Mode
 * WP Job Openings Form
 * WPForms Form
-* wpDiscuz Comment and Support Forms
-* wpForo New Topic and Reply Forms
+* wpDiscuz Comment and Subscribe Forms
+* wpForo Login, Lost Password, Register, New Topic, and Reply Forms
 
 === Please note ===
 
@@ -1072,6 +1191,15 @@ Instructions for popular native integrations are below:
 * [WPForms native integration: instructions to enable hCaptcha](https://wpforms.com/docs/how-to-set-up-and-use-hcaptcha-in-wpforms)
 
 == Changelog ==
+
+= 5.7.0 =
+* Clear the page cache and CDN cache after the update. Pages cached before it load the old hCaptcha scripts, so file uploads and some forms on them can be rejected.
+* Added support for express checkout with WooCommerce Stripe Gateway. This fixes the “Bad hCaptcha signature!” error for guests using Apple Pay, Google Pay, or Link.
+* Improved form and checkout handling across 30 integrations, preserved site-specific settings during imports, and fixed uninstall cleanup on multisite networks with more than 100 sites.
+* Fixed GitHub links for long reports. The Help dialog now copies the full report when you continue to GitHub or WordPress.org.
+* Fixed an intermittent issue where Jetpack forms could lose fields or fail to submit while WordPress initialized the form.
+* Fixed password resets for accounts with a disposable email address when the site does not accept such addresses.
+* Fixed comments and product reviews being rejected on Divi and Extra sites where hCaptcha protects only one of the WordPress and Divi comment forms.
 
 = 5.6.0 =
 * Raised the minimum required WordPress version to 6.1.

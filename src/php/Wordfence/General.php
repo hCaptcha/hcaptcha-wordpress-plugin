@@ -71,7 +71,7 @@ class General {
 	public function remove_wordfence_recaptcha_script(): void {
 		$login = hcaptcha()->get( Login::class );
 
-		if ( $login instanceof Login && did_action( 'login_form_login' ) && $login->will_show_hcaptcha() && $this->protects_native_form( 'login' ) ) {
+		if ( $login instanceof Login && $login->is_wp_login_form() && $login->will_show_hcaptcha() && $this->protects_native_form( 'login' ) ) {
 			self::use_login_widget();
 
 			return;
@@ -106,11 +106,13 @@ class General {
 	/**
 	 * Require Wordfence CAPTCHA unless the current operation has an hCaptcha verifier.
 	 *
-	 * @param bool $required Whether Wordfence requires CAPTCHA.
+	 * @param bool|mixed $required Whether Wordfence requires CAPTCHA.
 	 *
 	 * @return bool
 	 */
-	public function block_wordfence_recaptcha( bool $required ): bool {
+	public function block_wordfence_recaptcha( $required ): bool {
+		$required = (bool) $required;
+
 		if ( ! $required || ! hcaptcha()->settings()->is( 'wordfence_status', 'login' ) ) {
 			return $required;
 		}

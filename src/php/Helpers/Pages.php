@@ -67,26 +67,28 @@ class Pages {
 	 * @noinspection PhpUnused
 	 */
 	public static function is_elementor_pro_edit_page(): bool {
-		// phpcs:disable WordPress.Security.NonceVerification.Recommended
-		$request_uri = Request::filter_input( INPUT_SERVER, 'REQUEST_URI' );
-		$get_action  = Request::filter_input( INPUT_GET, 'action' );
-		$preview     = Request::filter_input( INPUT_GET, 'preview' );
-		$post_action = Request::filter_input( INPUT_POST, 'action' );
+		if ( ! is_user_logged_in() ) {
+			return false;
+		}
 
-		$request1 = (
-			isset( $_GET['post'] ) &&
-			0 === strpos( $request_uri, '/wp-admin/post.php' ) &&
-			'elementor' === $get_action
-		);
-		$request2 = (
-			isset( $_GET['preview_id'], $_GET['preview_nonce'] ) &&
-			filter_var( $preview, FILTER_VALIDATE_BOOLEAN )
-		);
-		$request3 = 'elementor_ajax' === $post_action;
+		if ( 'elementor_ajax' === Request::filter_input( INPUT_POST, 'action' ) ) {
+			$nonce = Request::filter_input( INPUT_POST, '_nonce' );
 
-		// phpcs:enable WordPress.Security.NonceVerification
+			return current_user_can( 'edit_posts' ) && is_string( $nonce ) && (bool) wp_verify_nonce( $nonce, 'elementor_ajax' );
+		}
 
-		return $request1 || $request2 || $request3;
+		if ( 'elementor' === Request::filter_input( INPUT_GET, 'action' ) ) {
+			$id   = absint( Request::filter_input( INPUT_GET, 'post' ) );
+			$path = wp_parse_url( Request::filter_input( INPUT_SERVER, 'REQUEST_URI' ), PHP_URL_PATH );
+
+			return $id && wp_parse_url( admin_url( 'post.php' ), PHP_URL_PATH ) === $path && current_user_can( 'edit_post', $id );
+		}
+
+		$id    = absint( Request::filter_input( INPUT_GET, 'preview_id' ) );
+		$nonce = Request::filter_input( INPUT_GET, 'preview_nonce' );
+
+		return $id && filter_var( Request::filter_input( INPUT_GET, 'preview' ), FILTER_VALIDATE_BOOLEAN ) &&
+			current_user_can( 'edit_post', $id ) && is_string( $nonce ) && (bool) wp_verify_nonce( $nonce, 'post_preview_' . $id );
 	}
 
 	/**

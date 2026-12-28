@@ -10,7 +10,6 @@ namespace HCaptcha\Blocksy;
 use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
-use HCaptcha\Helpers\Request;
 use WP_Error;
 
 /**
@@ -45,14 +44,38 @@ class Waitlist {
 	 * @return void
 	 */
 	private function init_hooks(): void {
+		add_action( 'blocksy:ext:woocommerce-extra:waitlist:subscribe:fields', [ $this, 'render_field' ] );
+		// Older versions of Blocksy Companion do not have the action above.
 		add_action( 'blocksy:woocommerce:product:custom:layer', [ $this, 'before_layer' ], 0 );
 		add_action( 'blocksy:woocommerce:product:custom:layer', [ $this, 'after_layer' ], 20 );
+		add_filter( 'hcap_print_hcaptcha_scripts', [ $this, 'needs_scripts' ], 0 );
 
 		add_filter( 'blocksy:ext:woocommerce-extra:waitlist:subscribe:validate', [ $this, 'verify' ], 10, 3 );
 
 		add_action( 'wp_head', [ $this, 'print_inline_styles' ] );
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
 		add_filter( 'script_loader_tag', [ $this, 'add_type_module' ], 10, 3 );
+	}
+
+	/**
+	 * Quick View can load its first form after the page footer has run.
+	 *
+	 * @param bool|mixed $shown Whether a form has already been rendered.
+	 *
+	 * @return bool
+	 */
+	public function needs_scripts( $shown ): bool {
+		return $shown || class_exists( 'Blocksy\\Extensions\\WoocommerceExtra\\QuickView', false );
+	}
+
+	/**
+	 * Render inside the shared waitlist subscription form.
+	 *
+	 * @return void
+	 */
+	public function render_field(): void {
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Generated widget markup.
+		echo $this->get_widget();
 	}
 
 	/**
@@ -63,9 +86,7 @@ class Waitlist {
 	 * @return void
 	 */
 	public function before_layer( $layer ): void {
-		$layer_id = $layer['id'] ?? '';
-
-		if ( 'product_waitlist' !== $layer_id ) {
+		if ( ! $this->is_waitlist_layer( $layer ) ) {
 			return;
 		}
 
@@ -75,36 +96,26 @@ class Waitlist {
 	/**
 	 * After Blocksy Waitlist layer.
 	 *
+	 * Add the widget to the subscription form, if it is not there yet.
+	 *
 	 * @param array|mixed $layer Layer.
 	 *
 	 * @return void
 	 */
 	public function after_layer( $layer ): void {
-		$layer_id = $layer['id'] ?? '';
-
-		if ( 'product_waitlist' !== $layer_id ) {
+		if ( ! $this->is_waitlist_layer( $layer ) ) {
 			return;
 		}
 
-		$output = ob_get_clean();
+		$output = (string) ob_get_clean();
+		$search = '<button class="ct-button" type="submit">';
 
-		$args = [
-			'action' => self::ACTION,
-			'name'   => self::NONCE,
-			'id'     => $this->get_expected_id(),
-		];
+		// A product in stock has no form.
+		if ( false !== strpos( $output, $search ) && false === strpos( $output, self::NONCE ) ) {
+			$output = str_replace( $search, $this->get_widget() . "\n" . $search, $output );
+		}
 
-		// Find the last $search string and insert hcaptcha before it.
-		$search  = '<button class="ct-button" type="submit">';
-		$replace = HCaptcha::form( $args ) . "\n" . $search;
-
-		$output = str_replace(
-			$search,
-			$replace,
-			$output
-		);
-
-		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Markup of Blocksy and the generated widget.
 		echo $output;
 	}
 
@@ -124,7 +135,7 @@ class Waitlist {
 		}
 
 		// phpcs:ignore WordPress.Security.NonceVerification
-		$error_message = API::verify( $this->get_entry( $_POST ) );
+		$error_message = API::verify( $this->get_entry( wp_unslash( $_POST ), $product_id, $email ) );
 
 		if ( null !== $error_message ) {
 			$value = $value ?? new WP_Error( 'hcaptcha_error', $error_message );
@@ -140,7 +151,7 @@ class Waitlist {
 	 * @return void
 	 */
 	public function enqueue_scripts(): void {
-		if ( ! hcaptcha()->form_shown ) {
+		if ( ! $this->needs_scripts( hcaptcha()->form_shown ) ) {
 			return;
 		}
 
@@ -202,18 +213,47 @@ class Waitlist {
 	}
 
 	/**
+	 * Whether the layer contains the waitlist.
+	 *
+	 * @param array|mixed $layer Layer.
+	 *
+	 * @return bool
+	 */
+	private function is_waitlist_layer( $layer ): bool {
+		return is_array( $layer ) && 'product_waitlist' === ( $layer['id'] ?? '' );
+	}
+
+	/**
+	 * Get the widget for the subscription form.
+	 *
+	 * @return string
+	 */
+	private function get_widget(): string {
+		$args = [
+			'action' => self::ACTION,
+			'name'   => self::NONCE,
+			'id'     => $this->get_expected_id(),
+		];
+
+		return HCaptcha::form( $args );
+	}
+
+	/**
 	 * Get entry.
 	 *
-	 * @param array $form_data Form data.
+	 * @param array  $form_data  Unslashed form data.
+	 * @param int    $product_id Native product ID.
+	 * @param string $email      Native subscriber email.
 	 *
 	 * @return array
 	 */
-	private function get_entry( array $form_data ): array {
-		$product_id = (int) Request::filter_input( INPUT_POST, 'product_id' );
+	private function get_entry( array $form_data, int $product_id, string $email ): array {
+		$form_data['email']      = $email;
+		$form_data['product_id'] = (string) $product_id;
 
 		$post = get_post( $product_id );
 
-		return [
+		$entry = [
 			'nonce_name'         => self::NONCE,
 			'nonce_action'       => self::ACTION,
 			'h-captcha-response' => $form_data['h-captcha-response'] ?? '',
@@ -227,6 +267,8 @@ class Waitlist {
 			),
 			'expected_id'        => $this->get_expected_id(),
 		];
+
+		return EntryData::with_emails( $entry, [ $email ] );
 	}
 
 	/**

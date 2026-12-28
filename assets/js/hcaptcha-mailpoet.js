@@ -4,6 +4,7 @@
 const hCaptchaMailPoet = window.hCaptchaMailPoet || ( function( window, $ ) {
 	const instanceName = 'data[hcaptcha_instance]';
 	let nextInstance = 0;
+	const marked = new WeakSet();
 
 	const app = {
 		init() {
@@ -15,11 +16,15 @@ const hCaptchaMailPoet = window.hCaptchaMailPoet || ( function( window, $ ) {
 
 		// MailPoet sends only its nested data fields, even when the same form is shown twice.
 		markForm( form ) {
-			if ( ! form?.elements?.namedItem( 'hcaptcha_mailpoet_nonce' ) || form.elements.namedItem( instanceName ) ) {
+			if ( ! form?.elements?.namedItem( 'hcaptcha_mailpoet_nonce' ) ) {
 				return;
 			}
 
-			const marker = document.createElement( 'input' );
+			const marker = form.elements.namedItem( instanceName ) || document.createElement( 'input' );
+			if ( marked.has( marker ) ) {
+				return;
+			}
+			marked.add( marker );
 			marker.type = 'hidden';
 			marker.name = instanceName;
 			marker.id = 'hcaptcha-mailpoet-instance-' + ++nextInstance;
@@ -53,7 +58,11 @@ const hCaptchaMailPoet = window.hCaptchaMailPoet || ( function( window, $ ) {
 				let $form = $();
 
 				if ( instance ) {
-					$form = $( document.getElementById( instance )?.form );
+					// A carousel can prepend an unmarked copy with the original marker's ID.
+					const marker = Array.from( document.getElementsByName( instanceName ) ).find(
+						( input ) => input.id === instance && marked.has( input ),
+					);
+					$form = $( marker?.form );
 					urlParams.delete( instanceName );
 					options.data = urlParams.toString();
 				} else if ( formId ) {

@@ -80,13 +80,24 @@ abstract class TableBase extends WP_List_Table {
 			[
 				'singular' => static::SINGULAR,
 				'plural'   => static::PLURAL,
-				'screen'   => $plugin_page_hook,
+				'screen'   => self::get_screen_id( $plugin_page_hook ),
 			]
 		);
 
 		$this->plugin_page_hook = $plugin_page_hook;
 
 		$this->init();
+	}
+
+	/**
+	 * WordPress adds the network suffix to screen IDs, but not to load hooks.
+	 *
+	 * @param string $hook Plugin page hook.
+	 *
+	 * @return string
+	 */
+	public static function get_screen_id( string $hook ): string {
+		return '' !== $hook && is_network_admin() ? $hook . '-network' : $hook;
 	}
 
 	/**
@@ -182,7 +193,8 @@ abstract class TableBase extends WP_List_Table {
 
 		$counts = Events::get_status_counts(
 			[
-				'dates' => $this->get_dates(),
+				'dates'         => $this->get_dates(),
+				'group_by_form' => $this instanceof FormsTable,
 			]
 		);
 
@@ -216,11 +228,22 @@ abstract class TableBase extends WP_List_Table {
 	 * @return string The checkbox HTML.
 	 */
 	protected function column_cb( $item ): string {
-		$id = isset( $item->id ) ? (int) $item->id : 0;
+		$id      = (int) ( $item->id ?? 0 );
+		$source  = $this->get_source_name( $item );
+		$form_id = $item->form_id ?? '';
+
+		if ( $this instanceof FormsTable ) {
+			/* translators: 1: Form source, 2: Form ID. */
+			$label = sprintf( __( 'Select %1$s form %2$s', 'hcaptcha-for-forms-and-more' ), $source, $form_id );
+		} else {
+			/* translators: 1: Event ID, 2: Form source, 3: Form ID. */
+			$label = sprintf( __( 'Select event %1$d for %2$s form %3$s', 'hcaptcha-for-forms-and-more' ), $id, $source, $form_id );
+		}
 
 		return sprintf(
-			'<input type="checkbox" name="bulk-checkbox[]" value="%d" />',
-			$id
+			'<input type="checkbox" name="bulk-checkbox[]" value="%d" aria-label="%s" />',
+			$id,
+			esc_attr( $label )
 		);
 	}
 
@@ -236,8 +259,19 @@ abstract class TableBase extends WP_List_Table {
 	 * @noinspection PhpUnused PhpUnused.
 	 */
 	protected function column_name( object $item ): string {
+		return $this->excerpt( $this->get_source_name( $item ), 15, $item->source );
+	}
+
+	/**
+	 * Get the full source name for the column and the row checkbox.
+	 *
+	 * @param object $item Current row.
+	 *
+	 * @return string
+	 */
+	private function get_source_name( object $item ): string {
 		$source = array_values(
-			array_filter( Utils::json_decode_arr( $item->source ), 'is_string' )
+			array_filter( Utils::json_decode_arr( $item->source ?? '[]' ), 'is_string' )
 		);
 
 		foreach ( $source as &$slug ) {
@@ -254,7 +288,7 @@ abstract class TableBase extends WP_List_Table {
 
 		unset( $slug );
 
-		return $this->excerpt( implode( ', ', $source ), 15, $item->source );
+		return implode( ', ', $source );
 	}
 
 	/**
@@ -282,8 +316,8 @@ abstract class TableBase extends WP_List_Table {
 		ob_start();
 
 		?>
-		<span class="hcaptcha-excerpt" data-source="<?php echo esc_attr( $source ); ?>">
-			<?php echo esc_html( $excerpt ); ?>
+		<span class="hcaptcha-excerpt" data-source="<?php echo esc_attr( $source ); ?>"<?php echo $excerpt !== $text ? ' tabindex="0"' : ''; ?>>
+			<span class="hcaptcha-excerpt-preview"><?php echo esc_html( $excerpt ); ?></span>
 			<span class="hcaptcha-hide"><?php echo esc_html( $text ); ?></span>
 		</span>
 		<?php

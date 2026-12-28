@@ -22,15 +22,23 @@ const fluentForm = window.hCaptchaFluentForm || ( function( document, window, $ 
 				return;
 			}
 
+			const container = document.querySelector( '#ff_global_settings_option_app, #fluentform_modern_mount' );
+
+			if ( ! container ) {
+				return;
+			}
+
+			const selector = '.ff_hcaptcha_wrap, [data-ff-section="hCaptcha"]';
 			const updateHCaptchaWrap = () => {
-				const $hCaptchaWrap = $( '.ff_hcaptcha_wrap' );
+				const $hCaptchaWrap = $( container ).find( selector );
 
 				if ( $hCaptchaWrap.length === 0 ) {
 					return;
 				}
 
-				const $label = $hCaptchaWrap.find( '.ff_card_head h5' );
-				const $description = $hCaptchaWrap.find( '.ff_card_head p' ).first();
+				const modern = $hCaptchaWrap.is( '[data-ff-section]' );
+				const $label = $hCaptchaWrap.find( modern ? 'img + span' : '.ff_card_head h5' ).first();
+				const $description = $hCaptchaWrap.find( modern ? 'p' : '.ff_card_head p' ).first();
 
 				if ( ! $label.data( 'hcaptchaNotice' ) ) {
 					$label.html( HCaptchaFluentFormObject.noticeLabel );
@@ -46,14 +54,14 @@ const fluentForm = window.hCaptchaFluentForm || ( function( document, window, $ 
 
 				$description.css( 'display', 'block' );
 
-				$hCaptchaWrap.find( 'input, button' ).prop( 'disabled', true );
+				$hCaptchaWrap.find( 'input:enabled, button:enabled' ).prop( 'disabled', true );
 			};
 
 			const observeHCaptchaWrap = ( mutationList ) => {
 				for ( const mutation of mutationList ) {
-					if ( [ ...mutation.addedNodes ].some( ( node ) =>
-						node.matches?.( '.ff_hcaptcha_wrap, .ff_hcaptcha_wrap input, .ff_hcaptcha_wrap button' ) ||
-							node.querySelector?.( '.ff_hcaptcha_wrap, .ff_hcaptcha_wrap input, .ff_hcaptcha_wrap button' ),
+					// Vue can replace a provider row or re-enable its controls after loading.
+					if ( mutation.target.closest?.( selector ) || [ ...mutation.addedNodes ].some( ( node ) =>
+						node.matches?.( selector ) || node.querySelector?.( selector ),
 					) ) {
 						updateHCaptchaWrap();
 						return;
@@ -64,11 +72,12 @@ const fluentForm = window.hCaptchaFluentForm || ( function( document, window, $ 
 			const config = {
 				childList: true,
 				subtree: true,
+				attributeFilter: [ 'disabled' ],
 			};
 			const observer = new MutationObserver( observeHCaptchaWrap );
 
 			updateHCaptchaWrap();
-			observer.observe( document.querySelector( '#ff_global_settings_option_app' ), config );
+			observer.observe( container, config );
 		},
 
 		getLocationHref() {

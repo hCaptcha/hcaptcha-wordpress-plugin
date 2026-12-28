@@ -20,7 +20,7 @@ use HCaptcha\Vendors\MatthiasMullie\Minify\JS as MinifyJS;
 class JS extends MinifyJS {
 
 	/**
-	 * Check if the path is a regular file and can be read.
+	 * Treat all plugin input as inline code and disable local imports.
 	 *
 	 * @param string $path A path.
 	 *
@@ -30,13 +30,6 @@ class JS extends MinifyJS {
 	 * @noinspection PhpMissingParamTypeInspection
 	 */
 	protected function canImportFile( $path ) {
-		// It is the fix of the library code.
-		// The realpath() function does not throw a warning when a file does not exist.
-		// In the parent method, is_file is silenced, but with the Query Monitor plugin, it becomes visible.
-		if ( ! realpath( $path ) ) {
-			return false;
-		}
-
-		return parent::canImportFile( $path );
+		return false;
 	}
 }

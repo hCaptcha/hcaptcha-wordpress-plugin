@@ -87,7 +87,7 @@ class FormsPage extends ListPageBase {
 			return;
 		}
 
-		$this->list_table = new FormsTable( (string) get_plugin_page_hook( $this->option_page(), $this->parent_slug ) );
+		$this->list_table = new FormsTable( $this->get_table_page_hook() );
 
 		$this->prepare_chart_data();
 	}
@@ -114,7 +114,7 @@ class FormsPage extends ListPageBase {
 		wp_enqueue_script(
 			self::HANDLE,
 			constant( 'HCAPTCHA_URL' ) . "/assets/js/forms$this->min_suffix.js",
-			[ 'chart', 'chart-adapter-date-fns' ],
+			[ 'chart', 'chart-adapter-date-fns', ListPageBase::HANDLE ],
 			constant( 'HCAPTCHA_VERSION' ),
 			true
 		);
@@ -126,7 +126,6 @@ class FormsPage extends ListPageBase {
 				'ajaxUrl'     => admin_url( 'admin-ajax.php' ),
 				'bulkAction'  => self::BULK_ACTION,
 				'bulkNonce'   => wp_create_nonce( self::BULK_ACTION ),
-				'bulkMessage' => $this->get_clean_transient(),
 				'missingDate' => __( 'Please apply a date filter before performing a bulk action.', 'hcaptcha-for-forms-and-more' ),
 				'served'      => $this->served,
 				'servedLabel' => __( 'Served', 'hcaptcha-for-forms-and-more' ),
@@ -218,7 +217,7 @@ class FormsPage extends ListPageBase {
 		$date_format = $this->get_date_format( $this->list_table->served );
 
 		foreach ( $this->list_table->served as $item ) {
-			$time_gmt = strtotime( $item->date_gmt );
+			$time_gmt = strtotime( $item->date_gmt . ' UTC' );
 			$date     = wp_date( $date_format, $time_gmt );
 
 			$this->served[ $date ] = $this->served[ $date ] ?? 0;

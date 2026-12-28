@@ -143,7 +143,6 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 	 * Test validate().
 	 *
 	 * @noinspection PhpUndefinedFunctionInspection
-	 * @noinspection JsonEncodingApiUsageInspection
 	 * @noinspection AmbiguousMethodsCallsInArrayMappingInspection
 	 */
 	public function test_validate(): void {
@@ -158,14 +157,14 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 			];
 		}
 
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
-		$_POST['formData'] = json_encode( [ 'id' => (string) $form_id ] );
-
-		$field          = [
+		$field = [
 			'id'    => 90,
 			'value' => 'some value',
 		];
-		$data['fields'] = $fields;
+		$data  = [
+			'id'     => (string) $form_id,
+			'fields' => $fields,
+		];
 
 		$this->prepare_verify_request( $field['value'] );
 		$this->prepare_widget_id( $form_id );
@@ -180,7 +179,6 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 	 *
 	 * @noinspection PhpUndefinedFunctionInspection
 	 * @noinspection AmbiguousMethodsCallsInArrayMappingInspection
-	 * @noinspection JsonEncodingApiUsageInspection
 	 */
 	public function test_validate_without_field(): void {
 		$form_id = $this->create_ninja_form();
@@ -194,14 +192,14 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 			];
 		}
 
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
-		$_POST['formData'] = json_encode( [ 'id' => (string) $form_id ] );
-
-		$field          = [
+		$field = [
 			'id'    => 90,
 			'value' => '',
 		];
-		$data['fields'] = $fields;
+		$data  = [
+			'id'     => (string) $form_id,
+			'fields' => $fields,
+		];
 
 		$this->prepare_verify_request( '', false );
 		$this->prepare_widget_id( $form_id );
@@ -216,7 +214,6 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 	 *
 	 * @noinspection PhpUndefinedFunctionInspection
 	 * @noinspection AmbiguousMethodsCallsInArrayMappingInspection
-	 * @noinspection JsonEncodingApiUsageInspection
 	 */
 	public function test_validate_not_validated(): void {
 		$form_id = $this->create_ninja_form();
@@ -230,14 +227,14 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 			];
 		}
 
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
-		$_POST['formData'] = json_encode( [ 'id' => (string) $form_id ] );
-
-		$field          = [
+		$field = [
 			'id'    => 90,
 			'value' => 'some value',
 		];
-		$data['fields'] = $fields;
+		$data  = [
+			'id'     => (string) $form_id,
+			'fields' => $fields,
+		];
 
 		$this->prepare_verify_request( $field['value'], false );
 		$this->prepare_widget_id( $form_id );
@@ -252,7 +249,6 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 	 *
 	 * @noinspection PhpUndefinedFunctionInspection
 	 * @noinspection AmbiguousMethodsCallsInArrayMappingInspection
-	 * @noinspection JsonEncodingApiUsageInspection
 	 */
 	public function test_validate_missing_widget_id(): void {
 		$form_id = $this->create_ninja_form();
@@ -266,20 +262,60 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 			];
 		}
 
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
-		$_POST['formData'] = json_encode( [ 'id' => (string) $form_id ] );
-
-		$field          = [
+		$field = [
 			'id'    => 90,
 			'value' => 'some value',
 		];
-		$data['fields'] = $fields;
+		$data  = [
+			'id'     => (string) $form_id,
+			'fields' => $fields,
+		];
 
 		$this->prepare_verify_request( $field['value'] );
 
 		$subject = new Field();
 
 		self::assertSame( 'Bad hCaptcha signature!', $subject->validate( $field, $data ) );
+	}
+
+	/**
+	 * The form is the one that Ninja Forms processes, whatever the raw request contains.
+	 *
+	 * @noinspection JsonEncodingApiUsageInspection
+	 */
+	public function test_validate_uses_native_form_id(): void {
+		$form_id     = $this->create_ninja_form( true );
+		$excluded_id = $this->create_ninja_form( true );
+
+		[ $captcha, $fields ] = $this->prepare_email_submission( $form_id, 'reader@example.com' );
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
+		$_POST['formData'] = json_encode(
+			[
+				'fields' => [ [ 'value' => 'The sum is <b 100' ] ],
+				'id'     => (string) $form_id,
+			]
+		);
+
+		self::assertNull( $this->validate( $captcha, $form_id . '_1', $fields ) );
+
+		// An exclusion of one form does not affect another one.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
+		$_POST['formData'] = json_encode( [ 'id' => (string) $excluded_id ] );
+		$captcha['value']  = '';
+
+		$this->prepare_widget_id( $excluded_id );
+		hcaptcha()->has_result = false;
+		add_filter(
+			'hcap_protect_form',
+			static function ( $value, $source, $id ) use ( $excluded_id ) {
+				return $excluded_id !== $id && $value;
+			},
+			10,
+			3
+		);
+
+		self::assertSame( 'Bad hCaptcha signature!', $this->validate( $captcha, $form_id, $fields ) );
 	}
 
 	/**
@@ -308,7 +344,7 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 
 		self::assertSame(
 			'Please use a permanent email address.',
-			( new Field() )->validate( $captcha, [ 'fields' => $fields ] )
+			$this->validate( $captcha, $target_id, $fields )
 		);
 	}
 
@@ -332,7 +368,7 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 
 		self::assertSame(
 			'Please use a permanent email address.',
-			( new Field() )->validate( $captcha, [ 'fields' => $fields ] )
+			$this->validate( $captcha, $form_id, $fields )
 		);
 	}
 
@@ -343,7 +379,7 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 		$form_id              = $this->create_ninja_form( true );
 		[ $captcha, $fields ] = $this->prepare_email_submission( $form_id, 'reader@example.com' );
 
-		self::assertNull( ( new Field() )->validate( $captcha, [ 'fields' => $fields ] ) );
+		self::assertNull( $this->validate( $captcha, $form_id, $fields ) );
 	}
 
 	/**
@@ -371,7 +407,7 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 		try {
 			self::assertSame(
 				'Please use a permanent email address.',
-				( new Field() )->validate( $captcha, [ 'fields' => $fields ] )
+				$this->validate( $captcha, $form_id, $fields )
 			);
 		} finally {
 			remove_filter( 'ninja_forms_get_fields', $as_arrays );
@@ -395,7 +431,7 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 		add_filter( 'ninja_forms_get_fields', $with_invalid_field, 10, 2 );
 
 		try {
-			self::assertNull( ( new Field() )->validate( $captcha, [ 'fields' => $fields ] ) );
+			self::assertNull( $this->validate( $captcha, $form_id, $fields ) );
 		} finally {
 			remove_filter( 'ninja_forms_get_fields', $with_invalid_field );
 		}
@@ -418,7 +454,26 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 		[ $captcha, $fields ] = $this->prepare_email_submission( $form_id, 'reader@sec055-disposable.test' );
 		self::assertSame(
 			'Please use a permanent email address.',
-			( new Field() )->validate( $captcha, [ 'fields' => $fields ] )
+			$this->validate( $captcha, $form_id, $fields )
+		);
+	}
+
+	/**
+	 * Validate the field with the data that Ninja Forms passes.
+	 *
+	 * @param array      $captcha The hCaptcha field.
+	 * @param int|string $form_id Form ID.
+	 * @param array      $fields  Submitted fields.
+	 *
+	 * @return string|null
+	 */
+	private function validate( array $captcha, $form_id, array $fields ): ?string {
+		return ( new Field() )->validate(
+			$captcha,
+			[
+				'id'     => (string) $form_id,
+				'fields' => $fields,
+			]
 		);
 	}
 
@@ -429,7 +484,6 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 	 * @param string $email   Submitted target email.
 	 *
 	 * @return array{0: array, 1: array}
-	 * @noinspection JsonEncodingApiUsageInspection
 	 */
 	private function prepare_email_submission( int $form_id, string $email ): array {
 		$fields  = [];
@@ -450,8 +504,6 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 		}
 
 		self::assertNotEmpty( $captcha );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
-		$_POST['formData'] = json_encode( [ 'id' => (string) $form_id ] );
 		$this->prepare_verify_request( $captcha['value'] );
 		$this->prepare_widget_id( $form_id );
 		hcaptcha()->settings()->set( 'disposable_email', [ 'on' ] );
@@ -569,5 +621,42 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 		$submit_field->save();
 
 		return $form_id;
+	}
+
+	/**
+	 * A saved email child in any repeater row participates in the policy.
+	 */
+	public function test_repeater_email(): void {
+		$form_id = $this->create_ninja_form( true );
+		$parent  = Ninja_Forms()->form( $form_id )->field()->get();
+		$parent->update_setting( 'label', 'Guests' );
+		$parent->update_setting( 'key', 'guests' );
+		$parent->update_setting( 'type', 'repeater' );
+		$parent->update_setting( 'order', 5 );
+		$parent->save();
+
+		$id    = $parent->get_id();
+		$child = $id . '.1';
+		$parent->update_setting(
+			'fields',
+			[
+				[
+					'id'   => $child,
+					'type' => 'email',
+				],
+			]
+		);
+		$parent->save();
+
+		[ $captcha, $fields ]   = $this->prepare_email_submission( $form_id, 'reader@example.com' );
+		$fields[ $id ]['value'] = [
+			$child . '_0' => [ 'value' => 'first@example.com' ],
+			$child . '_1' => [ 'value' => 'other@sec055-disposable.test' ],
+		];
+
+		self::assertSame(
+			'Please use a permanent email address.',
+			$this->validate( $captcha, $form_id, $fields )
+		);
 	}
 }

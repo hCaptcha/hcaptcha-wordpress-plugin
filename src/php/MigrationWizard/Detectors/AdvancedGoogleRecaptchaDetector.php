@@ -47,7 +47,11 @@ class AdvancedGoogleRecaptchaDetector extends AbstractDetector {
 	private const PLUGIN_SURFACES = [
 		'wc_login'         => 'WooCommerce',
 		'wc_lost_password' => 'WooCommerce',
+		'wc_register'      => 'WooCommerce',
+		'wc_checkout'      => 'WooCommerce',
+		'wc_order_pay'     => 'WooCommerce',
 		'edd_login'        => 'Easy_Digital_Downloads',
+		'edd_register'     => 'Easy_Digital_Downloads',
 	];
 
 	/**

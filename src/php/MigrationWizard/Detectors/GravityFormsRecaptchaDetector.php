@@ -69,7 +69,7 @@ class GravityFormsRecaptchaDetector extends AbstractDetector {
 					'recaptcha',
 					$surface_id,
 					DetectionResult::CONFIDENCE_MEDIUM,
-					'Gravity Forms has reCAPTCHA keys configured. Individual forms may use reCAPTCHA fields.'
+					__( 'Gravity Forms has reCAPTCHA keys configured. Individual forms may use reCAPTCHA fields.', 'hcaptcha-for-forms-and-more' )
 				);
 			}
 		}

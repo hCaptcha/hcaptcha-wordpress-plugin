@@ -70,6 +70,8 @@ class LostPassword {
 	protected function init_hooks(): void {
 		add_action( 'wppb_recover_password_before_content_output', [ $this, 'add_captcha' ] );
 		add_filter( 'pre_do_shortcode_tag', [ $this, 'verify' ], 10, 4 );
+		add_filter( 'wppb_before_processing_email_from_forms', [ $this, 'verify_before_lookup' ] );
+		add_filter( 'wppb_recover_password_sent_message1', [ $this, 'verify_recovery_email' ], PHP_INT_MAX );
 		add_filter( 'wppb_recover_password_extra_validation', [ $this, 'verify_reset_password' ], 10, 2 );
 		add_filter( 'wppb_recover_password_displayed_message1', [ $this, 'recover_password_displayed_message1' ] );
 	}
@@ -142,6 +144,46 @@ class LostPassword {
 	}
 
 	/**
+	 * Verify the form before Profile Builder looks for the account.
+	 *
+	 * Elementor widgets and Divi modules process the form without the shortcode. With an empty name,
+	 * Profile Builder shows the same hCaptcha error whether the account exists or not.
+	 *
+	 * @param string|mixed $username_email Username or email.
+	 *
+	 * @return string|mixed
+	 */
+	public function verify_before_lookup( $username_email ) {
+		// Other forms of Profile Builder use this filter too.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput
+		if ( self::POST_VALUE !== ( $_POST[ self::POST_KEY ] ?? '' ) ) {
+			return $username_email;
+		}
+
+		$this->error_message = API::verify_post( self::NONCE, self::ACTION, $this->get_expected_id() );
+
+		return null === $this->error_message ? $username_email : '';
+	}
+
+	/**
+	 * Stop mail and key generation for direct widget renders as well as shortcodes.
+	 *
+	 * @param mixed $message Native recovery result.
+	 *
+	 * @return mixed
+	 */
+	public function verify_recovery_email( $message ) {
+		$this->error_message = API::verify_post( self::NONCE, self::ACTION, $this->get_expected_id() );
+
+		if ( null === $this->error_message ) {
+			return $message;
+		}
+
+		// Profile Builder uses this marker to skip both the user query and recovery mail.
+		return 'wppb_captcha_error';
+	}
+
+	/**
 	 * Verify hCaptcha at Profile Builder's final password-reset boundary.
 	 *
 	 * @param string|mixed $message Native validation message.
@@ -178,7 +220,9 @@ class LostPassword {
 			return $message;
 		}
 
-		$_POST['username_email'] = $this->username_email;
+		if ( '' !== $this->username_email ) {
+			$_POST['username_email'] = $this->username_email;
+		}
 
 		return '<p class="wppb-warning">' . $this->error_message . '</p>';
 	}

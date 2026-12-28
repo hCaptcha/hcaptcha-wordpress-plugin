@@ -56,6 +56,21 @@ if ( PHP_VERSION_ID >= 80500 ) {
 
 require_once $hcaptcha_path . '/.codeception/_support/FunctionMockerExtension.php';
 
+// WooCommerce creates the same placeholder in each process. WPBrowser deletes its files after the test.
+$test_uploads = getenv( 'HCAPTCHA_TEST_UPLOADS' );
+if ( $test_uploads ) {
+	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Register before WPLoader boots WordPress.
+	$GLOBALS['wp_filter']['upload_dir'][10][] = [
+		'accepted_args' => 1,
+		'function'      => static function ( array $uploads ) use ( $test_uploads ): array {
+			$uploads['basedir'] = $test_uploads;
+			$uploads['path']    = $test_uploads . $uploads['subdir'];
+
+			return $uploads;
+		},
+	];
+}
+
 // WordPress's test bootstrap removes core ability categories, which active themes may need.
 // This global bootstrap runs before WPLoader, while the suite bootstraps run after WordPress.
 // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Register the hook before WordPress loads its hook API.

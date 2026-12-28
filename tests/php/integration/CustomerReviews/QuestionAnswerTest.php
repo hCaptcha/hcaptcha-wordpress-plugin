@@ -40,6 +40,21 @@ class QuestionAnswerTest extends HCaptchaWPTestCase {
 		self::assertSame( '', ob_get_clean() );
 	}
 
+	/** Q&A shortcodes also appear on independent pages. */
+	public function test_question_shortcode(): void {
+		$subject = new QuestionAnswer();
+		$button  = '<div class="cr-review-form-buttons"><button type="button" class="cr-review-form-submit" data-crcptcha="">Send</button></div>';
+		$result  = $subject->protect_shortcode( $button, 'cusrev_qna' );
+		self::assertSame( $button, $subject->protect_shortcode( $button, 'other' ) );
+		self::assertSame( 1, substr_count( $result, 'name="hcaptcha-widget-id"' ) );
+		self::assertSame( $result, $subject->protect_shortcode( $result, 'cusrev_qna' ) );
+		ob_start();
+		$subject->print_footer_scripts();
+		$footer = (string) ob_get_clean();
+		self::assertStringContainsString( '<template id="hcaptcha-cr-answer">', $footer );
+		self::assertStringContainsString( 'name="hcaptcha_customer_reviews_nonce"', $footer );
+	}
+
 	/**
 	 * Wrap the native Q&A callback and place one challenge before its submit button.
 	 */
@@ -50,7 +65,7 @@ class QuestionAnswerTest extends HCaptchaWPTestCase {
 			[
 				'cr_qna' => [
 					'callback' => static function ( $attributes ) use ( $template ): void {
-						self::assertSame( [ 'product_id' => 42 ], $attributes );
+						self::assertContains( $attributes['product_id'], [ 42, 21 ] );
 						// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Test fixture.
 						echo $template;
 					},
@@ -88,5 +103,21 @@ class QuestionAnswerTest extends HCaptchaWPTestCase {
 		echo $template;
 		$subject->add_captcha( 'single-product/tabs/tabs.php', '', '', [] );
 		self::assertSame( $template, ob_get_clean() );
+
+		ob_start();
+		call_user_func( $tabs['cr_qna']['callback'], [ 'product_id' => 21 ] );
+		$second = (string) ob_get_clean();
+		self::assertSame( 1, substr_count( $second, 'name="hcaptcha-widget-id"' ) );
+	}
+
+	/** The stored parent identifies a Q&A reply even without an explicit comment type. */
+	public function test_core_qna_replies(): void {
+		$subject = new QuestionAnswer();
+		$parent  = self::factory()->comment->create( [ 'comment_type' => 'cr_qna' ] );
+
+		self::assertSame( 10, has_filter( 'pre_comment_approved', [ $subject, 'verify_reply' ] ) );
+		self::assertSame( 1, $subject->verify_reply( 1, [] ) );
+		self::assertWPError( $subject->verify_reply( 1, [ 'comment_parent' => $parent ] ) );
+		self::assertWPError( $subject->verify_reply( 1, [ 'comment_type' => 'cr_qna' ] ) );
 	}
 }

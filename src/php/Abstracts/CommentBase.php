@@ -11,6 +11,7 @@ use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Helpers\Request;
+use HCaptcha\WP\Comment;
 use WP_Error;
 use WP_REST_Request;
 
@@ -22,7 +23,7 @@ abstract class CommentBase {
 	/**
 	 * Signature group.
 	 */
-	protected const SIGNATURE_GROUP = 'comment';
+	public const SIGNATURE_GROUP = 'comment';
 
 	/**
 	 * The hCaptcha was shown by the current class.
@@ -66,13 +67,7 @@ abstract class CommentBase {
 	 * @return array|WP_Error
 	 */
 	public function verify_rest_comment( $prepared_comment, WP_REST_Request $request ) {
-		// Match the route as WP_REST_Server does: its pattern also matches a trailing newline.
-		if (
-			! $request->is_method( 'POST' ) ||
-			1 !== preg_match( '@^/wp/v2/comments$@i', $request->get_route() ) ||
-			'note' === $request['type'] ||
-			is_wp_error( $prepared_comment )
-		) {
+		if ( ! self::is_rest_submission( $prepared_comment, $request ) ) {
 			return $prepared_comment;
 		}
 
@@ -90,9 +85,74 @@ abstract class CommentBase {
 		$this->form_id                     = (int) ( $comment_data['comment_post_ID'] ?? 0 );
 		$comment_data['comment_author_IP'] = hcap_get_user_ip();
 		$entry                             = $this->get_entry( $comment_data );
-		$entry['post_data']                = $request->get_params();
 		$entry['nonce_name']               = static::NONCE;
 		$entry['nonce_action']             = static::ACTION;
+		$this->result                      = self::verify_rest_entry( $entry, $request );
+
+		if ( null !== $this->result ) {
+			return new WP_Error( 'invalid_hcaptcha', (string) $this->result, [ 'status' => 400 ] );
+		}
+
+		return $prepared_comment;
+	}
+
+	/**
+	 * Verify a REST comment to the post, where another plugin provides the comment form.
+	 *
+	 * @param array|WP_Error|mixed $prepared_comment Prepared comment or an earlier error.
+	 * @param WP_REST_Request      $request          REST request.
+	 * @param array                $entry            Verification entry with the identity of the form.
+	 *
+	 * @return array|WP_Error|mixed
+	 */
+	public static function verify_rest_form( $prepared_comment, WP_REST_Request $request, array $entry ) {
+		$wp_comment = hcaptcha()->get( Comment::class );
+
+		if (
+			! self::is_rest_submission( $prepared_comment, $request ) ||
+			// Moderators do not need the form, they can also reply from applications.
+			current_user_can( 'moderate_comments' ) ||
+			// The WordPress integration verifies comments to any post.
+			( $wp_comment && false !== has_filter( 'rest_preprocess_comment', [ $wp_comment, 'verify_rest_comment' ] ) )
+		) {
+			return $prepared_comment;
+		}
+
+		$entry['data'] = EntryData::from_array( (array) $prepared_comment, [] );
+		$entry         = EntryData::with_emails( $entry, [ $prepared_comment['comment_author_email'] ?? '' ] );
+		$error         = self::verify_rest_entry( $entry, $request );
+
+		return null === $error ? $prepared_comment : new WP_Error( 'invalid_hcaptcha', $error, [ 'status' => 400 ] );
+	}
+
+	/**
+	 * Whether the request creates a comment via the WordPress REST API.
+	 *
+	 * @param array|WP_Error|mixed $prepared_comment Prepared comment or an earlier error.
+	 * @param WP_REST_Request      $request          REST request.
+	 *
+	 * @return bool
+	 */
+	private static function is_rest_submission( $prepared_comment, WP_REST_Request $request ): bool {
+		// Match the route as WP_REST_Server does: its pattern also matches a trailing newline.
+		return (
+			'POST' === $request->get_method() &&
+			1 === preg_match( '@^/wp/v2/comments$@i', $request->get_route() ) &&
+			'note' !== $request['type'] &&
+			! is_wp_error( $prepared_comment )
+		);
+	}
+
+	/**
+	 * Verify hCaptcha sent in the REST request.
+	 *
+	 * @param array           $entry   Verification entry.
+	 * @param WP_REST_Request $request REST request.
+	 *
+	 * @return string|null
+	 */
+	private static function verify_rest_entry( array $entry, WP_REST_Request $request ): ?string {
+		$entry['post_data'] = $request->get_params();
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Restore unrelated POST data after checking this REST request.
 		$original_post = $_POST;
@@ -101,16 +161,25 @@ abstract class CommentBase {
 		$_POST = [];
 
 		try {
-			$this->result = API::verify( $entry );
+			return API::verify( $entry );
 		} finally {
 			$_POST = $original_post;
 		}
+	}
 
-		if ( null !== $this->result ) {
-			return new WP_Error( 'invalid_hcaptcha', (string) $this->result, [ 'status' => 400 ] );
+	/**
+	 * Resolve the target of comment_form(), which can differ from the queried post.
+	 *
+	 * @param string $submit_field Submit field including WordPress comment ID fields.
+	 *
+	 * @return int
+	 */
+	public static function get_comment_post_id( string $submit_field ): int {
+		if ( preg_match( '~<input\b(?=[^>]*\bname=["\']comment_post_ID["\'])[^>]*\bvalue=["\'](\d+)["\']~i', $submit_field, $matches ) ) {
+			return (int) $matches[1];
 		}
 
-		return $prepared_comment;
+		return get_queried_object_id();
 	}
 
 	/**
@@ -123,12 +192,18 @@ abstract class CommentBase {
 	}
 
 	/**
-	 * Display signature.
+	 * Display the signature for the current form, even when another integration rendered it.
+	 *
+	 * @param array|mixed $args Current form arguments.
 	 *
 	 * @return void
 	 */
-	public function display_signature(): void {
-		HCaptcha::display_signature( static::class, $this->form_id, $this->hcaptcha_shown );
+	public function display_signature( $args = [] ): void {
+		$args    = (array) $args;
+		$form_id = $args['id']['form_id'] ?? $this->form_id;
+		$shown   = isset( $args['action'] ) ? static::ACTION === $args['action'] : $this->hcaptcha_shown;
+
+		HCaptcha::display_signature( static::class, $form_id, $shown );
 	}
 
 	/**
@@ -139,19 +214,29 @@ abstract class CommentBase {
 	 * @return array
 	 */
 	public function verify( $comment_data ): array {
-		$comment_data = (array) $comment_data;
-
-		if ( ! Request::is_frontend() && ! $this->is_native_comment_submission() ) {
+		if ( ! self::is_page_submission() ) {
 			// Skip other transports; WPDiscuz handles its own AJAX comment submissions.
 			$this->result = null;
 
-			return $comment_data;
+			return (array) $comment_data;
 		}
 
+		return $this->verify_submission( $comment_data );
+	}
+
+	/**
+	 * Verify the submitted comment form.
+	 *
+	 * @param array|mixed $comment_data Comment data.
+	 *
+	 * @return array
+	 */
+	public function verify_submission( $comment_data ): array {
+		$comment_data  = (array) $comment_data;
 		$this->form_id = (int) ( $comment_data['comment_post_ID'] ?? 0 );
 		$this->result  = HCaptcha::check_signature( static::class, $this->form_id );
 
-		if ( true === $this->result ) {
+		if ( true === $this->result && $this->can_delegate() ) {
 			return $comment_data;
 		}
 
@@ -177,6 +262,15 @@ abstract class CommentBase {
 	}
 
 	/**
+	 * Whether the comment form is sent by the page itself, without a script.
+	 *
+	 * @return bool
+	 */
+	protected static function is_page_submission(): bool {
+		return Request::is_frontend() || self::is_native_comment_submission();
+	}
+
+	/**
 	 * Whether WordPress itself is handling the submitted comment.
 	 *
 	 * WooCommerce may define DOING_AJAX from a query argument even when the
@@ -184,7 +278,7 @@ abstract class CommentBase {
 	 *
 	 * @return bool
 	 */
-	private function is_native_comment_submission(): bool {
+	public static function is_native_comment_submission(): bool {
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Server-provided filesystem path must retain its separators.
 		$script = $_SERVER['SCRIPT_FILENAME'] ?? '';
 
@@ -270,5 +364,10 @@ abstract class CommentBase {
 			'source'  => HCaptcha::get_class_source( static::class ),
 			'form_id' => $form_id,
 		];
+	}
+
+	/** Whether a signed delegation still applies to this submission. */
+	protected function can_delegate(): bool {
+		return true;
 	}
 }

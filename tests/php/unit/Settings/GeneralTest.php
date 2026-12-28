@@ -222,7 +222,7 @@ class GeneralTest extends HCaptchaTestCase {
 		$subject->shouldReceive( 'update_option' )->once()->with( 'honeypot', [ 'on' ] );
 		$subject->shouldReceive( 'update_option' )->once()->with( 'set_min_submit_time', [ 'on' ] );
 		$subject->shouldReceive( 'update_option' )->once()->with( 'antispam', [ 'on' ] );
-		$subject->shouldReceive( 'auto_migration' )->once();
+		$subject->shouldReceive( 'auto_migration' )->once()->andReturn( true );
 		$subject->shouldReceive( 'update_option' )->once()->with( OnboardingWizard::OPTION_NAME, 'step 9' );
 		$subject->shouldReceive( 'tab_url' )->once()->with( $subject )->andReturn( 'https://test.test/wp-admin/admin.php?page=hcaptcha' );
 		$subject->shouldReceive( 'redirect_after_onboarding_auto_setup' )
@@ -274,7 +274,7 @@ class GeneralTest extends HCaptchaTestCase {
 		$subject->shouldReceive( 'update_option' )->once()->with( 'honeypot', [ 'on' ] );
 		$subject->shouldReceive( 'update_option' )->once()->with( 'set_min_submit_time', [ 'on' ] );
 		$subject->shouldReceive( 'update_option' )->never()->with( 'antispam', [ 'on' ] );
-		$subject->shouldReceive( 'auto_migration' )->once();
+		$subject->shouldReceive( 'auto_migration' )->once()->andReturn( true );
 		$subject->shouldReceive( 'update_option' )->once()->with( OnboardingWizard::OPTION_NAME, 'step 9' );
 		$subject->shouldReceive( 'tab_url' )->once()->with( $subject )->andReturn( 'https://test.test/wp-admin/admin.php?page=hcaptcha' );
 		$subject->shouldReceive( 'redirect_after_onboarding_auto_setup' )
@@ -336,6 +336,24 @@ class GeneralTest extends HCaptchaTestCase {
 	}
 
 	/**
+	 * Incomplete scans must leave automatic setup pending, even with no matches.
+	 */
+	public function test_auto_migration_incomplete(): void {
+		if ( ! defined( 'HOUR_IN_SECONDS' ) ) {
+			define( 'HOUR_IN_SECONDS', 3600 );
+		}
+
+		$wizard = Mockery::mock( MigrationWizard::class );
+		$wizard->shouldReceive( 'scan' )->once()->andReturn( [ 'incomplete' => [ 'Forms' ] ] );
+		$wizard->shouldReceive( 'apply' )->never();
+		$subject = Mockery::mock( General::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+		$subject->shouldReceive( 'create_migration_wizard' )->once()->andReturn( $wizard );
+
+		self::assertFalse( $subject->auto_migration() );
+	}
+
+	/**
 	 * Test auto_migration().
 	 *
 	 * @throws ReflectionException ReflectionException.
@@ -351,6 +369,15 @@ class GeneralTest extends HCaptchaTestCase {
 			'already_enabled' => [ 'wp_comment' ],
 			'results'         => [
 				[
+					'surface'               => 'customer_reviews',
+					'provider'              => 'turnstile',
+					'confidence'            => DetectionResult::CONFIDENCE_HIGH,
+					'is_migratable'         => true,
+					'hcaptcha_option_key'   => 'customer_reviews_status',
+					'hcaptcha_option_value' => 'review',
+				],
+				[
+					'provider'              => 'recaptcha',
 					'surface'               => 'wp_login',
 					'confidence'            => DetectionResult::CONFIDENCE_HIGH,
 					'is_migratable'         => true,
@@ -407,7 +434,7 @@ class GeneralTest extends HCaptchaTestCase {
 		$subject->shouldReceive( 'create_migration_wizard' )->once()->andReturn( $wizard );
 
 		$method = $this->set_method_accessibility( $subject, 'auto_migration' );
-		$method->invoke( $subject );
+		self::assertTrue( $method->invoke( $subject ) );
 		$method->setAccessible( false );
 	}
 
@@ -1260,6 +1287,13 @@ class GeneralTest extends HCaptchaTestCase {
 		self::assertStringContainsString( 'The real widget in Keys also updates live.', $output );
 		self::assertStringContainsString( 'Enable Custom Themes for live preview.', $output );
 		self::assertStringContainsString( 'data-theme-editor-preview-only="false"', $output );
+		self::assertSame( 4, substr_count( $output, 'role="tabpanel"' ) );
+		foreach ( [ 'widget', 'challenge' ] as $view ) {
+			self::assertStringContainsString( 'aria-controls="hcaptcha-theme-' . $view . '"', $output );
+			self::assertStringContainsString( 'aria-labelledby="hcaptcha-theme-' . $view . '-tab"', $output );
+		}
+		self::assertStringContainsString( 'data-theme-editor-recovery role="alert" hidden', $output );
+		self::assertStringContainsString( 'data-theme-editor-restore', $output );
 		self::assertStringNotContainsString( 'Preview only.', $output );
 	}
 

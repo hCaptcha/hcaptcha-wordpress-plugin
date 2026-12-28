@@ -35,8 +35,7 @@ document.addEventListener( 'DOMContentLoaded', function() {
 		 */
 		checkAddingHCaptcha( e ) {
 			const buttonClicked = e.target.dataset.id === dataId;
-			const classList = e.target.classList;
-			const duplicateClicked = classList !== undefined && classList.contains( 'nf-duplicate' );
+			const duplicateClicked = e.target.classList?.contains( 'nf-duplicate' ) && e.target.closest( fieldSelector );
 
 			if ( ! ( buttonClicked || duplicateClicked ) ) {
 				return;

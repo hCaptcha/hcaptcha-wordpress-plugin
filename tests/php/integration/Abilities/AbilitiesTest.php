@@ -16,6 +16,7 @@ namespace HCaptcha\Tests\Integration\Abilities;
 
 use HCaptcha\Abilities\Abilities;
 use HCaptcha\Admin\Events\Events;
+use HCaptcha\Admin\MaxMindDb;
 use HCaptcha\Settings\General;
 use HCaptcha\Settings\Integrations;
 use HCaptcha\Settings\PluginSettingsBase;
@@ -305,6 +306,26 @@ class AbilitiesTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Empty settings must remain an object in the serialized ability output.
+	 */
+	public function test_export_empty_settings(): void {
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
+		delete_option( PluginSettingsBase::OPTION_NAME );
+		$ability = wp_get_ability( 'hcaptcha/export-settings' );
+
+		foreach ( [ [], [ 'site_key' => 'site-key' ] ] as $settings ) {
+			if ( $settings ) {
+				update_option( PluginSettingsBase::OPTION_NAME, $settings );
+			}
+
+			$payload = $ability->execute( [ 'include_keys' => false ] );
+			self::assertIsArray( $payload );
+			self::assertSame( '{}', wp_json_encode( $payload['settings'] ) );
+			self::assertArrayNotHasKey( 'keys', $payload );
+		}
+	}
+
+	/**
 	 * Test export_settings() without keys.
 	 */
 	public function test_export_settings_without_keys(): void {
@@ -440,9 +461,41 @@ class AbilitiesTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Report legacy MaxMind credentials using the same rules as the import.
+	 */
+	public function test_import_legacy_maxmind_key(): void {
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
+		$subject                            = new Abilities();
+		$payload                            = ( new SettingsTransfer() )->build_export_payload();
+		$payload['settings']['maxmind_key'] = 'legacy-license';
+		$payload['settings']['theme']       = 'dark';
+
+		$result = $subject->import_settings( $payload );
+		self::assertFalse( $result['applied']['keys'] );
+		self::assertNotEmpty( $result['messages']['warnings'] );
+		self::assertNotSame( 'legacy-license', get_option( PluginSettingsBase::OPTION_NAME )['maxmind_key'] ?? '' );
+
+		$classes = $this->get_protected_property( hcaptcha(), 'loaded_classes' );
+		$db      = Mockery::mock( MaxMindDb::class );
+		$db->shouldReceive( 'activate' )->once()->with( 'legacy-license' );
+		$this->set_protected_property( hcaptcha(), 'loaded_classes', [ MaxMindDb::class => $db ] + $classes );
+
+		try {
+			$payload['allow_keys'] = true;
+			$result                = $subject->import_settings( $payload );
+			self::assertTrue( $result['applied']['keys'] );
+			self::assertSame( 'legacy-license', get_option( PluginSettingsBase::OPTION_NAME )['maxmind_key'] );
+		} finally {
+			$this->set_protected_property( hcaptcha(), 'loaded_classes', $classes );
+		}
+	}
+
+	/**
 	 * Test import_settings() applying settings and keys.
 	 */
 	public function test_import_settings_applies_with_keys(): void {
+		wp_set_current_user( $this->factory()->user->create( [ 'role' => 'administrator' ] ) );
+
 		$subject = new Abilities();
 
 		$payload_settings  = [
@@ -522,9 +575,17 @@ class AbilitiesTest extends HCaptchaWPTestCase {
 	}
 
 	/**
-	 * Test import_settings() with keys present but not allowed.
+	 * Importing credentials requires explicit opt-in, and importing hosts also requires the unfiltered HTML capability.
+	 *
+	 * @param bool  $allow_keys Whether the request opts in to importing keys.
+	 * @param bool  $can_edit   Whether the user may edit hosts.
+	 * @param array $warnings   Expected warnings.
+	 *
+	 * @dataProvider dp_test_import_settings_skips_what_is_not_allowed
 	 */
-	public function test_import_settings_skips_keys_when_not_allowed(): void {
+	public function test_import_settings_skips_what_is_not_allowed( bool $allow_keys, bool $can_edit, array $warnings ): void {
+		wp_set_current_user( $this->factory()->user->create( [ 'role' => 'administrator' ] ) );
+
 		$subject = new Abilities();
 
 		$payload_settings  = [
@@ -547,13 +608,28 @@ class AbilitiesTest extends HCaptchaWPTestCase {
 
 		$payload['settings']['site_key']   = 'smuggled-site';
 		$payload['settings']['secret_key'] = 'smuggled-secret';
+		$payload['settings']['api_host']   = 'js.enterprise.example';
 
 		update_option( PluginSettingsBase::OPTION_NAME, $existing_settings );
+
+		// The import asks hCaptcha for the license level.
+		add_filter(
+			'pre_http_request',
+			static function () {
+				return [ 'body' => '{"features":[]}' ];
+			}
+		);
+
+		if ( ! $can_edit ) {
+			$user = wp_set_current_user( $this->factory()->user->create( [ 'role' => 'subscriber' ] ) );
+			$user->add_cap( 'manage_options' );
+			self::assertFalse( current_user_can( 'unfiltered_html' ) );
+		}
 
 		$result = $subject->import_settings(
 			array_merge(
 				$payload,
-				[ 'allow_keys' => false ]
+				[ 'allow_keys' => $allow_keys ]
 			)
 		);
 
@@ -561,20 +637,37 @@ class AbilitiesTest extends HCaptchaWPTestCase {
 		self::assertTrue( $result['success'] );
 		self::assertFalse( $result['dry_run'] );
 		self::assertTrue( $result['applied']['settings'] );
-		self::assertFalse( $result['applied']['keys'] );
-		self::assertContains( 'Keys were present but were not applied.', $result['messages']['warnings'] );
+		self::assertSame( $allow_keys, $result['applied']['keys'] );
+		self::assertSame( $warnings, $result['messages']['warnings'] );
 
 		$saved = get_option( PluginSettingsBase::OPTION_NAME, [] );
 		self::assertSame( 'dark', $saved['theme'] ?? '' );
 		self::assertSame( 'compact', $saved['size'] ?? '' );
-		self::assertSame( 'keep-site', $saved['site_key'] ?? '' );
-		self::assertSame( 'keep-secret', $saved['secret_key'] ?? '' );
+		self::assertSame( $allow_keys ? 'skip-site' : 'keep-site', $saved['site_key'] ?? '' );
+		self::assertSame( $allow_keys ? 'skip-secret' : 'keep-secret', $saved['secret_key'] ?? '' );
+		self::assertSame( $allow_keys && $can_edit ? 'js.enterprise.example' : '', $saved['api_host'] ?? '' );
+	}
+
+	/**
+	 * Data provider for test_import_settings_skips_what_is_not_allowed().
+	 *
+	 * @return array
+	 */
+	public function dp_test_import_settings_skips_what_is_not_allowed(): array {
+		return [
+			'no opt-in'                         => [ false, true, [ 'Keys were present but were not applied.' ] ],
+			'opt-in'                            => [ true, true, [] ],
+			'opt-in without unfiltered HTML'    => [ true, false, [ 'Enterprise hosts were present but were not applied.' ] ],
+			'no opt-in, and no unfiltered HTML' => [ false, false, [ 'Keys were present but were not applied.' ] ],
+		];
 	}
 
 	/**
 	 * Test import_settings() reading payload from input_file.
 	 */
 	public function test_import_settings_from_input_file(): void {
+		wp_set_current_user( $this->factory()->user->create( [ 'role' => 'administrator' ] ) );
+
 		$subject = new Abilities();
 
 		$payload_settings  = [
@@ -603,6 +696,7 @@ class AbilitiesTest extends HCaptchaWPTestCase {
 			file_put_contents( $file, wp_json_encode( $payload ) );
 
 			update_option( PluginSettingsBase::OPTION_NAME, $existing_settings );
+			json_decode( '' );
 
 			$result = $subject->import_settings(
 				[

@@ -84,6 +84,8 @@ class FormsTest extends HCaptchaWPTestCase {
 	 * @return void
 	 */
 	public function test_form_contains_honeypot( string $integration_class, string $action ): void {
+		$this->open_page_with_references();
+
 		$subject = new $integration_class();
 
 		ob_start();
@@ -98,6 +100,7 @@ class FormsTest extends HCaptchaWPTestCase {
 		self::assertStringContainsString( 'name="hcap_hp_test"', $output );
 		self::assertStringContainsString( 'name="hcap_hp_sig"', $output );
 		self::assertStringContainsString( 'name="hcaptcha-widget-id"', $output );
+		self::assertStringContainsString( wp_referer_field( false ), $output );
 	}
 
 	/**

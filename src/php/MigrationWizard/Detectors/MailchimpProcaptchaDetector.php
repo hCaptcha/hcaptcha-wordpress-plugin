@@ -63,7 +63,7 @@ class MailchimpProcaptchaDetector extends AbstractDetector {
 			],
 			static function ( int $form_id ) use ( &$found ): bool {
 				$content = get_post_field( 'post_content', $form_id );
-				$found   = is_string( $content ) && preg_match( '/<input\b[^>]*\bname=[\'"]procaptcha[\'"][^>]*>/i', $content );
+				$found   = is_string( $content ) && false !== strpos( $content, '<input type="hidden" name="procaptcha">' );
 
 				return $found;
 			}
@@ -78,7 +78,7 @@ class MailchimpProcaptchaDetector extends AbstractDetector {
 				'procaptcha',
 				'mailchimp_form',
 				DetectionResult::CONFIDENCE_HIGH,
-				'Disable the Prosopo integration after verifying hCaptcha on the Mailchimp form.'
+				__( 'Disable the Prosopo integration after verifying hCaptcha on the Mailchimp form.', 'hcaptcha-for-forms-and-more' )
 			),
 		];
 	}

@@ -66,6 +66,29 @@ class FormTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Builders can render a WordPress widget directly inside other modules.
+	 */
+	public function test_direct_widget(): void {
+		$subject = new Form();
+		$form    = '<form data-source="ig-es" data-form-id="4"><input type="submit"></form>';
+		$other   = '<form data-form-id="8"><input type="submit"></form>';
+		$widget  = Mockery::mock( ES_Form_Widget::class );
+		$widget->shouldReceive( '_set' )->once()->with( -1 );
+		$widget->shouldReceive( 'widget' )->once()->andReturnUsing(
+			static function () use ( $form ): void {
+				echo $form; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Test fixture.
+			}
+		);
+		ob_start();
+		self::assertFalse( $subject->direct_widget( [], $widget, [] ) );
+		$html = ob_get_clean();
+		self::assertSame( 1, substr_count( $html, '<h-captcha' ) );
+		self::assertSame( $html, $subject->builder_content( $html ) );
+		self::assertSame( $other, $subject->builder_content( $other ) );
+		self::assertSame( 2, substr_count( $subject->builder_content( $form . $form ), '<h-captcha' ) );
+	}
+
+	/**
 	 * The native sidebar widget receives hCaptcha inside its ordinary form.
 	 *
 	 * @noinspection PhpUndefinedClassInspection
@@ -86,6 +109,63 @@ class FormTest extends HCaptchaWPTestCase {
 
 		self::assertSame( $level, ob_get_level() );
 		self::assertStringContainsString( 'h-captcha', $output );
+	}
+
+	/** A visibility filter can suppress the subscription widget before a product search. */
+	public function test_hidden_subscription_before_product_search(): void {
+		$subject = new Form();
+		$widget  = Mockery::mock( ES_Form_Widget::class );
+		ob_start();
+		$subject->dynamic_sidebar( [ 'callback' => [ $widget, 'display_callback' ] ] );
+		$subject->dynamic_sidebar( [ 'callback' => [ new stdClass(), 'display_callback' ] ] );
+		echo '<form class="woocommerce-product-search"><button type="submit">Search</button></form>';
+		$subject->dynamic_sidebar_after( 'sidebar-1', true );
+		self::assertStringNotContainsString( 'h-captcha', ob_get_clean() );
+	}
+
+	/** A subscription without an ID still needs a challenge before the next widget. */
+	public function test_sidebar_form_without_id_before_search(): void {
+		$subject = new Form();
+		$widget  = Mockery::mock( ES_Form_Widget::class );
+
+		ob_start();
+		$subject->dynamic_sidebar( [ 'callback' => [ $widget, 'display_callback' ] ] );
+		echo '<form data-source="ig-es"><button type="submit">Join</button></form>';
+		$subject->dynamic_sidebar( [ 'callback' => [ new stdClass(), 'display_callback' ] ] );
+		echo '<form role="search"><input type="submit"></form>';
+		$subject->dynamic_sidebar_after( 'sidebar-1', true );
+		$output = ob_get_clean();
+
+		self::assertSame( 1, substr_count( $output, '<h-captcha' ) );
+		self::assertStringEndsWith( '<form role="search"><input type="submit"></form>', $output );
+	}
+
+	/** A closure callback must end the previous Icegram buffer without starting another one. */
+	public function test_sidebar_closure_after_icegram_widget(): void {
+		$subject = new Form();
+		$widget  = Mockery::mock( ES_Form_Widget::class );
+		$level   = ob_get_level();
+
+		$subject->dynamic_sidebar( [ 'callback' => [ $widget, 'display_callback' ] ] );
+		$subject->dynamic_sidebar( [ 'callback' => static fn() => 'Text' ] );
+
+		self::assertSame( $level, ob_get_level() );
+	}
+
+	/** Consecutive widgets must leave the sidebar buffer balanced. */
+	public function test_multiple_sidebar_widgets(): void {
+		$subject = new Form();
+		$widget  = Mockery::mock( ES_Form_Widget::class );
+		$level   = ob_get_level();
+		ob_start();
+		foreach ( [ 1, 2, 3 ] as $id ) {
+			$subject->dynamic_sidebar( [ 'callback' => [ $widget, 'display_callback' ] ] );
+			echo '<form data-form-id="' . (int) $id . '"><button type="submit">Join</button></form>';
+		}
+		$subject->dynamic_sidebar_after( 'sidebar-1', true );
+		$output = ob_get_clean();
+		self::assertSame( $level, ob_get_level() );
+		self::assertSame( 3, substr_count( $output, '<h-captcha' ) );
 	}
 
 	/**
@@ -123,6 +203,12 @@ class FormTest extends HCaptchaWPTestCase {
 
 		self::assertStringContainsString( 'h-captcha', $output );
 		self::assertStringEndsWith( $submit . '</form>', $output );
+
+		foreach ( [ 'email-subscribers', 'email-subscribers-advanced-form' ] as $tag ) {
+			$markup = '<form data-form-id="3">' . $submit . '</form>';
+			$output = ( new Form() )->add_hcaptcha( $markup, $tag, [ 'id' => 19 ], [] );
+			self::assertSame( 1, substr_count( $output, '<h-captcha' ) );
+		}
 	}
 
 	/**
@@ -140,10 +226,11 @@ class FormTest extends HCaptchaWPTestCase {
 		);
 		Mockery::mock( 'alias:ES_Forms_Table' )
 			->shouldReceive( 'get_form_data_from_body' )
-			->andReturn( [ 'show_in_popup' => 'yes' ] );
+			->andReturn( [ 'show_in_popup' => 'yes' ], [ 'settings' => [ 'show_in_popup' => 'yes' ] ] );
 
 		$subject = new Form();
 		$markup  = '<form><input type="submit" value="Join"></form>';
+		self::assertSame( $markup, $subject->add_hcaptcha( $markup, 'email-subscribers-form', [ 'id' => 3 ], [] ) );
 		self::assertSame( $markup, $subject->add_hcaptcha( $markup, 'email-subscribers-form', [ 'id' => 3 ], [] ) );
 		ob_start();
 		$subject->print_footer_scripts();

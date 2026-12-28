@@ -112,7 +112,7 @@ class FormIdentityVerificationTest extends HCaptchaWPTestCase {
 		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value( self::EXEMPT_ID );
 
 		self::assertSame( $this->error_for_helper( $helper, 'empty' ), $this->verify_with_helper( $helper ) );
-		self::assertContains( self::EXEMPT_ID, $this->protection_checks );
+		self::assertSame( [], $this->protection_checks );
 		self::assertCount( 0, $this->remote_requests );
 	}
 
@@ -130,6 +130,7 @@ class FormIdentityVerificationTest extends HCaptchaWPTestCase {
 			$this->error_for_helper( $helper, 'bad-signature' ),
 			$this->verify_with_helper( $helper, self::PROTECTED_ID )
 		);
+		self::assertSame( [], $this->protection_checks );
 		self::assertCount( 0, $this->remote_requests );
 	}
 
@@ -144,6 +145,7 @@ class FormIdentityVerificationTest extends HCaptchaWPTestCase {
 		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value( self::EXEMPT_ID );
 
 		self::assertNull( $this->verify_with_helper( $helper, self::EXEMPT_ID ) );
+		self::assertContains( self::EXEMPT_ID, $this->protection_checks );
 		self::assertCount( 0, $this->remote_requests );
 	}
 

@@ -140,7 +140,10 @@ class AtomicFormWidget extends Atomic_Widget_Base {
 
 		wp_enqueue_script( HCaptchaHandler::HANDLE );
 
-		echo '<div class="hcaptcha-atomic-form" data-hcaptcha-atomic-widget="true">';
+		$classes   = $this->get_atomic_settings()['classes'] ?? [];
+		$classes[] = 'hcaptcha-atomic-form';
+
+		echo '<div class="' . esc_attr( implode( ' ', $classes ) ) . '" data-hcaptcha-atomic-widget="true">';
 		// phpcs:disable WordPress.Security.EscapeOutput.OutputNotEscaped -- HCaptcha::form() escapes its own output.
 		echo HCaptcha::form(
 			[

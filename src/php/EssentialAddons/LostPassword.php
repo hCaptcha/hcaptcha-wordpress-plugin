@@ -60,7 +60,11 @@ class LostPassword {
 	 * @noinspection ForgottenDebugOutputInspection
 	 */
 	public function verify(): void {
-		$error_message = API::verify_post( self::NONCE, self::ACTION, $this->get_expected_id(), [ 'data' => EntryData::from_post( [ 'username' => 'eael-user-lostpassword' ] ) ] );
+		$entry         = EntryData::with_emails(
+			[ 'data' => EntryData::from_post( [ 'username' => 'eael-user-lostpassword' ] ) ],
+			[]
+		);
+		$error_message = API::verify_post( self::NONCE, self::ACTION, $this->get_expected_id(), $entry );
 
 		if ( null === $error_message ) {
 			return;

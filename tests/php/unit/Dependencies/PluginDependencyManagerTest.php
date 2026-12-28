@@ -74,6 +74,10 @@ class PluginDependencyManagerTest extends HCaptchaTestCase {
 
 		self::assertSame( [ 'base/base.php' ], array_column( $plan['items'], 'plugin' ) );
 		self::assertSame( [ 'Base' ], array_column( $plan['items'], 'name' ) );
+
+		$plan = $manager->get_activation_plan( [ 'pro/pro.php', 'base/base.php' ], [ 'foundation/foundation.php' ] );
+		self::assertSame( [ 'base/base.php' ], array_column( $plan['items'], 'plugin' ) );
+		self::assertSame( [ 0 ], array_column( $plan['items'], 'depth' ) );
 	}
 
 	/**

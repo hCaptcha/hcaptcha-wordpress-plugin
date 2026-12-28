@@ -139,7 +139,7 @@ class NotificationsTest extends HCaptchaWPTestCase {
 				'title'   => 'Support for Enterprise features',
 				'message' => 'The hCaptcha plugin commenced support for Enterprise features. Solve your fraud and abuse problem today.',
 				'button'  => [
-					'url'  => 'https://www.hcaptcha.com/#enterprise-features/?r=wp&utm_source=wordpress&utm_medium=wpplugin&utm_campaign=not',
+					'url'  => 'https://www.hcaptcha.com/?r=wp&utm_source=wordpress&utm_medium=wpplugin&utm_campaign=not#enterprise-features',
 					'text' => 'Get started',
 				],
 			],
@@ -235,6 +235,9 @@ class NotificationsTest extends HCaptchaWPTestCase {
 			],
 		];
 
+		$events_message  = '<a href="http://test.test/wp-admin/options-general.php?page=hcaptcha&tab=advanced#statistics_1" target="_blank">Turn on statistics</a> to view recorded form events.';
+		$passive_message = 'Select <a href="http://test.test/wp-admin/options-general.php?page=hcaptcha&tab=general#size" target="_blank">Invisible Size</a> to use passive mode without a visible widget.';
+
 		switch ( $setting ) {
 			case 'not_empty_keys':
 				$site_key   = 'some_key';
@@ -250,6 +253,8 @@ class NotificationsTest extends HCaptchaWPTestCase {
 				unset( $expected['register'] );
 				break;
 			case 'pro':
+				$expected['events_page']['message']  = $events_message;
+				$expected['passive-mode']['message'] = $passive_message;
 				unset( $expected['pro-free-trial'] );
 				update_option(
 					'hcaptcha_settings',
@@ -261,9 +266,15 @@ class NotificationsTest extends HCaptchaWPTestCase {
 				break;
 			case 'statistics':
 				unset( $expected['statistics'] );
+				$expected['events_page']['message'] = '<a href="https://dashboard.hcaptcha.com/?r=wp&utm_source=wordpress&utm_medium=wpplugin&utm_campaign=not" target="_blank">Upgrade to Pro</a> to view recorded form events.';
+				$expected['events_page']['button']  = [
+					'url'  => 'https://dashboard.hcaptcha.com/?r=wp&utm_source=wordpress&utm_medium=wpplugin&utm_campaign=not',
+					'text' => 'Upgrade to Pro',
+				];
 				update_option( 'hcaptcha_settings', [ 'statistics' => 'on' ] );
 				break;
 			case 'statistics and pro':
+				$expected['passive-mode']['message'] = $passive_message;
 				unset( $expected['statistics'], $expected['events_page'], $expected['pro-free-trial'] );
 				update_option(
 					'hcaptcha_settings',
@@ -279,6 +290,7 @@ class NotificationsTest extends HCaptchaWPTestCase {
 				update_option( 'hcaptcha_settings', [ 'force' => [ 'on' ] ] );
 				break;
 			case 'pro and invisible':
+				$expected['events_page']['message'] = $events_message;
 				unset( $expected['passive-mode'], $expected['pro-free-trial'] );
 				update_option(
 					'hcaptcha_settings',
@@ -388,6 +400,8 @@ class NotificationsTest extends HCaptchaWPTestCase {
 
 		$expected_url = "http://test.test/wp-admin/?page=wpcf7&post=$form_id&action=edit#postbox-container-live";
 
+		hcaptcha()->settings()->set( 'cf7_status', [ 'live' ] );
+
 		$subject = Mockery::mock( Notifications::class )->makePartial();
 		$subject->shouldAllowMockingProtectedMethods();
 
@@ -405,6 +419,14 @@ class NotificationsTest extends HCaptchaWPTestCase {
 			],
 			$notifications['admin-cf7']
 		);
+
+		foreach ( [ 'form', 'embed' ] as $mode ) {
+			hcaptcha()->settings()->set( 'cf7_status', [ $mode ] );
+			$button = $subject->get_notifications()['admin-cf7']['button'];
+
+			self::assertSame( 'Enable live form', $button['text'] );
+			self::assertStringEndsWith( 'tab=integrations#cf7_status_3', $button['url'] );
+		}
 	}
 
 	/**
@@ -517,8 +539,8 @@ class NotificationsTest extends HCaptchaWPTestCase {
 			<span>
 				<span id="hcaptcha-navigation-page">1</span> of <span id="hcaptcha-navigation-pages">3</span>
 			</span>
-			<a class="prev button disabled"></a>
-			<a class="next button "></a>
+			<button type="button" class="prev button disabled" aria-label="Previous notification" disabled></button>
+			<button type="button" class="next button " aria-label="Next notification"></button>
 		</div>
 	</div>
 </div>
@@ -534,7 +556,7 @@ class NotificationsTest extends HCaptchaWPTestCase {
 
 		$header  = '<div id="hcaptcha-notifications" class=""> <div id="hcaptcha-notifications-header"> Notifications </div>';
 		$body    = '<div .+</div>';
-		$footer  = '<div id="hcaptcha-notifications-footer"> <div id="hcaptcha-navigation"> <span> <span id="hcaptcha-navigation-page">1</span> of <span id="hcaptcha-navigation-pages">x</span> </span> <a class="prev button disabled"></a> <a class="next button "></a> </div> </div> </div>';
+		$footer  = '<div id="hcaptcha-notifications-footer"> <div id="hcaptcha-navigation"> <span> <span id="hcaptcha-navigation-page">1</span> of <span id="hcaptcha-navigation-pages">x</span> </span> <button type="button" class="prev button disabled" aria-label="Previous notification" disabled></button> <button type="button" class="next button " aria-label="Next notification"></button> </div> </div> </div>';
 		$pattern = "#($header) ($body) ($footer)#";
 
 		preg_match( $pattern, $expected, $expected_matches );
@@ -818,6 +840,7 @@ class NotificationsTest extends HCaptchaWPTestCase {
 			'ajaxUrl'                   => 'http://test.test/wp-admin/admin-ajax.php',
 			'dismissNotificationAction' => Notifications::DISMISS_NOTIFICATION_ACTION,
 			'dismissNotificationNonce'  => wp_create_nonce( Notifications::DISMISS_NOTIFICATION_ACTION ),
+			'dismissNotificationError'  => __( 'Error dismissing notification.', 'hcaptcha-for-forms-and-more' ),
 			'resetNotificationAction'   => Notifications::RESET_NOTIFICATIONS_ACTION,
 			'resetNotificationNonce'    => wp_create_nonce( Notifications::RESET_NOTIFICATIONS_ACTION ),
 		];

@@ -7,7 +7,9 @@
 
 namespace HCaptcha\MigrationWizard\Detectors;
 
+use HCaptcha\CF7\CF7;
 use HCaptcha\MigrationWizard\DetectionResult;
+use WPCF7_ContactForm;
 
 /**
  * Detects Really Simple CAPTCHA tags in Contact Form 7 forms.
@@ -47,6 +49,10 @@ class ReallySimpleCaptchaDetector extends AbstractDetector {
 	 * @return DetectionResult[]
 	 */
 	public function detect(): array {
+		if ( ! function_exists( 'wpcf7_contact_form' ) ) {
+			return [];
+		}
+
 		$found = false;
 
 		$this->each_post(
@@ -55,8 +61,10 @@ class ReallySimpleCaptchaDetector extends AbstractDetector {
 				'post_status' => [ 'publish', 'private' ],
 			],
 			static function ( int $form_id ) use ( &$found ): bool {
-				$form  = get_post_meta( $form_id, '_form', true );
-				$found = is_string( $form ) && false !== strpos( $form, '[captchac' ) && false !== strpos( $form, '[captchar' );
+				$form  = wpcf7_contact_form( $form_id );
+				$found = $form instanceof WPCF7_ContactForm
+					&& CF7::has_rsc_tag( $form, 'captchac' )
+					&& CF7::has_rsc_tag( $form, 'captchar' );
 
 				return $found;
 			},
@@ -72,7 +80,7 @@ class ReallySimpleCaptchaDetector extends AbstractDetector {
 				'really_simple_captcha',
 				'cf7_replace_rsc',
 				DetectionResult::CONFIDENCE_HIGH,
-				'Contact Form 7 contains Really Simple CAPTCHA tags. Check each form after replacement.'
+				__( 'Contact Form 7 contains Really Simple CAPTCHA tags. Check each form after replacement.', 'hcaptcha-for-forms-and-more' )
 			),
 		];
 	}

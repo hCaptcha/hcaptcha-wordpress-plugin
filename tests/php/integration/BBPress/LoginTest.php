@@ -231,5 +231,12 @@ class LoginTest extends HCaptchaPluginWPTestCase {
 			$subject->defer_auto_verification( $registered_form, $login_path, 'bad-widget-id' )
 		);
 		self::assertNull( $subject->defer_auto_verification( $registered_form, $login_path, $widget_id ) );
+
+		$_GET['action'] = 'lostpassword';
+		self::assertSame( $registered_form, $subject->defer_auto_verification( $registered_form, $login_path, $widget_id ) );
+		$_POST['action'] = 'retrievepassword';
+		self::assertSame( $registered_form, $subject->defer_auto_verification( $registered_form, $login_path, $widget_id ) );
+		$_POST['action'] = 'entered_recovery_mode';
+		self::assertNull( $subject->defer_auto_verification( $registered_form, $login_path, $widget_id ) );
 	}
 }

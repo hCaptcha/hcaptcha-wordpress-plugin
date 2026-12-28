@@ -4,6 +4,11 @@
  * Tests for assets/js/kagg-dialog.js
  */
 
+afterEach( () => {
+	window.removeEventListener( 'DOMContentLoaded', window.kaggDialog.ready );
+	delete window.kaggDialog;
+} );
+
 describe( 'kagg-dialog.js', () => {
 	beforeEach( () => {
 		jest.resetModules();
@@ -103,6 +108,47 @@ describe( 'kagg-dialog.js', () => {
 
 		expect( activate.mock.calls ).toEqual( [ [ true ] ] );
 		expect( deactivate.mock.calls ).toEqual( [ [ false ] ] );
+	} );
+
+	test( 'keeps the selection available until the action has read it', async () => {
+		require( '../../../assets/js/kagg-dialog.js' );
+		const next = document.createElement( 'button' );
+		document.body.appendChild( next );
+		let selected;
+		window.kaggDialog.confirm( {
+			title: 'Deactivate',
+			content: '<input type="checkbox" value="base">',
+			onAction() {
+				selected = document.querySelector( '.kagg-dialog input:checked' )?.value;
+				next.focus();
+			},
+		} );
+		document.querySelector( '.kagg-dialog input' ).click();
+		document.querySelector( '.kagg-dialog .btn-ok' ).click();
+		await new Promise( ( resolve ) => setTimeout( resolve, 0 ) );
+
+		expect( selected ).toBe( 'base' );
+		expect( document.querySelector( '.kagg-dialog' ) ).toBeNull();
+		expect( document.activeElement ).toBe( next );
+	} );
+
+	test( 'Escape dismisses the focused dialog and restores its opener', async () => {
+		require( '../../../assets/js/kagg-dialog.js' );
+		const opener = document.createElement( 'button' );
+		document.body.appendChild( opener );
+		opener.focus();
+		const onAction = jest.fn();
+		window.kaggDialog.confirm( { title: 'Select a form', onAction } );
+		const dialog = document.querySelector( '[role="dialog"][aria-modal="true"]' );
+		expect( dialog.getAttribute( 'aria-label' ) ).toBe( 'Select a form' );
+		expect( document.activeElement ).toBe( dialog.querySelector( '.btn-ok' ) );
+		document.activeElement.dispatchEvent( new KeyboardEvent( 'keydown', { key: 'Tab', shiftKey: true, bubbles: true } ) );
+		expect( document.activeElement ).toBe( dialog.querySelector( '.btn-cancel' ) );
+		document.activeElement.dispatchEvent( new KeyboardEvent( 'keydown', { key: 'Escape', bubbles: true } ) );
+		await new Promise( ( resolve ) => setTimeout( resolve, 0 ) );
+		expect( onAction ).toHaveBeenCalledWith( false );
+		expect( dialog.isConnected ).toBe( false );
+		expect( document.activeElement ).toBe( opener );
 	} );
 
 	test( 'custom buttons override default text/classes', () => {

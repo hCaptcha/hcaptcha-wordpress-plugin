@@ -8,34 +8,32 @@
 document.addEventListener( 'DOMContentLoaded', function() {
 	document.querySelector( '#hcaptcha-system-info-wrap .helper' ).addEventListener(
 		'click',
-		function() {
+		async function() {
 			/**
 			 * @type {HTMLTextAreaElement}
 			 */
 			const systemInfoTextArea = document.getElementById( 'hcaptcha-system-info' );
-			let msg = '';
+			let msg = HCaptchaSystemInfoObject.errorMsg;
 
-			navigator.clipboard.writeText( systemInfoTextArea.value )
-				.then( () => {
-					// Clipboard successfully set.
+			try {
+				if ( typeof navigator.clipboard?.writeText === 'function' ) {
+					await navigator.clipboard.writeText( systemInfoTextArea.value );
 					msg = HCaptchaSystemInfoObject.successMsg;
-				} )
-				.catch( () => {
-					// Clipboard write failed.
-					msg = HCaptchaSystemInfoObject.errorMsg;
-				} )
-				.finally( () => {
-					kaggDialog.confirm( {
-						title: msg,
-						content: '',
-						type: 'info',
-						buttons: {
-							ok: {
-								text: HCaptchaSystemInfoObject.OKBtnText,
-							},
-						},
-					} );
-				} );
+				}
+			} catch {
+				// Keep the error message when the browser denies access.
+			}
+
+			kaggDialog.confirm( {
+				title: msg,
+				content: '',
+				type: 'info',
+				buttons: {
+					ok: {
+						text: HCaptchaSystemInfoObject.OKBtnText,
+					},
+				},
+			} );
 		},
 	);
 } );

@@ -116,6 +116,22 @@ describe( 'hCaptcha Spectra', () => {
 		expect( JSON.parse( existingResponse.get( 'form_data' ) )[ 'h-captcha-response' ] ).toBe( 'already-there' );
 	} );
 
+	test( 'ignores Events Manager calendar requests without a Spectra block lookup', () => {
+		const query = jest.spyOn( document, 'querySelector' );
+		const body = new URLSearchParams( { action: 'booking_recurrences', day: '2026-12-13' } );
+
+		window.hCaptchaSpectra.fetchBefore( eventWithBody( 'hCaptchaFetch:before', body ) );
+
+		expect( query ).not.toHaveBeenCalled();
+		expect( body.toString() ).toBe( 'action=booking_recurrences&day=2026-12-13' );
+	} );
+
+	test( 'ignores a Spectra submission whose block has been removed', () => {
+		const body = new URLSearchParams( { action: 'uagb_process_forms', block_id: 'removed', form_data: '{}' } );
+		window.hCaptchaSpectra.fetchBefore( eventWithBody( 'hCaptchaFetch:before', body ) );
+		expect( body.get( 'form_data' ) ).toBe( '{}' );
+	} );
+
 	test( 'shows Spectra hCaptcha error messages on successful fetch response', async () => {
 		document.body.innerHTML = `
 			<div class="uagb-block-abc">
@@ -138,7 +154,7 @@ describe( 'hCaptcha Spectra', () => {
 
 		expect( document.getElementById( 'hcaptcha-style-abc' ) ).not.toBeNull();
 		expect( document.querySelectorAll( '.hcaptcha-error-message' ) ).toHaveLength( 1 );
-		expect( document.querySelector( '.hcaptcha-error-message' ).textContent ).toBe( 'Captcha failed.' );
+		expect( document.querySelector( '.hcaptcha-error-message[role="alert"]' ).textContent ).toBe( 'Captcha failed.' );
 	} );
 
 	test( 'ignores Spectra fetchSuccess responses without hCaptcha error data', async () => {
@@ -189,7 +205,7 @@ describe( 'hCaptcha Spectra', () => {
 		expect( document.querySelector( '.hcaptcha-error-message' ) ).toBeNull();
 		expect( document.getElementById( 'hcaptcha-style-abc' ) ).not.toBeNull();
 	} );
-	test( 'removes Spectra style and rebinds after fetch complete only', async () => {
+	test( 'keeps the form visible across failed retries until Spectra returns a result', async () => {
 		const body = new URLSearchParams();
 		const response = {
 			clone: jest.fn( () => ( {
@@ -203,6 +219,11 @@ describe( 'hCaptcha Spectra', () => {
 		await window.hCaptchaSpectra.fetchSuccess( eventWithBody( 'hCaptchaFetch:success', body, response ) );
 
 		window.hCaptchaSpectra.fetchComplete();
+		const neighbor = new URLSearchParams( body );
+		neighbor.set( 'block_id', 'other' );
+		window.hCaptchaSpectra.fetchComplete( eventWithBody( 'hCaptchaFetch:complete', neighbor ) );
+		expect( document.getElementById( 'hcaptcha-style-abc' ) ).not.toBeNull();
+		window.hCaptchaBindEvents.mockClear();
 		window.hCaptchaSpectra.fetchComplete( eventWithBody( 'hCaptchaFetch:complete', new FormData() ) );
 		expect( window.hCaptchaBindEvents ).not.toHaveBeenCalled();
 
@@ -216,6 +237,12 @@ describe( 'hCaptcha Spectra', () => {
 		expect( window.hCaptchaBindEvents ).not.toHaveBeenCalled();
 
 		window.hCaptchaSpectra.fetchComplete( eventWithBody( 'hCaptchaFetch:complete', body ) );
+		expect( document.getElementById( 'hcaptcha-style-abc' ) ).not.toBeNull();
+		const failed = { ok: false, clone: jest.fn() };
+		await window.hCaptchaSpectra.fetchSuccess( eventWithBody( 'hCaptchaFetch:success', body, failed ) );
+		expect( document.getElementById( 'hcaptcha-style-abc' ) ).not.toBeNull();
+		const success = { clone: () => ( { json: async () => ( { data: 200 } ) } ) };
+		await window.hCaptchaSpectra.fetchSuccess( eventWithBody( 'hCaptchaFetch:success', body, success ) );
 		expect( document.getElementById( 'hcaptcha-style-abc' ) ).toBeNull();
 		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
 	} );

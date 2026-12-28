@@ -52,6 +52,7 @@ class Sendinblue {
 		add_action( 'init', [ $this, 'verify_signup' ], 9 );
 		add_filter( 'do_shortcode_tag', [ $this, 'add_hcaptcha' ], 10, 4 );
 		add_filter( 'widget_display_callback', [ $this, 'add_hcaptcha_widget' ], PHP_INT_MAX, 3 );
+		add_filter( 'elementor/widget/render_content', [ $this, 'protect_elementor_widget' ], 10, 2 );
 		add_filter( 'hcap_auto_verify_entry', [ $this, 'adapt_auto_entry' ] );
 		add_filter( 'hcap_auto_verify_unmatched_form', [ $this, 'adapt_unmatched_form' ] );
 		add_filter( 'hcap_verify_request', [ $this, 'verify_request' ], 10, 2 );
@@ -101,13 +102,33 @@ class Sendinblue {
 
 		$hcaptcha = HCaptcha::form( $args );
 
-		$output = (string) preg_replace(
-			'/(<input\b[^>]*\btype=["\']submit["\'][^>]*>|<button\b[^>]*\btype=["\']submit["\'][^>]*>)/i',
-			$hcaptcha . '$1',
+		return (string) preg_replace_callback(
+			'#<form\b[^>]*>.*?</form>#is',
+			static function ( array $matches ) use ( $hcaptcha ): string {
+				return HCaptcha::insert_before(
+					'/<(?:input|button)\b[^>]*\stype\s*=\s*(?:["\']submit["\']|submit(?=[\s>]))[^>]*>|<button\b(?![^>]*\stype\s*=)[^>]*>/i',
+					$hcaptcha,
+					$matches[0],
+					1
+				);
+			},
 			(string) $output
 		);
+	}
 
-		return $output;
+	/**
+	 * Elementor calls WP_Widget::widget directly without the sidebar callback.
+	 *
+	 * @param string|mixed $html   Rendered widget markup.
+	 * @param object       $widget Elementor widget.
+	 * @return string|mixed
+	 */
+	public function protect_elementor_widget( $html, object $widget ) {
+		if ( 'wp-widget-sib_subscribe_form' !== $widget->get_name() || false !== strpos( (string) $html, self::NONCE ) ) {
+			return $html;
+		}
+
+		return $this->add_hcaptcha( $html, 'sibwp_form', [], [] );
 	}
 
 	/**
@@ -175,11 +196,13 @@ class Sendinblue {
 	/**
 	 * Bind an earlier automatic check to the same native signup identity and email.
 	 *
-	 * @param array $entry Automatic verification entry.
+	 * @param array|mixed $entry Automatic verification entry.
 	 *
 	 * @return array
 	 */
-	public function adapt_auto_entry( array $entry ): array {
+	public function adapt_auto_entry( $entry ): array {
+		$entry = (array) $entry;
+
 		return $this->get_signup_entry() ?? $entry;
 	}
 

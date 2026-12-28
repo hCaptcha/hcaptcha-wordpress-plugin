@@ -69,13 +69,8 @@ class Register extends RegisterBase {
 			'id'     => $this->get_expected_id(),
 		];
 
-		$hcaptcha = HCaptcha::form( $args );
-
-		$pattern     = '/(<button type="submit")/';
-		$replacement = $hcaptcha . "\n$1";
-
 		// Insert hCaptcha.
-		return (string) preg_replace( $pattern, $replacement, $output );
+		return HCaptcha::insert_before( '/<button type="submit"/', HCaptcha::form( $args ) . "\n", (string) $output );
 	}
 
 	/**

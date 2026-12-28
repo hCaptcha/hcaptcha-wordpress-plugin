@@ -95,11 +95,13 @@ class OrderTracking {
 	/**
 	 * Add the native tracking email only to the server-registered tracking form.
 	 *
-	 * @param array $entry Automatic verification entry.
+	 * @param array|mixed $entry Automatic verification entry.
 	 *
 	 * @return array
 	 */
-	public function add_email( array $entry ): array {
+	public function add_email( $entry ): array {
+		$entry = (array) $entry;
+
 		$id = (array) ( $entry['expected_id'] ?? [] );
 
 		if (
@@ -136,9 +138,11 @@ class OrderTracking {
 			return $output;
 		}
 
-		return (string) preg_replace(
+		return (string) preg_replace_callback(
 			'/(<p class="form-row"><button type="submit"|<p class="form-actions">[\S\s]*?<button type="submit")/i',
-			$this->get_hcap_form() . '$1',
+			function ( array $matches ): string {
+				return $this->get_hcap_form() . $matches[0];
+			},
 			(string) $output,
 			1
 		);

@@ -8,7 +8,11 @@
  * @param HCaptchaOnboardingObject.currentStep
  * @param HCaptchaOnboardingObject.generalUrl
  * @param HCaptchaOnboardingObject.i18n
+ * @param HCaptchaOnboardingObject.i18n.cancel
  * @param HCaptchaOnboardingObject.i18n.close
+ * @param HCaptchaOnboardingObject.i18n.discardChanges
+ * @param HCaptchaOnboardingObject.i18n.finishError
+ * @param HCaptchaOnboardingObject.i18n.goToSave
  * @param HCaptchaOnboardingObject.i18n.letsGo
  * @param HCaptchaOnboardingObject.i18n.ratingBody
  * @param HCaptchaOnboardingObject.i18n.ratingCta
@@ -16,6 +20,7 @@
  * @param HCaptchaOnboardingObject.i18n.ratingUrl
  * @param HCaptchaOnboardingObject.i18n.steps
  * @param HCaptchaOnboardingObject.i18n.sub1
+ * @param HCaptchaOnboardingObject.i18n.unsavedChanges
  * @param HCaptchaOnboardingObject.i18n.videoBody
  * @param HCaptchaOnboardingObject.i18n.videoCta
  * @param HCaptchaOnboardingObject.i18n.videoTitle
@@ -60,6 +65,8 @@ const onboarding = function( $ ) {
 		antispam: [ 6, 7 ],
 		integrations: [ 8, 9 ],
 	};
+	const pageSteps = stepsByPage[ cfg.page ] || [];
+	const initialSettings = formSettings();
 
 	// Targets map per step
 	const targets = {
@@ -458,12 +465,12 @@ const onboarding = function( $ ) {
 	}
 
 	// Build congrats/rating popup shown after completion (step 9)
-	function buildCongratsModal( onDismiss = undefined ) {
+	function buildCongratsModal() {
 		/* language=HTML */
 		const $overlay = $( '<div class="hcap-onb-modal-overlay" />' );
 
 		/* language=HTML */
-		const $modal = $( '<div class="hcap-onb-modal" role="dialog" aria-modal="true" />' );
+		const $modal = $( '<div class="hcap-onb-modal" role="dialog" aria-modal="true" aria-labelledby="hcap-onb-congrats-title" />' );
 
 		/* language=HTML */
 		const headEl = document.createElement( 'div' );
@@ -473,6 +480,7 @@ const onboarding = function( $ ) {
 		const h2El = document.createElement( 'h2' );
 
 		h2El.className = 'hcap-onb-modal-title';
+		h2El.id = 'hcap-onb-congrats-title';
 		h2El.appendChild( document.createTextNode( cfg.i18n.ratingTitle ) );
 		headEl.appendChild( h2El );
 
@@ -486,22 +494,30 @@ const onboarding = function( $ ) {
 		const $actions = $( '<div class="hcap-onb-modal-actions"></div>' );
 
 		/* language=HTML */
-		const $rate = $( '<a class="button button-primary" target="_blank" rel="noopener noreferrer"></a>' )
+		const $close = $( '<button type="button" class="button button-primary"></button>' ).text( cfg.i18n.close );
+
+		/* language=HTML */
+		const $rate = $( '<a class="button button-secondary" target="_blank" rel="noopener noreferrer"></a>' )
 			.text( cfg.i18n.ratingCta )
 			.attr( 'href', cfg.ratingUrl );
 
-		$actions.append( $rate );
+		$actions.append( $close, $rate );
 		$modal.append( $head, $body, $actions );
 		$( 'body' ).append( $overlay, $modal );
 
 		function dismiss() {
+			$( document ).off( 'keydown.hcapOnbCongrats' );
 			$overlay.remove();
 			$modal.remove();
-			if ( typeof onDismiss === 'function' ) {
-				onDismiss();
-			}
 		}
 
+		$( document ).on( 'keydown.hcapOnbCongrats', function( e ) {
+			if ( e.key === 'Escape' ) {
+				e.preventDefault();
+				dismiss();
+			}
+		} );
+		$close.on( 'click', dismiss );
 		$overlay.on( 'click', dismiss );
 		$rate.on( 'click', function() {
 			// Let the link open in a new tab, also close modal immediately
@@ -510,7 +526,7 @@ const onboarding = function( $ ) {
 
 		setTimeout( function() {
 			try {
-				$rate.trigger( 'focus' );
+				$close.trigger( 'focus' );
 			} catch {
 				// no-op
 			}
@@ -696,8 +712,49 @@ const onboarding = function( $ ) {
 		showStep( n );
 	} );
 
-	// Navigation helper must be available regardless of early returns below
+	function formSettings() {
+		return $( '#hcaptcha-options [name^="hcaptcha_settings"]' ).serialize();
+	}
+
+	function confirmLeavingPage( url ) {
+		const $dialog = $( '<dialog class="hcap-onb-modal hcap-onb-unsaved" aria-labelledby="hcap-onb-unsaved-title"></dialog>' );
+		const $title = $( '<h2 class="hcap-onb-modal-title" id="hcap-onb-unsaved-title"></h2>' ).text( cfg.i18n.unsavedChanges );
+		const $actions = $( '<div class="hcap-onb-modal-actions"></div>' );
+		const $save = $( '<button type="button" class="button button-primary hcap-onb-go-save"></button>' ).text( cfg.i18n.goToSave );
+		const $discard = $( '<button type="button" class="button hcap-onb-discard"></button>' ).text( cfg.i18n.discardChanges );
+		const $cancel = $( '<button type="button" class="button hcap-onb-cancel"></button>' ).text( cfg.i18n.cancel );
+
+		function dismiss() {
+			$dialog[ 0 ].close?.();
+			$dialog.remove();
+		}
+
+		$save.on( 'click', function() {
+			dismiss();
+			goToWizardStep( pageSteps[ pageSteps.length - 1 ] );
+		} );
+		$discard.on( 'click', function() {
+			dismiss();
+			setLocationHref( url );
+		} );
+		$cancel.on( 'click', dismiss );
+		$dialog.on( 'keydown', ( event ) => event.stopPropagation() );
+		$dialog.on( 'close', () => $dialog.remove() );
+		$dialog.append( $title, $actions.append( $save, $discard, $cancel ) ).appendTo( 'body' );
+		if ( $dialog[ 0 ].showModal ) {
+			$dialog[ 0 ].showModal();
+		} else {
+			$dialog.attr( 'open', '' );
+		}
+	}
+
+	// Keep the current form mounted while moving between steps on the same page.
 	function goToStep( n ) {
+		if ( inArray( n, pageSteps ) ) {
+			goToWizardStep( n );
+			return;
+		}
+
 		let base = cfg.integrationsUrl;
 
 		if ( inArray( n, stepsByPage.general ) ) {
@@ -706,10 +763,17 @@ const onboarding = function( $ ) {
 			base = cfg.antispamUrl;
 		}
 
-		setLocationHref( buildUrl( base, {
+		const url = buildUrl( base, {
 			[ cfg.stepParam ]: n,
 			[ cfg.nonceParam ]: cfg.stepNonce,
-		} ) );
+		} );
+
+		if ( pageSteps.length && formSettings() !== initialSettings ) {
+			confirmLeavingPage( url );
+			return;
+		}
+
+		setLocationHref( url );
 	}
 
 	// Bind delegated handlers before any early returns, so clicks work after the Welcome popup
@@ -751,6 +815,10 @@ const onboarding = function( $ ) {
 			removeTooltip();
 		}
 	} );
+
+	function selectedIntegrations() {
+		return $( '#hcaptcha-options input[type="checkbox"][name^="hcaptcha_settings"]:enabled' ).serialize().split( '&' ).sort().join( '&' );
+	}
 
 	function submitSettingsForm( fallbackUrl = '' ) {
 		const form = $( '#hcaptcha-options' ).get( 0 );
@@ -801,18 +869,14 @@ const onboarding = function( $ ) {
 				return; // allow natural submit a second time
 			}
 
-			// Prevent immediate submit; show congrats, then proceed
 			e.preventDefault();
-			cfg.currentStep = 'completed';
-
-			postUpdate( 'completed' ).always( function() {
-				buildCongratsModal( function() {
-					// After closing the modal, submit the form at once
-					hcapOnbSubmitting = true;
-
-					submitSettingsForm();
-				} );
-			} );
+			hcapOnbSubmitting = true;
+			try {
+				sessionStorage.setItem( 'hcapOnbIntegrations', selectedIntegrations() );
+			} catch {
+				// Always submit settings even when browser storage is unavailable.
+			}
+			submitSettingsForm();
 		}
 		// allow normal form submit for other cases
 	} );
@@ -826,35 +890,64 @@ const onboarding = function( $ ) {
 	let autoSetupCompleted = false;
 
 	try {
-		autoSetupCompleted = num === 9 && sessionStorage.getItem( 'hcapOnbAutoSetup' ) === '1';
-
-		if ( autoSetupCompleted ) {
+		if ( sessionStorage.getItem( 'hcapOnbAutoSetup' ) === '1' ) {
+			// Automatic setup redirects to General. A leftover flag must not skip manual saving.
+			autoSetupCompleted = num === 9 && cfg.page === 'general';
 			sessionStorage.removeItem( 'hcapOnbAutoSetup' );
 		}
 	} catch {
 		// no-op
 	}
 
-	if ( autoSetupCompleted ) {
-		postUpdate( 'completed' ).always( function() {
-			buildCongratsModal();
-		} );
+	let integrationsSaved = false;
+	if ( num === 9 && cfg.page === 'integrations' ) {
+		try {
+			const expected = sessionStorage.getItem( 'hcapOnbIntegrations' );
+			sessionStorage.removeItem( 'hcapOnbIntegrations' );
+			integrationsSaved = !! document.getElementById( 'hcaptcha-options' ) &&
+				new URLSearchParams( window.location.search ).get( 'settings-updated' ) === 'true' &&
+				expected === selectedIntegrations() && ! document.querySelector( '#setting-error-settings_updated.error, .settings-error.notice-error' );
+		} catch {
+			// Keep the wizard open if the submitted choices cannot be verified.
+		}
 	}
 
-	// Redirect after saving General or Anti-Spam settings.
-	try {
-		if ( cfg.page === 'general' && num === 6 ) {
-			if ( window.sessionStorage && sessionStorage.getItem( 'hcapOnbGoAntiSpam' ) === '1' ) {
-				sessionStorage.removeItem( 'hcapOnbGoAntiSpam' );
-				setLocationHref( cfg.antispamUrl );
+	if ( autoSetupCompleted || integrationsSaved ) {
+		postUpdate( 'completed' ).always( function( result ) {
+			if ( result?.success === true ) {
+				buildCongratsModal();
+				return;
 			}
-		} else if ( cfg.page === 'antispam' && num === 8 ) {
-			if ( window.sessionStorage && sessionStorage.getItem( 'hcapOnbGoIntegrations' ) === '1' ) {
-				sessionStorage.removeItem( 'hcapOnbGoIntegrations' );
-				setLocationHref( cfg.integrationsUrl );
+
+			$( '<div class="notice notice-error" role="alert"></div>' )
+				.append( $( '<p></p>' ).text( cfg.i18n.finishError ) )
+				.insertBefore( '#hcaptcha-options' );
+			if ( integrationsSaved ) {
+				buildPanel( current );
+				showStep( num );
 			}
+		} );
+		return;
+	}
+
+	// Only resume on the previous page when the server confirms the next step.
+	const toAntiSpam = cfg.page === 'general' && num === 6;
+	const toIntegrations = cfg.page === 'antispam' && num === 8;
+	if ( toAntiSpam || toIntegrations ) {
+		const key = toAntiSpam ? 'hcapOnbGoAntiSpam' : 'hcapOnbGoIntegrations';
+		let resume = new URLSearchParams( window.location.search ).get( 'settings-updated' ) === 'true';
+		try {
+			resume = resume || sessionStorage.getItem( key ) === '1';
+			sessionStorage.removeItem( key );
+		} catch {
+			// Storage may be disabled for both the save and the returning page.
+			resume = true;
 		}
-	} catch {
+
+		if ( resume ) {
+			setLocationHref( toAntiSpam ? cfg.antispamUrl : cfg.integrationsUrl );
+			return;
+		}
 	}
 
 	// If we are on General and at step 1, show the Welcome modal first

@@ -55,11 +55,13 @@ class ForgotPassword {
 	/**
 	 * Start the output buffer at the beginning of the template.
 	 *
-	 * @param string $name Template name.
+	 * @param string|mixed $name Template name.
 	 *
 	 * @return void
 	 */
-	public function uwp_template_before( string $name ): void {
+	public function uwp_template_before( $name ): void {
+		$name = is_scalar( $name ) ? (string) $name : '';
+
 		if ( self::USERS_WP_ACTION !== $name ) {
 			return;
 		}
@@ -70,11 +72,13 @@ class ForgotPassword {
 	/**
 	 * Get the output buffer at the end of the template and add captcha.
 	 *
-	 * @param string $name Template name.
+	 * @param string|mixed $name Template name.
 	 *
 	 * @return void
 	 */
-	public function uwp_template_after( string $name ): void {
+	public function uwp_template_after( $name ): void {
+		$name = is_scalar( $name ) ? (string) $name : '';
+
 		if ( self::USERS_WP_ACTION !== $name ) {
 			return;
 		}
@@ -112,11 +116,9 @@ class ForgotPassword {
 			return $result;
 		}
 
-		$login         = is_array( $data ) && isset( $data['email'] ) && is_string( $data['email'] ) ? trim( $data['email'] ) : '';
-		$user          = '' !== $login ? get_user_by( is_email( $login ) ? 'email' : 'login', $login ) : false;
 		$entry         = EntryData::with_emails(
 			[ 'data' => EntryData::from_array( is_array( $data ) ? $data : [], [] ) ],
-			$user instanceof WP_User ? [ $user->user_email ] : []
+			[]
 		);
 		$error_message = API::verify_post_html( self::NONCE, self::ACTION, $this->get_expected_id(), $entry );
 

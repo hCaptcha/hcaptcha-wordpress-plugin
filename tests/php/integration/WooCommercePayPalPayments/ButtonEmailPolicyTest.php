@@ -16,9 +16,7 @@ namespace HCaptcha\Tests\Integration\WooCommercePayPalPayments;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\WC\WooCommerceTestCase;
 use HCaptcha\WooCommercePayPalPayments\Button;
-use tad\FunctionMocker\FunctionMocker;
 use WC_Post_Types;
-use function Patchwork\relay;
 
 /**
  * Test native PayPal create-order email selection using the real verifier.
@@ -208,30 +206,5 @@ class ButtonEmailPolicyTest extends WooCommerceTestCase {
 		} finally {
 			$order->delete( true );
 		}
-	}
-
-	/**
-	 * Supply the native CLI input fixture while preserving the real provider response decoder.
-	 *
-	 * @param array $data Native request fixture.
-	 *
-	 * @return void
-	 * @noinspection PhpUndefinedFunctionInspection
-	 */
-	private function prepare_native_input( array $data ): void {
-		FunctionMocker::replace(
-			'\\HCaptcha\\Helpers\\Utils::json_decode_arr',
-			static function ( string $json ) use ( $data ): array {
-				// php://input is empty in the CLI test; siteverify responses always use the real decoder.
-				return '' === $json ? $data : relay();
-			}
-		);
-		add_filter( 'wp_doing_ajax', '__return_true' );
-		add_filter(
-			'wp_die_ajax_handler',
-			static function () {
-				return static function () {};
-			}
-		);
 	}
 }

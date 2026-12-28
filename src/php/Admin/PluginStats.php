@@ -68,12 +68,14 @@ class PluginStats {
 	/**
 	 * Send plugin statistics.
 	 *
-	 * @param bool $force_send Bypass the stored Statistics setting. The allow filter still applies.
+	 * @param bool|mixed $force_send Bypass the stored Statistics setting. The allow filter still applies.
 	 *
 	 * @return void
 	 * @noinspection ForgottenDebugOutputInspection
 	 */
-	public function send_plugin_stats( bool $force_send = false ): void {
+	public function send_plugin_stats( $force_send = false ): void {
+		$force_send = (bool) $force_send;
+
 		$allow = $force_send || hcaptcha()->settings()->is_on( 'statistics' );
 
 		/**

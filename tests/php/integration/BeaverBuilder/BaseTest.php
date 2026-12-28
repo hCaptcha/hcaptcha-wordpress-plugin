@@ -7,9 +7,12 @@
 
 namespace HCaptcha\Tests\Integration\BeaverBuilder;
 
+use FLBuilderModule;
 use HCaptcha\BeaverBuilder\Base;
+use HCaptcha\BeaverBuilder\Subscribe;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use Mockery;
+use tad\FunctionMocker\FunctionMocker;
 
 /**
  * Class BaseTest
@@ -42,6 +45,40 @@ class BaseTest extends HCaptchaPluginWPTestCase {
 	 * @var bool
 	 */
 	protected static bool $force_plugin_load_hooks = true;
+
+	/** Preserve the inline row and the stacked form's original focus order. */
+	public function test_subscribe_layouts(): void {
+		$module       = Mockery::mock( FLBuilderModule::class );
+		$module->slug = 'subscribe-form';
+		$subject      = new Subscribe();
+		$button       = '<div class="fl-form-button"><div><a>Subscribe</a></div></div>';
+		$success      = '<div class="fl-form-success-message"></div>';
+
+		foreach ( [ 'inline', 'stacked' ] as $layout ) {
+			$html   = '<div class="fl-subscribe-form fl-subscribe-form-' . $layout . '">' . $button . $success . '</div>';
+			$out    = $subject->add_subscribe_captcha( $html, $module );
+			$widget = strpos( $out, 'name="hcaptcha-widget-id"' );
+
+			self::assertSame( 1, substr_count( $out, 'name="hcaptcha-widget-id"' ) );
+			self::assertStringContainsString( $button, $out );
+			self::assertSame( 'inline' === $layout, $widget > strpos( $out, $button ) );
+			self::assertLessThan( strpos( $out, $success ), $widget );
+		}
+	}
+
+	/**
+	 * Rendering an enclosing feed must not reprocess a nested subscription.
+	 */
+	public function test_subscribe_in_feed(): void {
+		$module       = Mockery::mock( FLBuilderModule::class );
+		$module->slug = 'subscribe-form';
+		$subject      = new Subscribe();
+		$html         = '<div class="fl-subscribe-form fl-form"><div class="fl-form-button"></div></div>';
+		$inner        = $subject->add_subscribe_captcha( $html, $module );
+		self::assertSame( 1, substr_count( $inner, 'name="hcaptcha-widget-id"' ) );
+		$module->slug = 'post-grid';
+		self::assertSame( $inner, $subject->add_subscribe_captcha( $inner, $module ) );
+	}
 
 	/**
 	 * Test init_hooks().
@@ -122,5 +159,22 @@ class BaseTest extends HCaptchaPluginWPTestCase {
 
 		// Beaver Builder tag.
 		self::assertSame( $expected, $subject->add_type_module( $tag, 'hcaptcha-beaver-builder', '' ) );
+	}
+
+	/** The subscription handler checks the same address as the native module. */
+	public function test_subscribe_mailbox(): void {
+		$_POST['email'] = wp_slash( "reader@exam\0ple.com" );
+		$addresses      = [];
+		FunctionMocker::replace(
+			'\\HCaptcha\\Helpers\\API::verify_post',
+			static function ( $name, $action, $id, $entry ) use ( &$addresses ) {
+				$addresses = $entry['email_addresses'];
+
+				return null;
+			}
+		);
+		( new Subscribe() )->verify();
+
+		self::assertSame( [ 'reader@exam0ple.com' ], $addresses );
 	}
 }

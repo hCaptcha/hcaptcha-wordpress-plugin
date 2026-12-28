@@ -47,12 +47,35 @@ class RegisterTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Closed registration displays a message without scheduling a challenge.
+	 */
+	public function test_closed_registration(): void {
+		$subject               = new Register();
+		hcaptcha()->form_shown = false;
+		ob_start();
+		$subject->before_section( 'registration' );
+		echo '<p>Registration closed</p>';
+		$subject->after_section( 'registration' );
+
+		self::assertSame( '<p>Registration closed</p>', ob_get_clean() );
+		self::assertFalse( hcaptcha()->form_shown );
+	}
+
+	/**
 	 * Test initial registration form rendering.
 	 *
 	 * @return void
 	 */
 	public function test_initial_render(): void {
 		$subject = new Register();
+		$fields  = $subject->registration_fields( '<input name="user_email">' );
+		self::assertSame( 1, substr_count( $fields, 'name="hcaptcha-widget-id"' ) );
+		ob_start();
+		$subject->before_section( 'registration' );
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Simulate native fields.
+		echo $fields . '<input type="submit">';
+		$subject->after_section( 'registration' );
+		self::assertSame( 1, substr_count( (string) ob_get_clean(), 'name="hcaptcha-widget-id"' ) );
 
 		ob_start();
 		$subject->before_section( 'registration' );

@@ -7,6 +7,8 @@
 
 namespace HCaptcha\Settings;
 
+use HCaptcha\Admin\OnboardingWizard;
+use HCaptcha\Admin\WhatsNew;
 use KAGG\Settings\Abstracts\SettingsBase;
 
 /**
@@ -40,6 +42,11 @@ abstract class PluginSettingsBase extends SettingsBase {
 	 * Settings option name.
 	 */
 	public const OPTION_NAME = 'hcaptcha_settings';
+
+	/**
+	 * Internal state that must survive tab-specific field filtering.
+	 */
+	protected const MAINTENANCE_KEYS = [ OnboardingWizard::OPTION_NAME, WhatsNew::WHATS_NEW_KEY, 'license' ];
 
 	/**
 	 * The 'submit' button was shown.
@@ -106,7 +113,7 @@ abstract class PluginSettingsBase extends SettingsBase {
 			return $menu_title;
 		}
 
-		$icon = '<img class="kagg-settings-menu-image" src="' . $this->icon_url() . '" alt="hCaptcha icon">';
+		$icon = '<span class="kagg-settings-menu-image" aria-hidden="true"></span>';
 
 		return $icon . '<span class="kagg-settings-menu-title">' . $menu_title . '</span>';
 	}
@@ -377,7 +384,16 @@ abstract class PluginSettingsBase extends SettingsBase {
 
 		$hcaptcha_user_settings['sections'][ $section ] = (bool) $status;
 
-		update_user_meta( $user_id, self::USER_SETTINGS_META, $hcaptcha_user_settings );
+		if ( false === update_user_meta( $user_id, self::USER_SETTINGS_META, $hcaptcha_user_settings ) ) {
+			// WordPress also returns false when the value has not changed.
+			$saved = get_user_meta( $user_id, self::USER_SETTINGS_META, true );
+
+			if ( ( $saved['sections'][ $section ] ?? null ) !== (bool) $status ) {
+				wp_send_json_error( esc_html__( 'Cannot save section status.', 'hcaptcha-for-forms-and-more' ) );
+
+				return;
+			}
+		}
 
 		wp_send_json_success();
 	}

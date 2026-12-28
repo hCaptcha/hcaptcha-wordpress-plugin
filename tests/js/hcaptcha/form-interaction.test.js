@@ -186,6 +186,24 @@ describe( 'FormInteraction', () => {
 		expect( listener ).toHaveBeenCalledTimes( 1 );
 	} );
 
+	test.each( [ 'owned', 'unknown' ] )( 'loads on interaction with a button with %s form', ( owner ) => {
+		const form = document.getElementById( 'loginform' );
+		const button = document.createElement( 'button' );
+		if ( owner === 'owned' ) {
+			// JSDOM does not keep the owner that the HTML parser set to a control outside the form.
+			Object.defineProperty( button, 'form', { value: form } );
+			document.body.append( button );
+		} else {
+			button.setAttribute( 'form', 'missing' );
+			form.append( button );
+		}
+		app.init();
+
+		button.dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+
+		expect( listener ).toHaveBeenCalledTimes( 1 );
+	} );
+
 	test( 'loads on the first key press inside an existing editor iframe', () => {
 		const frame = document.createElement( 'iframe' );
 		document.getElementById( 'loginform' ).append( frame );
@@ -196,6 +214,27 @@ describe( 'FormInteraction', () => {
 		frame.contentDocument.body.dispatchEvent( new KeyboardEvent( 'keydown', { bubbles: true, key: 'a' } ) );
 
 		expect( listener ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'releases closed editors before the SDK loads and ignores duplicate load events', async () => {
+		app.init();
+		const initial = app.listeners.length;
+		const form = document.getElementById( 'loginform' );
+
+		for ( let i = 0; i < 5; i++ ) {
+			const frame = document.createElement( 'iframe' );
+			form.append( frame );
+			frame.dispatchEvent( new Event( 'load' ) );
+			const count = app.listeners.length;
+			expect( count ).toBeGreaterThan( initial );
+			frame.dispatchEvent( new Event( 'load' ) );
+			expect( app.listeners ).toHaveLength( count );
+			frame.remove();
+			await Promise.resolve();
+			expect( app.listeners ).toHaveLength( initial );
+		}
+
+		expect( listener ).not.toHaveBeenCalled();
 	} );
 
 	test( 'observes dynamically loaded editor iframes and ignores editors in unprotected forms', () => {
@@ -236,6 +275,7 @@ describe( 'FormInteraction', () => {
 	test.each( [
 		[ 'Back In Stock Notifier', '<section class="cwginstock-subscribe-form"><input type="email">WIDGET</section>', '' ],
 		[ 'Simple Download Monitor', '<div class="sdm_download_item"><a class="sdm_download" href="#">Download</a>WIDGET</div>', '' ],
+		[ 'Simple Download Monitor Fancy 2', '<div class="sdm_fancy2_download_link"><a class="sdm_fancy2_download_dl_link" href="#">Download</a>WIDGET</div>', '' ],
 		[ 'Customer Reviews', '<div class="cr-qna-new-q-form"><textarea></textarea>WIDGET</div>', ', div.cr-qna-new-q-form' ],
 		[ 'SupportCandy', '<div class="wpsc-body"><input type="file">WIDGET</div>', ', div.wpsc-body' ],
 	] )( 'loads for %s controls added after initialization', ( name, markup, extraSelector ) => {
@@ -288,6 +328,212 @@ describe( 'FormInteraction', () => {
 		expect( listener ).toHaveBeenCalledTimes( 1 );
 	} );
 
+	test( 'keeps the click on a replacement button while loading', async () => {
+		const form = document.querySelector( '.wp-block-jetpack-contact-form' );
+		const button = form.querySelector( 'button' );
+		const replacement = button.cloneNode( true );
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		form.addEventListener( 'submit', submit );
+		app.init();
+		button.click();
+		button.replaceWith( replacement );
+		replacement.click();
+		document.dispatchEvent( new Event( 'hCaptchaLoaded' ) );
+		await Promise.resolve();
+		expect( submit ).toHaveBeenCalledTimes( 1 );
+		expect( submit.mock.calls[ 0 ][ 0 ].submitter ).toBe( replacement );
+	} );
+
+	test( 'replays the click in a stock alert within an add-to-cart form', async () => {
+		document.body.innerHTML = `
+			<form class="cart">
+				<section class="cwginstock-subscribe-form">
+					<h-captcha class="h-captcha"></h-captcha>
+					<button type="submit">Subscribe</button>
+				</section>
+			</form>
+		`;
+
+		const button = document.querySelector( 'button' );
+		const clicked = jest.fn( ( event ) => event.preventDefault() );
+		button.addEventListener( 'click', clicked );
+		app.init();
+		button.click();
+		expect( clicked ).not.toHaveBeenCalled();
+
+		document.dispatchEvent( new Event( 'hCaptchaLoaded' ) );
+		await Promise.resolve();
+		expect( clicked ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'does not replay a shared button on a different form', async () => {
+		const button = document.createElement( 'button' );
+		button.setAttribute( 'form', 'loginform' );
+		document.body.append( button );
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		document.getElementById( 'registerform' ).addEventListener( 'submit', submit );
+		app.init();
+		button.click();
+		button.setAttribute( 'form', 'registerform' );
+		document.dispatchEvent( new Event( 'hCaptchaLoaded' ) );
+		await Promise.resolve();
+		expect( submit ).not.toHaveBeenCalled();
+	} );
+
+	test( 'replays both forms without requestSubmit and removes the fallback submitter', async () => {
+		const first = document.getElementById( 'loginform' );
+		const second = document.querySelector( '.wp-block-jetpack-contact-form' );
+		first.requestSubmit = undefined;
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		first.addEventListener( 'submit', submit );
+		second.addEventListener( 'submit', submit );
+		app.init();
+		first.dispatchEvent( new Event( 'submit', { bubbles: true, cancelable: true } ) );
+		second.querySelector( 'button' ).click();
+		document.dispatchEvent( new Event( 'hCaptchaLoaded' ) );
+		await Promise.resolve();
+		expect( submit.mock.calls.map( ( [ event ] ) => event.target ) ).toEqual( [ first, second ] );
+		expect( first.querySelector( 'button' ) ).toBeNull();
+	} );
+
+	test( 'validates the form again when replaying without requestSubmit', async () => {
+		const form = document.getElementById( 'loginform' );
+		const field = form.querySelector( 'input' );
+		field.required = true;
+		field.value = 'Ada';
+		form.requestSubmit = undefined;
+		const invalid = jest.fn();
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		field.addEventListener( 'invalid', invalid );
+		form.addEventListener( 'submit', submit );
+		app.init();
+
+		form.dispatchEvent( new Event( 'submit', { bubbles: true, cancelable: true } ) );
+		field.value = '';
+		document.dispatchEvent( new Event( 'hCaptchaLoaded' ) );
+		await Promise.resolve();
+
+		expect( invalid ).toHaveBeenCalledTimes( 1 );
+		expect( submit ).not.toHaveBeenCalled();
+		expect( form.querySelector( 'button' ) ).toBeNull();
+	} );
+
+	test( 'an exception replaying one form does not discard the next submission', async () => {
+		const first = document.getElementById( 'loginform' );
+		const second = document.querySelector( '.wp-block-jetpack-contact-form' );
+		const failure = new Error( 'Submission failed' );
+		first.requestSubmit = jest.fn( () => {
+			throw failure;
+		} );
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		second.addEventListener( 'submit', submit );
+		const onError = ( event ) => {
+			if ( event.error === failure ) {
+				event.preventDefault();
+			}
+		};
+		window.addEventListener( 'error', onError );
+
+		try {
+			app.init();
+			first.dispatchEvent( new Event( 'submit', { bubbles: true, cancelable: true } ) );
+			second.querySelector( 'button' ).click();
+			document.dispatchEvent( new Event( 'hCaptchaLoaded' ) );
+			await Promise.resolve();
+
+			expect( first.requestSubmit ).toHaveBeenCalledTimes( 1 );
+			expect( submit ).toHaveBeenCalledTimes( 1 );
+		} finally {
+			window.removeEventListener( 'error', onError );
+		}
+	} );
+
+	test( 'drops a held save when the form is reset before loading finishes', async () => {
+		const form = document.querySelector( '.wp-block-jetpack-contact-form' );
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		form.addEventListener( 'submit', submit );
+		app.init();
+		form.querySelector( 'button' ).click();
+		form.reset();
+		document.dispatchEvent( new Event( 'hCaptchaLoaded' ) );
+		await Promise.resolve();
+		expect( submit ).not.toHaveBeenCalled();
+	} );
+
+	test( 'does not send a partially typed correction after an invalid first click', async () => {
+		const form = document.getElementById( 'loginform' );
+		const field = form.querySelector( 'input' );
+		field.required = true;
+		const invalid = jest.fn();
+		field.addEventListener( 'invalid', invalid );
+		const button = document.createElement( 'button' );
+		form.append( button );
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		form.addEventListener( 'submit', submit );
+		app.init();
+		button.click();
+		expect( invalid ).toHaveBeenCalledTimes( 1 );
+		field.value = 'J';
+		document.dispatchEvent( new Event( 'hCaptchaLoaded' ) );
+		await Promise.resolve();
+		expect( submit ).not.toHaveBeenCalled();
+	} );
+
+	test( 'does not validate purchase fields for a delayed AJAX login button', async () => {
+		const form = document.getElementById( 'loginform' );
+		form.querySelector( 'input' ).required = true;
+		const login = document.createElement( 'button' );
+		form.append( login );
+		const click = jest.fn( ( event ) => event.preventDefault() );
+		login.addEventListener( 'click', click );
+		wp.hooks.applyFilters.mockImplementation( ( hook, value ) => hook === 'hcaptcha.ajaxSubmitButton' || value );
+		app.init();
+		login.click();
+		document.dispatchEvent( new Event( 'hCaptchaLoaded' ) );
+		await Promise.resolve();
+		expect( click ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'requestSubmit resumes with the same submitter without reopening a confirmation dialog', async () => {
+		const form = document.querySelector( '.wp-block-jetpack-contact-form' );
+		const button = form.querySelector( 'button' );
+		const dialog = jest.fn( ( event ) => event.preventDefault() );
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		button.addEventListener( 'click', dialog );
+		form.addEventListener( 'submit', submit );
+		app.init();
+
+		form.requestSubmit( button );
+		expect( submit ).not.toHaveBeenCalled();
+		document.dispatchEvent( new Event( 'hCaptchaLoaded' ) );
+		await Promise.resolve();
+
+		expect( dialog ).not.toHaveBeenCalled();
+		expect( submit ).toHaveBeenCalledTimes( 1 );
+		expect( submit.mock.calls[ 0 ][ 0 ].submitter ).toBe( button );
+	} );
+
+	test.each( [ 'disabled', 'button', 'removed' ] )( 'skips a stale requestSubmit control (%s)', async ( change ) => {
+		const form = document.querySelector( '.wp-block-jetpack-contact-form' );
+		const button = form.querySelector( 'button' );
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		form.addEventListener( 'submit', submit );
+		app.init();
+
+		form.requestSubmit( button );
+		if ( change === 'removed' ) {
+			button.remove();
+		} else if ( change === 'button' ) {
+			button.type = 'button';
+		} else {
+			button.disabled = true;
+		}
+		document.dispatchEvent( new Event( 'hCaptchaLoaded' ) );
+		await Promise.resolve();
+
+		expect( submit ).not.toHaveBeenCalled();
+	} );
+
 	test( 'replays the first submit button activation after widget binding', async () => {
 		const form = document.getElementById( 'loginform' );
 		const button = document.createElement( 'button' );
@@ -310,6 +556,26 @@ describe( 'FormInteraction', () => {
 
 		expect( submit ).toHaveBeenCalledTimes( 1 );
 		expect( submit.mock.calls[ 0 ][ 0 ].submitter ).toBe( button );
+	} );
+
+	test( 'waits for the submitted form when a different widget loads first', async () => {
+		const form = document.querySelector( '.wp-block-jetpack-contact-form' );
+		const widget = form.querySelector( 'h-captcha' );
+		const submit = jest.fn( ( event ) => event.preventDefault() );
+		form.setAttribute( 'data-wp-interactive', 'jetpack/form' );
+		widget.setAttribute( 'data-wp-init---hcaptcha', 'hcaptcha::callbacks.init' );
+		form.addEventListener( 'submit', submit );
+		app.init();
+
+		form.querySelector( 'button' ).click();
+		document.dispatchEvent( new CustomEvent( 'hCaptchaLoaded' ) );
+		await Promise.resolve();
+		expect( submit ).not.toHaveBeenCalled();
+
+		widget.hCaptchaHydrated = true;
+		document.dispatchEvent( new CustomEvent( 'hCaptchaLoaded' ) );
+		await Promise.resolve();
+		expect( submit ).toHaveBeenCalledTimes( 1 );
 	} );
 
 	test( 'replays a held submission when the API script fails', async () => {
@@ -471,6 +737,19 @@ describe( 'FormInteraction', () => {
 		);
 		document.querySelector( '#loginform input' ).focus();
 
+		expect( listener ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test.each( [ 'input', 'button', 'textarea', 'select' ] )( 'uses the form owner of an external %s', ( tag ) => {
+		const field = document.createElement( tag );
+		field.setAttribute( 'form', 'loginform' );
+		document.body.append( field );
+		app.init();
+
+		field.focus();
+		expect( listener ).not.toHaveBeenCalled();
+
+		field.dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
 		expect( listener ).toHaveBeenCalledTimes( 1 );
 	} );
 

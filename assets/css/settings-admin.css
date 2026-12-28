@@ -30,6 +30,15 @@
 .kagg-settings-menu-image {
 	position: absolute;
 	width: 20px;
+	height: 20px;
+	background: url('../images/hcaptcha-menu-outline-inactive.svg') center / contain no-repeat;
+}
+
+@supports (mask-image: none) {
+	.kagg-settings-menu-image {
+		background: currentColor;
+		mask: url('../images/hcaptcha-menu-outline-inactive.svg') center / contain no-repeat;
+	}
 }
 
 .kagg-settings-menu-title {

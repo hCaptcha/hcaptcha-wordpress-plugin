@@ -68,8 +68,44 @@ class Form {
 		add_filter( 'frm_replace_shortcodes', [ $this, 'add_hcaptcha' ], 10, 3 );
 		add_filter( 'frm_is_field_hidden', [ $this, 'prevent_native_validation' ], 20, 3 );
 		add_filter( 'frm_validate_entry', [ $this, 'verify' ], 10, 3 );
+		add_filter( 'frm_validate_file', [ $this, 'verify_upload' ], 10, 2 );
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
 		add_action( 'admin_enqueue_scripts', [ $this, 'admin_enqueue_scripts' ] );
+	}
+
+	/**
+	 * Inspect the actual file field before Formidable Pro creates a temporary attachment.
+	 *
+	 * @param array|mixed $errors Native validation errors.
+	 * @param stdClass    $field  Resolved file field.
+	 * @return array|mixed
+	 */
+	public function verify_upload( $errors, $field ) {
+		$is_dropzone = doing_action( 'wp_ajax_frm_submit_dropzone' ) || doing_action( 'wp_ajax_nopriv_frm_submit_dropzone' );
+
+		if ( $errors || ! $is_dropzone ) {
+			return $errors;
+		}
+
+		// The entry screens in the admin have the same upload field, but no widget.
+		// phpcs:ignore WordPress.WP.Capabilities.Unknown -- Formidable adds these capabilities to roles.
+		if ( current_user_can( 'frm_edit_entries' ) || current_user_can( 'frm_create_entries' ) ) {
+			return $errors;
+		}
+
+		$form_id = (int) $field->form_id;
+		$form    = FrmForm::getOne( $form_id );
+		if ( ! empty( $form->parent_form_id ) ) {
+			$form_id = (int) $form->parent_form_id;
+		}
+
+		if ( ! FrmField::get_all_types_in_form( $form_id, 'captcha' ) ) {
+			return $errors;
+		}
+
+		$error = API::verify_upload( self::NONCE, self::ACTION, $this->get_expected_id( $form_id ) );
+
+		return null === $error ? $errors : [ $error ];
 	}
 
 	/**
@@ -152,6 +188,8 @@ class Form {
 
 		[ $captcha_div, $div_id ] = (array) $m;
 
+		HCaptcha::enqueue_form_upload();
+
 		$args = [
 			'action' => self::ACTION,
 			'name'   => self::NONCE,
@@ -160,6 +198,15 @@ class Form {
 				'form_id' => (int) $atts['form']->id,
 			],
 		];
+
+		// Every field is saved as normal and light, so only another choice replaces the plugin settings.
+		if ( 'compact' === ( $field['captcha_size'] ?? '' ) && ! hcaptcha()->settings()->is( 'size', 'invisible' ) ) {
+			$args['size'] = 'compact';
+		}
+
+		if ( in_array( $field['captcha_theme'] ?? '', [ 'dark', 'auto' ], true ) ) {
+			$args['theme'] = $field['captcha_theme'];
+		}
 
 		$form = preg_replace(
 			'#class="([^"]*\bh-captcha\b[^"]*)"#',
@@ -242,10 +289,7 @@ class Form {
 			'expected_id'        => $this->get_expected_id( (int) $form_id ),
 		];
 
-		$fields        = $validate_args['posted_fields'] ?? [];
-		$entry['data'] = $this->get_data( $fields, $values );
-
-		return $entry;
+		return $entry + $this->get_entry_data( $validate_args['posted_fields'] ?? [], $values );
 	}
 
 	/**
@@ -263,31 +307,37 @@ class Form {
 	}
 
 	/**
-	 * Get data.
+	 * Collect display data and native email addresses separately.
 	 *
 	 * @param array $fields Form fields.
 	 * @param array $values Form values.
 	 *
 	 * @return array
 	 */
-	private function get_data( array $fields, array $values ): array {
-		$data = [];
-		$name = [];
+	private function get_entry_data( array $fields, array $values ): array {
+		$data   = [];
+		$name   = [];
+		$emails = [];
 
 		foreach ( $fields as $field ) {
-			if ( EntryData::is_sensitive_field( (string) $field->type ) || EntryData::is_sensitive_field( (string) $field->name ) ) {
-				continue;
-			}
-
 			$field_id = $field->id;
 			$val      = $values['item_meta'][ $field_id ] ?? '';
+
+			if ( is_array( $val ) && ! empty( $field->field_options['form_select'] ) ) {
+				$emails = array_merge( $emails, $this->child_emails( (int) $field->field_options['form_select'], $val ) );
+			}
 			if ( 'email' === $field->type ) {
 				if ( is_array( $val ) && 1 === count( $val ) && isset( $val[0] ) ) {
 					$val = reset( $val );
 				}
 				if ( is_scalar( $val ) ) {
-					$val = trim( (string) $val );
+					$val      = trim( (string) $val );
+					$emails[] = $val;
 				}
+			}
+
+			if ( EntryData::is_sensitive_field( (string) $field->type ) || EntryData::is_sensitive_field( (string) $field->name ) ) {
+				continue;
 			}
 
 			if ( null === $val || '' === $val ) {
@@ -299,16 +349,12 @@ class Form {
 				$name[] = $val;
 			}
 
-			if ( 'email' === $field->type ) {
-				$data['email'] = $val;
-			}
-
 			EntryData::add_field( $data, (string) $field->name, $val, (string) $field_id );
 		}
 
 		EntryData::add_name( $data, $name );
 
-		return $data;
+		return EntryData::with_emails( [ 'data' => $data ], $emails );
 	}
 
 	/**
@@ -371,10 +417,33 @@ class Form {
 			// @codeCoverageIgnoreEnd
 		}
 
-		$formidable_forms_admin_pages = [
-			'formidable_page_formidable-settings',
-		];
+		// White Label changes the menu prefix, but not the settings page slug.
+		return (bool) preg_match( '/_page_formidable-settings$/', $screen->id );
+	}
 
-		return in_array( $screen->id, $formidable_forms_admin_pages, true );
+	/**
+	 * Inspect only saved child fields. Native rows also contain bookkeeping keys.
+	 *
+	 * @param int   $form_id Saved child form.
+	 * @param array $rows    Submitted child rows.
+	 */
+	private function child_emails( int $form_id, array $rows ): array {
+		$children = FrmField::get_all_for_form( $form_id, '', 'exclude', 'exclude' );
+		$emails   = [];
+		foreach ( $rows as $row ) {
+			if ( ! is_array( $row ) ) {
+				continue;
+			}
+			foreach ( $children as $child ) {
+				$value = $row[ $child->id ] ?? null;
+				if ( 'email' === $child->type ) {
+					$emails[] = is_array( $value ) ? reset( $value ) : $value;
+				} elseif ( is_array( $value ) && ! empty( $child->field_options['form_select'] ) ) {
+					$emails = array_merge( $emails, $this->child_emails( (int) $child->field_options['form_select'], $value ) );
+				}
+			}
+		}
+
+		return $emails;
 	}
 }

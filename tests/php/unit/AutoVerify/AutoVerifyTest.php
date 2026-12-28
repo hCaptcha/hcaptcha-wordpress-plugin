@@ -470,6 +470,7 @@ class AutoVerifyTest extends HCaptchaTestCase {
 			}
 		);
 		WP_Mock::userFunction( 'url_to_postid' )->with( $url )->once()->andReturn( 0 );
+		WP_Mock::passthruFunction( 'wp_hash' );
 
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$_SERVER['REQUEST_URI']    = $url;
@@ -810,6 +811,7 @@ class AutoVerifyTest extends HCaptchaTestCase {
 			}
 		);
 		WP_Mock::userFunction( 'get_the_ID' )->andReturn( 123 );
+		WP_Mock::userFunction( 'home_url' )->with( '/' )->andReturn( 'https://test.test/' );
 		WP_Mock::userFunction( 'current_filter' )->andReturn( 'hcap_auto_verify_register' );
 		$expected[0]['trusted']                = true;
 		$expected_without_inputs[0]['trusted'] = true;
@@ -1373,6 +1375,36 @@ class AutoVerifyTest extends HCaptchaTestCase {
 	}
 
 	/**
+	 * Collect the names of all form fields as PHP receives them.
+	 *
+	 * @throws ReflectionException Reflection exception.
+	 */
+	public function test_field_names(): void {
+		$subject = new AutoVerify();
+		$form    = '
+<form name="contact" method="post">
+<input type="hidden" name="_wpnonce" value="1">
+<input type="hidden" name="_wp_http_referer" value="/">
+<input type="hidden" name="my_nonce" value="2">
+<input type="hidden" name="hcaptcha-widget-id" value="3">
+<input type="text" name="hcap_hp_test">
+<input type="email" name="user.email" data-name="ignored" required>
+<input type="text"name="form[name]">
+<input type="text" name="form[phone]">
+<select name = topic><option>1</option></select>
+<textarea NAME=\'a &amp; b\'></textarea>
+<input type="text" name="">
+<my-field name="custom"></my-field>
+</form>';
+
+		self::assertSame(
+			[ 'user_email', 'form', 'topic', 'a_&_b', 'custom' ],
+			$this->call_private( $subject, 'get_field_names', [ $form, 'my_nonce' ] )
+		);
+		self::assertSame( [], $this->call_private( $subject, 'get_field_names', [ '<form name="like"><button>Like</button></form>', '' ] ) );
+	}
+
+	/**
 	 * Keep registrations that do not match the current source.
 	 *
 	 * @throws ReflectionException Reflection exception.
@@ -1459,6 +1491,7 @@ class AutoVerifyTest extends HCaptchaTestCase {
 		$_GET                   = [];
 		$this->mock_url_helpers();
 		WP_Mock::passthruFunction( 'wp_unslash' );
+		WP_Mock::passthruFunction( 'wp_hash' );
 		WP_Mock::userFunction( 'home_url' )->with( '/' )->andReturn( 'https://test.test/' );
 		WP_Mock::userFunction( 'url_to_postid' )->with( 'https://test.test/' )->once()->andReturn( 1 );
 		WP_Mock::userFunction( 'get_permalink' )->with( 1 )->once()->andReturn( 'https://test.test/' );

@@ -176,16 +176,18 @@ class FormTest extends HCaptchaWPTestCase {
 	 *
 	 * @param string $email   Native address.
 	 * @param bool   $blocked Whether disposal policy rejects it.
+	 * @param string $id      Native form identifier.
 	 */
-	public function test_native_email_policy( string $email, bool $blocked ): void {
+	public function test_native_email_policy( string $email, bool $blocked, string $id = 'sbscrbr_shortcode_1' ): void {
 		add_filter(
 			'hcap_disposable_email_domains',
 			static function (): array {
 				return [ 'disposable.example' => true ];
 			}
 		);
-		$_POST['sbscrbr_email'] = $email;
-		$_POST['email']         = 'safe@example.com';
+		$_POST['sbscrbr_form_id'] = $id;
+		$_POST['sbscrbr_email']   = $email;
+		$_POST['email']           = 'safe@example.com';
 		$this->prepare_verify_post( 'hcaptcha_subscriber_form_nonce', 'hcaptcha_subscriber_form' );
 		hcaptcha()->settings()->set( 'disposable_email', [ 'on' ] );
 		hcaptcha()->settings()->set( 'subscriber_status', [ 'form' ] );
@@ -213,6 +215,8 @@ class FormTest extends HCaptchaWPTestCase {
 			'disposable email' => [ 'user@disposable.example', true ],
 			'permanent email'  => [ 'safe@example.com', false ],
 			'email-free data'  => [ '', false ],
+			'normalized'       => [ 'user@dispo sable.example', true ],
+			'widget markup'    => [ 'user@dispo<b>sable</b>.example', true, 'sbscrbr_widget-2' ],
 		];
 	}
 }

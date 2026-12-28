@@ -31,6 +31,13 @@ class Form {
 	private int $form_id = 0;
 
 	/**
+	 * Whether Avada manages separate steps in this form.
+	 *
+	 * @var bool
+	 */
+	private bool $has_steps = false;
+
+	/**
 	 * Form constructor.
 	 */
 	public function __construct() {
@@ -53,14 +60,15 @@ class Form {
 	/**
 	 * Store form id after form open.
 	 *
-	 * @param array $args   Argument.
-	 * @param array $params Parameters.
+	 * @param array|mixed $args   Argument.
+	 * @param array       $params Parameters.
 	 *
 	 * @return void
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function form_after_open( array $args, array $params ): void {
-		$this->form_id = isset( $params['id'] ) ? (int) $params['id'] : 0;
+	public function form_after_open( $args, array $params ): void {
+		$this->form_id   = isset( $params['id'] ) ? (int) $params['id'] : 0;
+		$this->has_steps = ! empty( $params['steps'] );
 	}
 
 	/**
@@ -90,13 +98,15 @@ class Form {
 	/**
 	 * Filters the Avada Form button and adds hcaptcha.
 	 *
-	 * @param string $html Button html.
-	 * @param array  $args Arguments.
+	 * @param string|mixed $html Button html.
+	 * @param array        $args Arguments.
 	 *
 	 * @return string
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function add_hcaptcha( string $html, array $args ): string {
+	public function add_hcaptcha( $html, array $args ): string {
+		$html = is_scalar( $html ) ? (string) $html : '';
+
 		// Find the last occurrence of the 'submit' button.
 		// There are several submit buttons on a multistep form.
 		$last_pos = strrpos( $html, '<button type="submit"' );
@@ -106,6 +116,14 @@ class Form {
 		}
 
 		// Split the HTML into two parts at the position of the last 'submit' button.
+		// Alternate submit columns may be hidden at different breakpoints.
+		if ( ! $this->has_steps && strpos( $html, '<button type="submit"' ) !== $last_pos ) {
+			$end = strpos( $html, '</form>', $last_pos );
+			if ( false !== $end ) {
+				$last_pos = $end;
+			}
+		}
+
 		$first_part  = substr( $html, 0, $last_pos );
 		$second_part = substr( $html, $last_pos );
 
@@ -130,9 +148,8 @@ class Form {
 
 		// Nonce is checked by Avada.
 		// phpcs:disable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		$form_data = isset( $_POST['formData'] )
-			? wp_parse_args( html_entity_decode( wp_unslash( $_POST['formData'] ) ) )
-			: [];
+		$serialized = wp_unslash( $_POST['formData'] ?? '' );
+		parse_str( is_string( $serialized ) ? $serialized : '', $form_data );
 		// phpcs:enable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 
 		// Avada selects the submitted form from this field, not from formData keys.
@@ -209,7 +226,43 @@ class Form {
 			EntryData::add_field( $entry['data'], (string) $key, $value );
 		}
 
-		return $entry;
+		// Use the pure native value sanitizer only for the email projection.
+		$sanitize = is_callable( [ 'Fusion_Builder_Form_Helper', 'fusion_form_sanitize' ] )
+			? [ 'Fusion_Builder_Form_Helper', 'fusion_form_sanitize' ]
+			: 'sanitize_textarea_field';
+
+		return EntryData::with_emails( $entry, $this->get_emails( $form->post_content ?? '', map_deep( $form_data, $sanitize ) ) );
+	}
+
+	/**
+	 * Read email controls from the saved form, including custom names.
+	 *
+	 * @param string $content   Saved shortcodes.
+	 * @param array  $form_data Submitted values.
+	 * @return array
+	 */
+	private function get_emails( string $content, array $form_data ): array {
+		$emails  = [];
+		$content = $this->expand_globals( $content );
+		$regex   = get_shortcode_regex( [ 'fusion_form_email' ] );
+		preg_match_all( '/' . $regex . '/s', $content, $matches, PREG_SET_ORDER );
+
+		foreach ( $matches as $match ) {
+			if ( '[' === $match[1] && ']' === $match[6] ) {
+				continue;
+			}
+
+			$attrs = shortcode_parse_atts( $match[3] );
+			$name  = str_replace( [ ' ', '.' ], '_', $attrs['name'] ?? $attrs['label'] ?? '' );
+
+			foreach ( (array) ( $form_data[ $name ] ?? [] ) as $email ) {
+				if ( is_string( $email ) ) {
+					$emails[] = trim( $email );
+				}
+			}
+		}
+
+		return $emails;
 	}
 
 	/**
@@ -224,5 +277,38 @@ class Form {
 			'source'  => HCaptcha::get_class_source( __CLASS__ ),
 			'form_id' => $form_id,
 		];
+	}
+
+	/**
+	 * Follow saved global references once per element without executing any shortcodes.
+	 *
+	 * @param string $content Saved form.
+	 */
+	private function expand_globals( string $content ): string {
+		$pending = [ $content ];
+		$seen    = [];
+		$regex   = get_shortcode_regex( [ 'fusion_global' ] );
+
+		while ( $pending ) {
+			$source = array_pop( $pending );
+			preg_match_all( '/' . $regex . '/s', $source, $matches, PREG_SET_ORDER );
+			foreach ( $matches as $match ) {
+				$attrs = shortcode_parse_atts( $match[3] );
+				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WPML filter.
+				$id = (int) apply_filters( 'wpml_object_id', $attrs['id'] ?? 0, 'fusion_element', true );
+				if ( ! $id || isset( $seen[ $id ] ) || '[' === $match[1] ) {
+					continue;
+				}
+
+				$seen[ $id ] = true;
+				$post        = get_post( $id );
+				if ( $post ) {
+					$pending[] = $post->post_content;
+					$content  .= "\n" . $post->post_content;
+				}
+			}
+		}
+
+		return $content;
 	}
 }

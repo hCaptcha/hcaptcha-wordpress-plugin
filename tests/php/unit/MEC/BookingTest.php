@@ -24,6 +24,13 @@ use WP_Mock;
  */
 class BookingTest extends HCaptchaTestCase {
 	/**
+	 * Arguments of the last hCaptcha check.
+	 *
+	 * @var array
+	 */
+	private array $verified = [];
+
+	/**
 	 * Create the subject without registering hooks.
 	 *
 	 * @return Booking
@@ -268,6 +275,38 @@ class BookingTest extends HCaptchaTestCase {
 	}
 
 	/**
+	 * The email policy gets the addresses, which MEC takes from $_REQUEST and treats as text fields.
+	 *
+	 * @return void
+	 */
+	public function test_emails_of_attendees(): void {
+		$_POST    = [ 'step' => '2' ];
+		$_REQUEST = [
+			'step'     => '2',
+			'event_id' => '123',
+			'book'     => [
+				'tickets' => [
+					1 => [ 'email' => ' joe@example.com ' ],
+					2 => [ 'email' => 'jane@example.com<b>' ],
+					3 => [ 'email' => [ 'array@example.com' ] ],
+					4 => [ 'name' => 'Joe' ],
+				],
+			],
+		];
+
+		WP_Mock::userFunction( 'sanitize_email' )->andReturnUsing(
+			static function ( $value ) {
+				return preg_replace( '/[<>]/', '', $value );
+			}
+		);
+
+		self::assertSame( 1, $this->count_verifications() );
+		self::assertSame( 123, $this->verified[2]['form_id'] );
+		self::assertSame( [ 'joe@example.com', 'jane@example.com' ], $this->verified[3]['email_addresses'] );
+		unset( $_POST, $_REQUEST );
+	}
+
+	/**
 	 * Booking files are verified on any step, because MEC uploads them first.
 	 *
 	 * @return void
@@ -347,7 +386,7 @@ class BookingTest extends HCaptchaTestCase {
 		);
 		WP_Mock::userFunction( 'sanitize_text_field' )->andReturnUsing(
 			static function ( $value ) {
-				return trim( $value );
+				return trim( preg_replace( '/<[^>]*>/', '', $value ) );
 			}
 		);
 		WP_Mock::userFunction( 'absint' )->andReturnUsing(
@@ -360,8 +399,9 @@ class BookingTest extends HCaptchaTestCase {
 		FunctionMocker::replace( '\\HCaptcha\\Helpers\\HCaptcha::get_class_source', [ 'modern-events-calendar/mec.php' ] );
 		FunctionMocker::replace(
 			'\\HCaptcha\\Helpers\\API::verify_post',
-			static function () use ( &$count ) {
+			function ( ...$args ) use ( &$count ) {
 				++$count;
+				$this->verified = $args;
 
 				return null;
 			}

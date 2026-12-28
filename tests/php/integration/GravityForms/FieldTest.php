@@ -105,10 +105,10 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 				)
 			);
 			self::assertSame(
-				10,
+				9,
 				has_action(
-					'admin_print_footer_scripts-' . Field::SETTINGS_SCREEN_ID,
-					[ $subject, 'enqueue_admin_script' ]
+					'admin_print_footer_scripts',
+					[ $subject, 'enqueue_settings_script' ]
 				)
 			);
 			self::assertSame( 0, has_filter( 'hcap_print_hcaptcha_scripts', [ $subject, 'print_hcaptcha_scripts' ] ) );
@@ -123,8 +123,8 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 			);
 			self::assertFalse(
 				has_action(
-					'admin_print_footer_scripts-' . Field::SETTINGS_SCREEN_ID,
-					[ $subject, 'enqueue_admin_script' ]
+					'admin_print_footer_scripts',
+					[ $subject, 'enqueue_settings_script' ]
 				)
 			);
 			self::assertFalse( has_filter( 'hcap_print_hcaptcha_scripts', [ $subject, 'print_hcaptcha_scripts' ] ) );
@@ -275,6 +275,23 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
+	 * Explicit zero must override the default tab order.
+	 */
+	public function test_filtered_tabindex(): void {
+		$filter = static fn( $params ) => array_merge( $params, [ 'tabindex' => 0 ] );
+		add_filter( 'hcap_widget_params', $filter );
+
+		try {
+			$output = ( new Field() )->get_field_input( [ 'id' => 23 ] );
+
+			self::assertSame( 1, substr_count( $output, 'data-tabindex=' ) );
+			self::assertStringContainsString( 'data-tabindex="0"', $output );
+		} finally {
+			remove_filter( 'hcap_widget_params', $filter );
+		}
+	}
+
+	/**
 	 * Test disable_duplication().
 	 *
 	 * @return void
@@ -397,6 +414,22 @@ class FieldTest extends HCaptchaPluginWPTestCase {
 		self::assertSame( HCAPTCHA_URL . '/assets/css/admin-gravity-forms.min.css', $style->src );
 		self::assertSame( [], $style->deps );
 		self::assertSame( HCAPTCHA_VERSION, $style->ver );
+	}
+
+	/**
+	 * Gravity Forms settings must work without the frontend hCaptcha script.
+	 */
+	public function test_settings_without_widget(): void {
+		set_current_screen( 'formulare_page_gf_settings' );
+		wp_dequeue_script( Field::ADMIN_HANDLE );
+		wp_deregister_script( Field::ADMIN_HANDLE );
+		wp_deregister_script( 'hcaptcha' );
+		( new Field() )->enqueue_settings_script();
+
+		$scripts = wp_scripts();
+		self::assertSame( [ 'jquery', Field::DIALOG_HANDLE ], $scripts->registered[ Field::ADMIN_HANDLE ]->deps );
+		$scripts->all_deps( [ Field::ADMIN_HANDLE ] );
+		self::assertContains( Field::ADMIN_HANDLE, $scripts->to_do );
 	}
 
 	/**

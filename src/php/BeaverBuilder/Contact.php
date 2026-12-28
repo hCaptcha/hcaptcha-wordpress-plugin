@@ -64,16 +64,16 @@ class Contact extends Base {
 	/**
 	 * Verify request.
 	 *
-	 * @param string   $mailto   Email address.
-	 * @param string   $subject  Email subject.
-	 * @param string   $template Email template.
-	 * @param string[] $headers  Email headers.
-	 * @param stdClass $settings Settings.
+	 * @param string|mixed $mailto   Email address.
+	 * @param string       $subject  Email subject.
+	 * @param string       $template Email template.
+	 * @param string[]     $headers  Email headers.
+	 * @param stdClass     $settings Settings.
 	 *
 	 * @return void
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function verify( string $mailto, string $subject, string $template, array $headers, stdClass $settings ): void {
+	public function verify( $mailto, string $subject, string $template, array $headers, stdClass $settings ): void {
 
 		$result = API::verify( $this->get_entry() );
 
@@ -98,7 +98,7 @@ class Contact extends Base {
 		$post_id = (int) Request::filter_input( INPUT_POST, 'post_id' );
 		$post    = get_post( $post_id );
 
-		return [
+		$entry = [
 			'nonce_name'         => self::NONCE,
 			'nonce_action'       => self::ACTION,
 			'h-captcha-response' => Request::filter_input( INPUT_POST, 'h-captcha-response' ),
@@ -106,6 +106,8 @@ class Contact extends Base {
 			'data'               => $this->get_data(),
 			'expected_id'        => $this->get_expected_id(),
 		];
+
+		return EntryData::with_emails( $entry, [ $this->native_email() ] );
 	}
 
 	/**

@@ -32,7 +32,14 @@ class UltimateAddonsDetectorTest extends HCaptchaTestCase {
 					'recaptcha_v3_secretkey' => 'secret',
 				]
 			);
-		WP_Mock::userFunction( 'get_posts' )->andReturn( [ 12 ] );
+		WP_Mock::userFunction( 'get_post_types' )->with( [ 'exclude_from_search' => false ] )->andReturn( [ 'page' ] );
+		WP_Mock::userFunction( 'get_posts' )->andReturnUsing(
+			static function ( array $args ): array {
+				self::assertContains( 'elementor_library', $args['post_type'] );
+				self::assertContains( 'page', $args['post_type'] );
+				return [ 12 ];
+			}
+		);
 		WP_Mock::userFunction( 'get_post_meta' )
 			->with( 12, '_elementor_data', true )
 			->andReturn( '[{"elements":[{"widgetType":"uael-registration-form","settings":{"fields_list":[{"field_type":"recaptcha_v3"}]}}]}]' );
@@ -58,6 +65,7 @@ class UltimateAddonsDetectorTest extends HCaptchaTestCase {
 					'recaptcha_v3_secretkey' => 'secret',
 				]
 			);
+		WP_Mock::userFunction( 'get_post_types' )->andReturn( [ 'page' ] );
 		WP_Mock::userFunction( 'get_posts' )->andReturn( [ 12 ] );
 		WP_Mock::userFunction( 'get_post_meta' )
 			->with( 12, '_elementor_data', true )

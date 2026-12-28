@@ -165,25 +165,62 @@ class DisposableEmail {
 	 * @return bool
 	 */
 	public function is_disposable_email( string $email ): bool {
-		$email     = trim( $email );
+		$email = trim( $email );
+
+		// Reject overlong mailboxes before splitting or looking up any domain suffix.
+		if ( strlen( $email ) > 254 ) {
+			return true;
+		}
+
 		$separator = strrpos( $email, '@' );
 
 		if ( false === $separator || strlen( $email ) - 1 === $separator ) {
 			return false;
 		}
 
-		$to_lower     = function_exists( 'mb_strtolower' ) ? 'mb_strtolower' : 'strtolower';
-		$domain       = $to_lower( substr( $email, $separator + 1 ) );
-		$domain_parts = explode( '.', $domain );
-		$blocklist    = $this->get_blocklist();
-		$count        = count( $domain_parts );
+		$domain = substr( $email, $separator + 1 );
 
-		for ( $i = 0; $i < $count - 1; $i++ ) {
-			$check = implode( '.', array_slice( $domain_parts, $i ) );
+		// A DNS name without a trailing dot has at most 253 bytes and 127 labels.
+		if ( strlen( $domain ) > 253 || substr_count( $domain, '.' ) >= 127 ) {
+			return true;
+		}
 
-			if ( isset( $blocklist[ $check ] ) ) {
+		$to_lower  = function_exists( 'mb_strtolower' ) ? 'mb_strtolower' : 'strtolower';
+		$domain    = $to_lower( $domain );
+		$blocklist = $this->get_blocklist();
+
+		if ( $this->is_blocked_domain( $domain, $blocklist ) ) {
+			return true;
+		}
+
+		if ( ! defined( 'IDNA_NONTRANSITIONAL_TO_ASCII' ) || preg_match( '/[^\x00-\x7f]/', substr( $email, 0, $separator ) ) ) {
+			return false;
+		}
+
+		// PHPMailer::punyencodeaddress() uses the nontransitional UTS46 profile.
+		$ascii = EntryData::ascii_mailbox( $email, IDNA_USE_STD3_RULES | IDNA_CHECK_BIDI | IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII );
+
+		return $ascii !== $email && $this->is_blocked_domain( strtolower( substr( $ascii, $separator + 1 ) ), $blocklist );
+	}
+
+	/**
+	 * Look up the mailbox domain and its parent domains.
+	 *
+	 * @param string $domain Lowercase domain.
+	 * @param array  $blocklist Blocked domains.
+	 *
+	 * @return bool
+	 */
+	private function is_blocked_domain( string $domain, array $blocklist ): bool {
+		$dot = strpos( $domain, '.' );
+
+		while ( false !== $dot ) {
+			if ( isset( $blocklist[ $domain ] ) ) {
 				return true;
 			}
+
+			$domain = substr( $domain, $dot + 1 );
+			$dot    = strpos( $domain, '.' );
 		}
 
 		return false;

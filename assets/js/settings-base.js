@@ -33,6 +33,8 @@ const settingsBase = ( function( $ ) {
 	const h2Selector = '.hcaptcha-header h2';
 	const msgSelector = '#hcaptcha-message';
 	let $message = $( msgSelector );
+	let expandTimer;
+	let highlightTimer;
 
 	/**
 	 * Set the header bar top position.
@@ -95,24 +97,14 @@ const settingsBase = ( function( $ ) {
 	}
 
 	/**
-	 * Highlight the element if a hash is present in the URL.
-	 */
-	function highLight() {
-		const url = window.location.href;
-		const referrer = document.referrer;
-
-		if ( ! referrer || referrer === url ) {
-			return;
-		}
-
-		highlightHash( window.location.hash.slice( 1 ) );
-	}
-
-	/**
 	 * Setup same-page hash links.
 	 */
 	function setupHashLinks() {
 		$( document ).on( 'click', 'a[href*="#"]', function( event ) {
+			if ( event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button > 0 ) {
+				return;
+			}
+
 			const href = this.getAttribute( 'href' );
 
 			if ( ! href || '#' === href ) {
@@ -157,16 +149,23 @@ const settingsBase = ( function( $ ) {
 	function setupLightBox() {
 		// Lightbox for images.
 		$( document ).on( 'click', '.hcaptcha-lightbox', function( e ) {
+			const $modal = $( '#hcaptcha-lightbox-modal' );
+			const $image = $modal.find( '#hcaptcha-lightbox-img' );
+
+			if ( ! $image.length ) {
+				return;
+			}
+
 			e.preventDefault();
 
 			const imgSrc = $( this ).attr( 'href' );
 
-			$( '#hcaptcha-lightbox-img' ).attr( 'src', imgSrc );
-			$( '#hcaptcha-lightbox-modal' ).css( 'display', 'flex' );
+			$image.attr( 'src', imgSrc );
+			$modal.css( 'display', 'flex' );
 		} );
 
 		// Close lightbox by click on the background.
-		$( '#hcaptcha-lightbox-modal' ).on( 'click', function() {
+		$( document ).on( 'click', '#hcaptcha-lightbox-modal', function() {
 			$( this ).css( 'display', 'none' );
 			$( '#hcaptcha-lightbox-img' ).attr( 'src', '' );
 		} );
@@ -176,6 +175,8 @@ const settingsBase = ( function( $ ) {
 	 * Public properties and functions.
 	 */
 	const app = {
+		highlightHash,
+
 		getStickyHeight() {
 			const isAbsolute = adminBar ? window.getComputedStyle( adminBar ).position === 'absolute' : true;
 			const adminBarHeight = ( adminBar && ! isAbsolute ) ? adminBar.offsetHeight : 0;
@@ -232,7 +233,17 @@ const settingsBase = ( function( $ ) {
 		 * @param {HTMLElement} element
 		 */
 		highlightElement( element ) {
+			clearTimeout( expandTimer );
+			clearTimeout( highlightTimer );
+
 			let target = element;
+
+			if ( element?.id === 'config_params' && element.closest( '[hidden]' ) ) {
+				const editor = element.closest( '.hcaptcha-theme-editor' );
+				target = editor && ! editor.hidden
+					? editor.querySelector( '[data-theme-editor-tab="json"]' ) || element
+					: document.querySelector( '[data-theme-editor-open]' ) || element;
+			}
 
 			if ( element?.type === 'checkbox' ) {
 				target = element.closest( 'fieldset' );
@@ -242,6 +253,7 @@ const settingsBase = ( function( $ ) {
 				target = element.closest( 'td' );
 			}
 
+			$( target ).trigger( 'hcaptcha:beforeHighlight' );
 			target.classList.remove( 'blink' );
 
 			const table = target.closest( 'table' );
@@ -260,19 +272,20 @@ const settingsBase = ( function( $ ) {
 			}
 
 			if ( sectionHeader && sectionHeader.classList.contains( 'closed' ) ) {
-				setTimeout( function() {
-					sectionHeader.click();
+				expandTimer = setTimeout( function() {
+					if ( sectionHeader.classList.contains( 'closed' ) ) {
+						sectionHeader.click();
+					}
 				}, 100 );
 			}
 
-			setTimeout( function() {
+			highlightTimer = setTimeout( function() {
 				target.classList.add( 'blink' );
-				target.scrollIntoView(
-					{
-						behavior: 'smooth',
-						block: 'center',
-					},
-				);
+				// Center the target in the space below the sticky admin and settings bars.
+				const margin = target.style.scrollMarginTop;
+				target.style.scrollMarginTop = app.getStickyHeight() + 'px';
+				target.scrollIntoView( { behavior: 'smooth', block: 'center' } );
+				target.style.scrollMarginTop = margin;
 			}, 200 );
 		},
 	};
@@ -337,40 +350,54 @@ const settingsBase = ( function( $ ) {
 
 	setHeaderBarTop();
 
-	highLight();
+	highlightHash( window.location.hash.slice( 1 ) );
 
 	setupHashLinks();
 
 	setupLightBox();
 
+	// All sections share a single user meta value. Serialize their updates.
+	const sectionQueue = $( {} );
+
 	// Toggle a section.
-	$( '#hcaptcha-options h3.togglable' ).on( 'click', function( event ) {
+	$( '#hcaptcha-options h3.togglable' ).each( function() {
+		const $heading = $( this );
+		$heading.wrapInner( $( '<button>', {
+			type: 'button',
+			class: 'hcaptcha-section-button',
+			'aria-expanded': ! $heading.hasClass( 'closed' ),
+		} ) );
+		$heading.find( '.hcaptcha-section-header-toggle' ).attr( 'aria-hidden', 'true' );
+	} ).on( 'click', function( event ) {
 		const $h3 = $( event.currentTarget );
 
 		$h3.toggleClass( 'closed' );
+		$h3.children( 'button' ).attr( 'aria-expanded', ! $h3.hasClass( 'closed' ) );
 
-		$.post( {
-			url: HCaptchaSettingsBaseObject.ajaxUrl,
-			data: {
-				action: HCaptchaSettingsBaseObject.toggleSectionAction,
-				nonce: HCaptchaSettingsBaseObject.toggleSectionNonce,
-				section: $h3.attr( 'class' ).replaceAll( /(hcaptcha-section-|closed|togglable)/g, '' ).trim(),
-				status: ! $h3.hasClass( 'closed' ),
-			},
-		} )
-			.done( function( response ) {
-				if ( ! response.success ) {
-					app.showErrorMessage( response.data );
-				}
-			} )
-			.fail(
-				/**
-				 * @param {Object} response
-				 */
-				function( response ) {
-					app.showErrorMessage( response.statusText );
-				},
-			);
+		const data = {
+			action: HCaptchaSettingsBaseObject.toggleSectionAction,
+			nonce: HCaptchaSettingsBaseObject.toggleSectionNonce,
+			section: $h3.attr( 'class' ).replaceAll( /(hcaptcha-section-|closed|togglable)/g, '' ).trim(),
+			status: ! $h3.hasClass( 'closed' ),
+		};
+
+		sectionQueue.queue( function( next ) {
+			$.post( { url: HCaptchaSettingsBaseObject.ajaxUrl, data } )
+				.done( function( response ) {
+					if ( ! response.success ) {
+						app.showErrorMessage( response.data );
+					}
+				} )
+				.fail(
+					/**
+					 * @param {Object} response
+					 */
+					function( response ) {
+						app.showErrorMessage( response.statusText );
+					},
+				)
+				.always( next );
+		} );
 	} );
 
 	return app;

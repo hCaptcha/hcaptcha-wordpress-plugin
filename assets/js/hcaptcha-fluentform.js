@@ -15,17 +15,21 @@ const hCaptchaFluentForm = window.hCaptchaFluentForm || ( function( window, $ ) 
 			// Initialize conversational form behavior when hCaptcha library is ready.
 			document.addEventListener( 'hCaptchaLoaded', app.onHCaptchaLoaded );
 
+			// The empty conversational container cannot receive an interaction until its script runs.
+			const interaction = window.HCaptchaMainObject?.formInteractionEvent;
+			if ( interaction && window.HCaptchaFluentFormObject && document.querySelector( '.ffc_conv_form' ) ) {
+				document.dispatchEvent( new CustomEvent( interaction ) );
+			}
+
 			$( document ).on( 'ajaxComplete', app.ajaxCompleteHandler );
 		},
 
 		onHCaptchaLoaded() {
 			const formSelector = '.ffc_conv_form';
 
-			// We assume there should be only one conversational form on the page.
-			const form = document.querySelector( formSelector );
-			const hasCaptcha = () => form?.querySelector( 'h-captcha' ) !== null;
+			const forms = [ ...document.querySelectorAll( formSelector ) ].filter( ( form ) => ! form.querySelector( 'h-captcha' ) );
 
-			if ( hasCaptcha() ) {
+			if ( ! forms.length || ! window.HCaptchaFluentFormObject || document.getElementById( HCaptchaFluentFormObject.id ) ) {
 				return;
 			}
 
@@ -35,19 +39,26 @@ const hCaptchaFluentForm = window.hCaptchaFluentForm || ( function( window, $ ) 
 
 			/**
 			 * Process conversational form.
+			 *
+			 * @param {Element} form Conversational form container.
 			 */
-			const processForm = () => {
-				const submitBtnSelector = '.ff-btn';
+			const processForm = ( form ) => {
+				const submitBtnSelector = '[class*="ff-btn-submit-"] > img, .ff-btn';
 
 				const addCaptcha = () => {
-					if ( hasCaptcha() ) {
+					if ( form.querySelector( 'h-captcha, #hcaptcha-container' ) ) {
 						return;
 					}
 
 					const hCaptchaHiddenClass = 'h-captcha-hidden';
 					const hCaptchaClass = 'h-captcha';
-					const hiddenCaptcha = document.getElementsByClassName( hCaptchaHiddenClass )[ 0 ];
+					const formId = form.closest( '[data-form_id]' )?.getAttribute( 'data-form_id' );
+					const hiddenCaptcha = [ ...document.querySelectorAll( '.h-captcha-hidden' ) ]
+						.find( ( node ) => node.dataset.formId === formId );
 					const submitBtn = form.querySelector( submitBtnSelector );
+					if ( ! submitBtn || ! hiddenCaptcha?.querySelector( 'h-captcha' ) ) {
+						return;
+					}
 
 					/**
 					 * @type {HTMLElement}
@@ -66,29 +77,18 @@ const hCaptchaFluentForm = window.hCaptchaFluentForm || ( function( window, $ ) 
 					window.hCaptchaBindEvents();
 				};
 
-				const mutationObserverCallback = ( mutationList ) => {
-					for ( const mutation of mutationList ) {
-						if (
-							mutation.type === 'attributes' &&
-							mutation.attributeName === 'class'
-						) {
-							const el = mutation.target;
-
-							if (
-								el.classList.contains( 'vff' ) &&
-								el.classList.contains( 'ffc_last_step' )
-							) {
-								addCaptcha();
-							}
-						}
+				const mutationObserverCallback = () => {
+					if ( form.querySelector( '.vff.ffc_last_step' ) ) {
+						addCaptcha();
 					}
 				};
 
-				if ( hasOwnCaptcha() ) {
+				if ( form.querySelector( '#hcaptcha-container' ) ) {
 					return;
 				}
 
 				const config = {
+					childList: true,
 					attributes: true,
 					attributeFilter: [ 'class' ],
 					subtree: true,
@@ -96,22 +96,23 @@ const hCaptchaFluentForm = window.hCaptchaFluentForm || ( function( window, $ ) 
 
 				const observer = new MutationObserver( mutationObserverCallback );
 				observer.observe( form, config );
+				mutationObserverCallback();
 			};
 
-			function waitForElement( selector ) {
+			function waitForElement( form, selector ) {
 				return new Promise( ( resolve ) => {
-					if ( document.querySelector( selector ) ) {
-						return resolve( document.querySelector( selector ) );
+					if ( form.querySelector( selector ) ) {
+						return resolve();
 					}
 
 					const observer = new MutationObserver( () => {
-						if ( document.querySelector( selector ) ) {
-							resolve( document.querySelector( selector ) );
+						if ( form.querySelector( selector ) ) {
+							resolve();
 							observer.disconnect();
 						}
 					} );
 
-					observer.observe( document.body, {
+					observer.observe( form, {
 						childList: true,
 						subtree: true,
 					} );
@@ -125,7 +126,10 @@ const hCaptchaFluentForm = window.hCaptchaFluentForm || ( function( window, $ ) 
 			 * @param {Object} params    Parameters.
 			 */
 			const render = ( container, params ) => {
-				const renderParams = window.hCaptcha.getParams();
+				if ( container !== '#hcaptcha-container' && container !== 'hcaptcha-container' && container?.id !== 'hcaptcha-container' ) {
+					return originalRender.call( hcaptcha, container, params );
+				}
+				const renderParams = { ...window.hCaptcha.getParams() };
 
 				if ( hasOwnCaptcha() && renderParams.size === 'invisible' ) {
 					// Cannot use invisible hCaptcha with conversational form.
@@ -133,12 +137,8 @@ const hCaptchaFluentForm = window.hCaptchaFluentForm || ( function( window, $ ) 
 				}
 
 				renderParams.callback = params.callback;
-				originalRender( container, renderParams );
+				return originalRender.call( hcaptcha, container, renderParams );
 			};
-
-			if ( ! document.querySelector( formSelector ) ) {
-				return;
-			}
 
 			// Intercept render request.
 			const originalRender = hcaptcha.render;
@@ -153,10 +153,8 @@ const hCaptchaFluentForm = window.hCaptchaFluentForm || ( function( window, $ ) 
 			s.src = HCaptchaFluentFormObject.url;
 			t.parentNode.insertBefore( s, t );
 
-			// Process form not having own hCaptcha.
-			waitForElement( formSelector + ' .vff-footer' ).then( () => {
-				// Launch our form-related code when conversational form is rendered.
-				processForm();
+			forms.forEach( ( form ) => {
+				waitForElement( form, '.vff-footer' ).then( () => processForm( form ) );
 			} );
 		},
 

@@ -135,46 +135,39 @@ const hCaptchaGiveWP = window.hCaptchaGiveWP || ( function( window ) {
 				subtree: true,
 			};
 
-			const observerCallback = ( mutationsList ) => {
-				for ( const mutation of mutationsList ) {
-					if ( mutation.type !== 'childList' ) {
-						continue;
-					}
+			const insertIfReady = () => {
+				const submitButton = targetNode.querySelector( 'button[type="submit"]' );
 
-					const submitButton = document.querySelector( 'button[type="submit"]' );
-
-					if ( ! submitButton ) {
-						// No "submit" button on the current form step page.
-						return;
-					}
-
-					const hCaptchaElement = targetNode.querySelector( '.h-captcha' );
-
-					if ( hCaptchaElement ) {
-						// We have added the hCaptcha already.
-						return;
-					}
-
-					const submitSection = submitButton.closest( 'section' );
-
-					// On multistep form, the `submit` button is not in the section.
-					const submitElement = submitSection ?? submitButton;
-
-					const hcaptcha = document.createElement( 'section' );
-
-					hcaptcha.classList.add( 'givewp-layouts', 'givewp-layouts-section' );
-
-					hcaptcha.innerHTML = JSON.parse( hcaptchaForm );
-
-					// Prepend the new element to the parent element
-					submitElement.parentElement.insertBefore( hcaptcha, submitElement );
-					window.hCaptchaBindEvents();
-
+				if ( ! submitButton ) {
+				// No "submit" button on the current form step page.
 					return;
 				}
+
+				const hCaptchaElement = targetNode.querySelector( '.h-captcha, h-captcha' );
+
+				if ( hCaptchaElement ) {
+				// We have added the hCaptcha already.
+					return;
+				}
+
+				const submitSection = submitButton.closest( 'section' );
+
+				// On multistep form, the `submit` button is not in the section.
+				const submitElement = submitSection ?? submitButton;
+
+				const hcaptcha = document.createElement( 'section' );
+
+				hcaptcha.classList.add( 'givewp-layouts', 'givewp-layouts-section' );
+
+				hcaptcha.innerHTML = JSON.parse( hcaptchaForm );
+
+				// Prepend the new element to the parent element
+				submitElement.parentElement.insertBefore( hcaptcha, submitElement );
+				window.hCaptchaBindEvents();
 			};
 
-			const observer = new MutationObserver( observerCallback );
+			const observer = new MutationObserver( insertIfReady );
+			insertIfReady();
 			observer.observe( targetNode, observerOptions );
 		},
 	};

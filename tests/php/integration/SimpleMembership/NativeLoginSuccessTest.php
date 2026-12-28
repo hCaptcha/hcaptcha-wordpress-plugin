@@ -42,7 +42,7 @@ class NativeLoginSuccessTest extends HCaptchaPluginWPTestCase {
 		$original = $this->get_protected_property( $auth, 'isLoggedIn' );
 		$ip       = '2001:db8::' . bin2hex( random_bytes( 8 ) );
 		$attempts = new LoginAttempts();
-		$attempts->increment( $ip, time(), 15 * MINUTE_IN_SECONDS );
+		$attempts->increment( $ip, time(), 15 * MINUTE_IN_SECONDS, 'swpm:member' );
 		$token   = $attempts->get_reset_token( $ip, time() );
 		$subject = new Login();
 		$this->set_protected_property( $subject, 'ip', $ip );

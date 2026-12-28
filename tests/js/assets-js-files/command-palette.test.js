@@ -81,6 +81,24 @@ describe( 'command-palette.js', () => {
 		);
 	} );
 
+	test( 'repeats highlighting when the same field is selected again', () => {
+		const url = window.location.href.split( '#' )[ 0 ] + '#theme';
+		const { registerCommand } = bootCommandPalette( {
+			commands: [ { name: 'hcaptcha/theme', label: 'Theme', url } ],
+		} );
+		const command = registerCommand.mock.calls[ 0 ][ 0 ];
+		window.hCaptchaSettingsBase = { highlightHash: jest.fn() };
+		try {
+			command.callback();
+			expect( window.hCaptchaSettingsBase.highlightHash ).not.toHaveBeenCalled();
+			command.callback();
+			expect( window.hCaptchaSettingsBase.highlightHash ).toHaveBeenCalledWith( 'theme' );
+		} finally {
+			delete window.hCaptchaSettingsBase;
+			window.history.replaceState( null, '', window.location.pathname );
+		}
+	} );
+
 	test( 'returns early when commands package is unavailable', () => {
 		const { registerCommand } = bootCommandPalette( {}, { commands: undefined } );
 

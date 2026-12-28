@@ -90,7 +90,7 @@ class LoginTest extends HCaptchaPluginWPTestCase {
 		// Own hooks.
 		self::assertSame( 10, has_filter( 'wp_authenticate_user', [ $subject, 'verify' ] ) );
 		self::assertSame( 10, has_action( 'wp_login', [ $subject, 'login' ] ) );
-		self::assertSame( 10, has_action( 'wp_login_failed', [ $subject, 'login_failed' ] ) );
+		self::assertSame( PHP_INT_MIN, has_action( 'wp_login_failed', [ $subject, 'login_failed' ] ) );
 	}
 
 	/**
@@ -117,6 +117,8 @@ class LoginTest extends HCaptchaPluginWPTestCase {
 	 * @noinspection PhpParamsInspection
 	 */
 	public function test_render(): void {
+		$this->open_page_with_references();
+
 		$form = '<form>some HTML<div class="elementor-field-group something"><button type="submit">Login</button></div></form>';
 
 		$subject = new Login();
@@ -155,7 +157,7 @@ class LoginTest extends HCaptchaPluginWPTestCase {
 		remove_filter( 'hcap_login_limit_exceeded', '__return_false' );
 		add_filter( 'hcap_login_limit_exceeded', '__return_true' );
 
-		$args        = [
+		$args      = [
 			'action' => 'hcaptcha_login',
 			'name'   => 'hcaptcha_login_nonce',
 			'id'     => [
@@ -163,16 +165,15 @@ class LoginTest extends HCaptchaPluginWPTestCase {
 				'form_id' => 'login',
 			],
 		];
-		$hcaptcha    = $this->get_hcap_form( $args );
-		$hcap_form   =
+		$hcaptcha  = $this->get_hcap_form( $args );
+		$hcap_form =
 			'<div class="elementor-field-group elementor-column elementor-col-100 elementor-hcaptcha">' .
 			'<div class="uael-urf-field-wrapper">' .
 			$hcaptcha .
 			'</div>' .
 			'</div>';
-		$pattern     = '/(<div class="elementor-field-group.+?<button type="submit")/s';
-		$replacement = $hcap_form . "\n$1";
-		$expected    = preg_replace( $pattern, $replacement, $form );
+		$search    = '<div class="elementor-field-group something">';
+		$expected  = str_replace( $search, $hcap_form . "\n" . $search, $form );
 
 		ob_start();
 		$subject->before_render( $element );
@@ -201,6 +202,29 @@ class LoginTest extends HCaptchaPluginWPTestCase {
 		self::assertStringContainsString( 'class="h-captcha hcaptcha-api-delayed"', $output );
 	}
 
+
+	/** The regular login button submits the top-level fields during init. */
+	public function test_non_ajax_login(): void {
+		$subject                    = new Login();
+		$user                       = new WP_User( 1 );
+		$_POST['uael-login-nonce']  = wp_create_nonce( 'uael-login' );
+		$_POST['uael-login-submit'] = '';
+		add_filter( 'hcap_login_limit_exceeded', '__return_true' );
+
+		// Model the current hook without replaying unrelated plugin initialization.
+		global $wp_current_filter;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Scoped test fixture restored in finally.
+		$wp_current_filter[] = 'init';
+
+		try {
+			self::assertInstanceOf( WP_Error::class, $subject->verify( $user, 'pass' ) );
+			$this->prepare_verify_post( 'hcaptcha_login_nonce', 'hcaptcha_login' );
+			$this->prepare_widget_id();
+			self::assertSame( $user, $subject->verify( $user, 'pass' ) );
+		} finally {
+			array_pop( $wp_current_filter );
+		}
+	}
 
 	/**
 	 * Test verify() when not in UAEL AJAX action -> returns original.

@@ -9,7 +9,6 @@ namespace HCaptcha\Tests\Unit\MigrationWizard\Detectors;
 
 use HCaptcha\MigrationWizard\Detectors\DiviDetector;
 use HCaptcha\Tests\Unit\HCaptchaTestCase;
-use Mockery;
 use WP_Mock;
 
 /**
@@ -115,39 +114,25 @@ class DiviDetectorTest extends HCaptchaTestCase {
 	}
 
 	/**
-	 * Divi 5 block detection delegates to Divi's own configuration check.
+	 * Divi can serialize converted module settings in any order.
 	 */
 	public function test_detect_divi_five_contact(): void {
 		$content = '<!-- wp:divi/contact-form {"module":{}} /-->';
 		$this->mock_divi_post( $content );
-		WP_Mock::userFunction( 'parse_blocks' )->with( $content )->andReturn( [ [ 'blockName' => 'divi/contact-form' ] ] );
-		WP_Mock::userFunction( 'serialize_block' )->andReturn( $content );
+		$block = [ 'blockName' => 'divi/contact-form' ];
+		$value = [
+			'account'  => 'Account-0',
+			'minScore' => 0.5,
+			'enabled'  => 'on',
+		];
 
-		$subject = Mockery::mock( DiviDetector::class )->makePartial();
-		$subject->shouldAllowMockingProtectedMethods();
-		$subject->shouldReceive( 'has_divi_api' )->andReturn( true );
-		$subject->shouldReceive( 'has_divi_recaptcha' )->with( $content )->once()->andReturn( true );
+		$block['attrs']['module']['advanced']['spamProtection']['desktop']['value'] = $value;
+		$disabled = $block;
+		$disabled['attrs']['module']['advanced']['spamProtection']['desktop']['value']['enabled'] = 'off';
+		WP_Mock::userFunction( 'parse_blocks' )->with( $content )->andReturn( [ $block ], [ $disabled ] );
 
-		$results = $subject->detect();
-
-		self::assertCount( 1, $results );
-		self::assertSame( 'divi_contact', $results[0]->get_surface() );
-	}
-
-	/**
-	 * Divi 5 blocks without configured reCAPTCHA are ignored.
-	 */
-	public function test_skip_divi_five_without_recaptcha(): void {
-		$content = '<!-- wp:divi/contact-form {"module":{}} /-->';
-		$this->mock_divi_post( $content );
-		WP_Mock::userFunction( 'parse_blocks' )->with( $content )->andReturn( [ [ 'blockName' => 'divi/contact-form' ] ] );
-		WP_Mock::userFunction( 'serialize_block' )->andReturn( $content );
-
-		$subject = Mockery::mock( DiviDetector::class )->makePartial();
-		$subject->shouldAllowMockingProtectedMethods();
-		$subject->shouldReceive( 'has_divi_api' )->andReturn( true );
-		$subject->shouldReceive( 'has_divi_recaptcha' )->with( $content )->once()->andReturn( false );
-
+		$subject = new DiviDetector();
+		self::assertSame( 'divi_contact', $subject->detect()[0]->get_surface() );
 		self::assertSame( [], $subject->detect() );
 	}
 

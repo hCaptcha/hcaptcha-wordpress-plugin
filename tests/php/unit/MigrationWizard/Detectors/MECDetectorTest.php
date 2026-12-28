@@ -63,6 +63,29 @@ class MECDetectorTest extends HCaptchaTestCase {
 	}
 
 	/**
+	 * Disabling the booking module leaves frontend submissions independent.
+	 *
+	 * @param array  $settings MEC CAPTCHA settings.
+	 * @param string $provider Expected provider.
+	 * @dataProvider dp_booking_providers
+	 */
+	public function test_disabled_booking_module( array $settings, string $provider ): void {
+		$settings['booking_status']          = '0';
+		$settings['google_recaptcha_fes']    = '1';
+		$settings['google_recaptcha_v3_fes'] = '1';
+		$settings['mtcaptcha_fes']           = '1';
+		WP_Mock::userFunction( 'get_option' )
+			->with( 'mec_options', [] )
+			->andReturn( [ 'settings' => $settings ] );
+
+		$results = ( new MECDetector() )->detect();
+
+		self::assertCount( 1, $results );
+		self::assertSame( 'mec_fes', $results[0]->get_surface() );
+		self::assertSame( $provider, $results[0]->get_provider() );
+	}
+
+	/**
 	 * MEC Frontend Event Submission can migrate separately from booking.
 	 *
 	 * @return void

@@ -18,6 +18,7 @@ global.HCaptchaListPageBaseObject = {
 	noAction: 'No action selected',
 	noItems: 'No items selected',
 	DoingBulk: 'Doing bulk...',
+	bulkError: 'Unknown result.',
 };
 
 // Default events object
@@ -34,6 +35,8 @@ const defaultEventsObject = {
 };
 
 global.HCaptchaEventsObject = { ...defaultEventsObject };
+require( '../../../assets/js/settings-list-page-base.js' );
+window.hCaptchaBulkNotice = { save: jest.fn(), take: jest.fn( () => defaultEventsObject.bulkMessage ) };
 
 // Chart mock (constructor spy)
 const ChartMock = jest.fn();
@@ -105,6 +108,44 @@ describe( 'events.js', () => {
 		expect( cfg.data.datasets[ 1 ].data ).toEqual( defaultEventsObject.failed );
 		expect( cfg.options.aspectRatio ).toBe( 3 );
 		expect( cfg.options.scales.x.time.unit ).toBe( defaultEventsObject.unit );
+	} );
+
+	test.each( [
+		[ 'second', 'dd.MM.yyyy HH:mm:ss' ],
+		[ 'minute', 'dd.MM.yyyy HH:mm' ],
+	] )( 'chart tooltips show the precision of the %s scale', ( unit, expected ) => {
+		const previous = defaultEventsObject.unit;
+		try {
+			defaultEventsObject.unit = unit;
+			bootEvents();
+			expect( ChartMock.mock.calls[ 0 ][ 1 ].options.scales.x.time.tooltipFormat ).toBe( expected );
+		} finally {
+			defaultEventsObject.unit = previous;
+		}
+	} );
+
+	test.each( [ true, false ] )( 'Apply blocks duplicate submissions and allows retry after an error (network: %s)', ( network ) => {
+		bootEvents();
+		$( 'select[name="action"]' ).val( 'delete' );
+		$( 'input[name="bulk-checkbox[]"]' ).first().prop( 'checked', true );
+		const button = document.getElementById( 'doaction' );
+		const pending = $.Deferred();
+		postSpy.mockReturnValueOnce( pending ).mockReturnValue( $.Deferred() );
+
+		button.click();
+		button.dispatchEvent( new MouseEvent( 'click' ) );
+		expect( button.disabled ).toBe( true );
+		expect( postSpy ).toHaveBeenCalledTimes( 1 );
+
+		if ( network ) {
+			pending.reject( { statusText: 'Offline' } );
+		} else {
+			pending.resolve( { success: false, data: 'Failed' } );
+		}
+
+		expect( button.disabled ).toBe( false );
+		button.click();
+		expect( postSpy ).toHaveBeenCalledTimes( 2 );
 	} );
 
 	test( 'initChart sets aspect ratio 2 on small screens', () => {
@@ -204,6 +245,7 @@ describe( 'events.js', () => {
 
 		// Reload in jsdom triggers a navigation not implemented error; treat it as a proxy for a reload attempt
 		expect( consoleSpy ).toHaveBeenCalled();
+		expect( window.hCaptchaBulkNotice.save ).toHaveBeenCalledWith( defaultEventsObject.bulkAction, 'Done' );
 		expect( captured ).toBeTruthy();
 		expect( captured.url ).toBe( defaultEventsObject.ajaxUrl );
 		expect( captured.data.action ).toBe( defaultEventsObject.bulkAction );
@@ -213,6 +255,20 @@ describe( 'events.js', () => {
 		const ids = JSON.parse( captured.data.ids );
 		expect( ids ).toEqual( [ '101', '202' ] );
 		consoleSpy.mockRestore();
+	} );
+
+	test.each( [ null, undefined, '0', '<html>', { success: false } ] )( 'reports a missing bulk result for %p', ( response ) => {
+		bootEvents();
+		$( 'select[name="action"]' ).val( 'delete' );
+		$( 'input[name="bulk-checkbox[]"]' ).first().prop( 'checked', true );
+
+		const d = $.Deferred();
+		postSpy.mockImplementation( () => d );
+		$( '#doaction' ).trigger( 'click' );
+		d.resolve( response );
+
+		expect( baseMock.showErrorMessage ).toHaveBeenCalledWith( HCaptchaListPageBaseObject.bulkError );
+		expect( $( '#doaction' ).prop( 'disabled' ) ).toBe( false );
 	} );
 
 	test( 'fail path shows error message statusText', async () => {

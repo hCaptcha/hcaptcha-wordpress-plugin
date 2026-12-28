@@ -69,9 +69,12 @@ class Form {
 	 * @noinspection NullCoalescingOperatorCanBeUsedInspection
 	 */
 	public function verify( $check_result ) {
-		// The native form submits this address with text-field normalization.
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing
-		$email = isset( $_POST['sbscrbr_email'] ) && is_scalar( $_POST['sbscrbr_email'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['sbscrbr_email'] ) ) : '';
+		// Widgets and shortcodes pass differently normalized addresses to submit().
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Sanitized per renderer below.
+		$raw = isset( $_POST['sbscrbr_email'] ) && is_scalar( $_POST['sbscrbr_email'] ) ? wp_unslash( (string) $_POST['sbscrbr_email'] ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified below.
+		$id    = sanitize_text_field( wp_unslash( $_POST['sbscrbr_form_id'] ?? '' ) );
+		$email = 0 === strpos( $id, 'sbscrbr_widget-' ) ? sanitize_text_field( $raw ) : sanitize_email( $raw );
 
 		$error_message = API::verify_post(
 			self::NAME,

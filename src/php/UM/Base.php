@@ -12,7 +12,6 @@ use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Helpers\Request;
-use WP_User;
 
 /**
  * Class Base
@@ -28,6 +27,11 @@ abstract class Base extends LoginBase {
 	 * UM action.
 	 */
 	protected const UM_ACTION = '';
+
+	/**
+	 * Priority relative to Ultimate Member's native validation.
+	 */
+	protected const VERIFY_PRIORITY = 10;
 
 	/**
 	 * UM mode.
@@ -92,17 +96,19 @@ abstract class Base extends LoginBase {
 		add_action( "um_main_{$mode}_fields", [ $this, 'set_form_id' ] );
 		add_filter( 'um_get_form_fields', [ $this, 'add_um_captcha' ], 100 );
 		add_filter( "um_{$this->key}_form_edit_field", [ $this, 'display_captcha' ], 10, 2 );
-		add_action( static::UM_ACTION, [ $this, 'verify' ], 10, 2 );
+		add_action( static::UM_ACTION, [ $this, 'verify' ], static::VERIFY_PRIORITY, 2 );
 	}
 
 	/**
 	 * Set form id.
 	 *
-	 * @param array $args Arguments.
+	 * @param array|mixed $args Arguments.
 	 *
 	 * @return void
 	 */
-	public function set_form_id( array $args ): void {
+	public function set_form_id( $args ): void {
+		$args = (array) $args;
+
 		$this->form_id = isset( $args['form_id'] ) ? (int) $args['form_id'] : 0;
 	}
 
@@ -212,13 +218,15 @@ abstract class Base extends LoginBase {
 	/**
 	 * Verify hCaptcha.
 	 *
-	 * @param array $submitted_data Submitted data.
-	 * @param array $form_data      Form data.
+	 * @param array|mixed $submitted_data Submitted data.
+	 * @param array       $form_data      Form data.
 	 *
 	 * @return void
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
-	public function verify( array $submitted_data, array $form_data = [] ): void {
+	public function verify( $submitted_data, array $form_data = [] ): void {
+		$submitted_data = (array) $submitted_data;
+
 		$um = UM();
 
 		if ( isset( $form_data['mode'] ) && $this->um_mode !== $form_data['mode'] ) {
@@ -273,35 +281,8 @@ abstract class Base extends LoginBase {
 			return EntryData::with_emails( $entry, [ $email ] );
 		}
 
-		if ( 'password' !== $this->um_mode ) {
-			return $entry;
-		}
-
-		return $this->get_recovery_entry( $entry, $submitted_data );
-	}
-
-	/**
-	 * Attach the account email selected by Ultimate Member recovery.
-	 *
-	 * @param array $entry          Verification entry.
-	 * @param array $submitted_data Submitted form fields.
-	 *
-	 * @return array
-	 */
-	private function get_recovery_entry( array $entry, array $submitted_data ): array {
-		$login = '';
-
-		foreach ( $submitted_data as $key => $value ) {
-			if ( is_string( $value ) && false !== strpos( (string) $key, 'username_b' ) ) {
-				$login = trim( sanitize_text_field( $value ) );
-			}
-		}
-
-		$user_by_login = '' !== $login ? get_user_by( 'login', $login ) : false;
-		$user_by_email = '' !== $login ? get_user_by( 'email', $login ) : false;
-		$user          = $user_by_login ?: $user_by_email;
-
-		return EntryData::with_emails( $entry, $user instanceof WP_User ? [ $user->user_email ] : [] );
+		// The email policy must not stop the owner of an existing account.
+		return 'password' === $this->um_mode ? EntryData::with_emails( $entry, [] ) : $entry;
 	}
 
 	/**

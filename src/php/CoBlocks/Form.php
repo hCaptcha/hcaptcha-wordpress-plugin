@@ -89,7 +89,9 @@ class Form {
 	public function add_hcaptcha( $block_content, array $block, WP_Block $instance ): string {
 		$block_content = (string) $block_content;
 
-		if ( 'coblocks/form' !== $block['blockName'] ) {
+		$search = '<button type="submit" ';
+
+		if ( 'coblocks/form' !== $block['blockName'] || false === strpos( $block_content, $search ) ) {
 			return $block_content;
 		}
 
@@ -99,7 +101,6 @@ class Form {
 			$form_id = $m[1];
 		}
 
-		$search  = '<button type="submit" ';
 		$args    = [
 			'action' => self::ACTION,
 			'name'   => self::NONCE,
@@ -159,13 +160,15 @@ class Form {
 	/**
 	 * Before form submitting action.
 	 *
-	 * @param array $post User submitted form data.
-	 * @param array $atts Form block attributes.
+	 * @param array|mixed $post User submitted form data.
+	 * @param array       $atts Form block attributes.
 	 *
 	 * @return void
 	 * @noinspection PhpUnusedParameterInspection
 	 */
-	public function before_form_submit( array $post, array $atts ): void {
+	public function before_form_submit( $post, array $atts ): void {
+		$post = (array) $post;
+
 		$this->form_id = $atts['formHash'] ?? $atts['form-hash'] ?? $post['form-hash'] ?? 0;
 		// CoBlocks removes this selector before its reCAPTCHA request reaches verify().
 		$this->email_field_id = isset( $post['email-field-id'] ) ? sanitize_text_field( $post['email-field-id'] ) : 'field-email';
@@ -313,7 +316,9 @@ class Form {
 
 		EntryData::add_name( $entry['data'], $name );
 
-		return EntryData::with_emails( $entry, [ $this->get_sender_email( $form_data ) ] );
+		$addresses = explode( ',', $this->get_sender_email( $form_data ) );
+
+		return EntryData::with_emails( $entry, array_map( 'trim', $addresses ) );
 	}
 
 	/**

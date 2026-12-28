@@ -64,10 +64,15 @@ describe( 'integration fallback behavior', () => {
 		const data = new FormData();
 		data.set( 'action', 'rtcl_login_request' );
 
-		$( document ).trigger( 'ajaxComplete', [ {}, { data: 'action=rtcl_login_request' } ] );
-		$( document ).trigger( 'ajaxComplete', [ {}, { data } ] );
+		const xhr = {};
+		$( document ).trigger( 'ajaxSend', [ xhr, { data: 'action=rtcl_login_request' } ] );
+		$( document ).trigger( 'ajaxSend', [ xhr, { data } ] );
 		document.body.innerHTML = '<form id="rtcl-login-form"><textarea name="h-captcha-response">old</textarea></form>';
-		$( document ).trigger( 'ajaxComplete', [ {}, { data } ] );
+		$( document ).trigger( 'ajaxComplete', [ xhr, { data } ] );
+		expect( document.querySelector( 'textarea' ).value ).toBe( 'old' );
+
+		$( document ).trigger( 'ajaxSend', [ xhr, { data } ] );
+		$( document ).trigger( 'ajaxComplete', [ xhr, { data } ] );
 
 		expect( document.querySelector( 'textarea' ).value ).toBe( '' );
 	} );
@@ -89,6 +94,7 @@ describe( 'integration fallback behavior', () => {
 	} );
 
 	test( 'Easy Digital Downloads clears responses without a reset hook', () => {
+		global.wp = { hooks: { addFilter: jest.fn() } };
 		document.body.innerHTML = '<form id="edd_purchase_form"><textarea name="h-captcha-response">old</textarea></form>';
 		require( '../../../assets/js/hcaptcha-easy-digital-downloads.js' );
 
@@ -162,14 +168,21 @@ describe( 'integration fallback behavior', () => {
 			</div>
 		`;
 		jest.doMock( '../../../assets/js/hcaptcha-helper.js', () => ( {
-			helper: { getHCaptchaData: () => ( {} ) },
+			helper: { getHCaptchaData: () => ( { 'h-captcha-response': 'test-token' } ) },
 		} ) );
 		const { pageshowHandler } = require( '../../../assets/js/hcaptcha-simple-download-monitor.js' );
 		pageshowHandler( { persisted: true } );
 		expect( document.querySelector( 'textarea' ).value ).toBe( '' );
 
-		$( 'a.sdm_download' ).trigger( 'click' );
-		expect( window.location.hash ).toBe( '#download' );
+		const link = $( 'a.sdm_download' );
+		const click = $.Event( 'click' );
+		link.triggerHandler( click );
+
+		const destination = new URL( link.attr( 'href' ) );
+		expect( click.isDefaultPrevented() ).toBe( false );
+		expect( destination.hash ).toBe( '#download' );
+		expect( destination.searchParams.get( 'h-captcha-response' ) ).toBe( 'test-token' );
+		window.removeEventListener( 'pageshow', pageshowHandler );
 	} );
 
 	test( 'Support Candy handles missing AJAX actions and absent FST API', () => {

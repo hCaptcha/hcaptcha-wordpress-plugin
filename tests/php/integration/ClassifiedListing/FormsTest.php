@@ -318,4 +318,44 @@ class FormsTest extends HCaptchaWPTestCase {
 
 		self::assertSame( 'Anti-spam check failed.', $error->get_error_message( 'spam' ) );
 	}
+
+	/** Verify that unverified uploads stop before native handlers. */
+	public function test_guest_upload_protection(): void {
+		$subject = new Listing();
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter(
+			'wp_die_ajax_handler',
+			static function () {
+				return static function () {};
+			}
+		);
+		self::assertSame( 0, has_action( 'wp_ajax_nopriv_rtcl_gallery_upload', [ $subject, 'verify_upload' ] ) );
+		self::assertSame( 0, has_action( 'wp_ajax_nopriv_rtcl_fb_gallery_image_upload', [ $subject, 'verify_upload' ] ) );
+		self::assertSame( 0, has_action( 'wp_ajax_nopriv_rtcl_fb_file_upload', [ $subject, 'verify_upload' ] ) );
+
+		ob_start();
+		$subject->verify_upload();
+		$response = json_decode( (string) ob_get_clean(), true );
+
+		self::assertFalse( $response['success'] );
+	}
+
+	/** The first native rate limit must validate before returning its unchanged value. */
+	public function test_contact_quota(): void {
+		$subject = new Contact();
+		$this->prepare_verify_post( 'hcaptcha_classified_listing_contact_nonce', 'hcaptcha_classified_listing_contact' );
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+			[
+				'source'  => [ 'classified-listing/classified-listing.php' ],
+				'form_id' => 'contact',
+			]
+		);
+
+		self::assertSame( 0, has_filter( 'rtcl_contact_email_rate_limit', [ $subject, 'verify_before_quota' ] ) );
+		self::assertSame( 10, $subject->verify_before_quota( 10, 'ip' ) );
+		self::assertTrue( hcaptcha()->has_result );
+		$error = new WP_Error();
+		$subject->verify( $error, [] );
+		self::assertFalse( $error->has_errors() );
+	}
 }

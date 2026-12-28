@@ -39,7 +39,7 @@ class Abilities {
 	/**
 	 * Option name for storing offender blocks.
 	 */
-	private const OPTION_OFFENDER_BLOCKS = 'hcaptcha_offender_blocks_v1';
+	public const OPTION_OFFENDER_BLOCKS = 'hcaptcha_offender_blocks_v1';
 
 	/**
 	 * Ability name.
@@ -647,8 +647,14 @@ class Abilities {
 	public function export_settings( $input ): array {
 		$input        = (array) $input;
 		$include_keys = ! empty( $input['include_keys'] );
+		$payload      = ( new SettingsTransfer() )->build_export_payload( $include_keys );
 
-		return ( new SettingsTransfer() )->build_export_payload( $include_keys );
+		// The ability schema requires a JSON object even when no settings remain after filtering.
+		if ( [] === $payload['settings'] ) {
+			$payload['settings'] = (object) [];
+		}
+
+		return $payload;
 	}
 
 	/**
@@ -689,24 +695,13 @@ class Abilities {
 			return $result;
 		}
 
-		$has_keys = isset( $payload['keys'] );
-		$warnings = [];
-		$info     = [];
-
-		if ( $has_keys && ! $allow_keys ) {
-			$warnings[] = __( 'Keys were present but were not applied.', 'hcaptcha-for-forms-and-more' );
-		}
-
-		if ( is_string( $result ) && '' !== $result ) {
-			$info[] = $result;
-		}
-
+		$has_keys = $transfer->get_import_summary( $payload )['has_keys'];
 		$messages = [
-			'warnings' => $warnings,
+			'warnings' => $this->get_import_warnings( $transfer, $payload, $allow_keys ),
 		];
 
-		if ( $info ) {
-			$messages['info'] = $info;
+		if ( is_string( $result ) && '' !== $result ) {
+			$messages['info'] = [ $result ];
 		}
 
 		$settings_applied = ! $dry_run && null === $result;
@@ -721,6 +716,29 @@ class Abilities {
 			],
 			'messages' => $messages,
 		];
+	}
+
+	/**
+	 * Name the parts of the payload that were left out.
+	 *
+	 * @param SettingsTransfer $transfer   Importer.
+	 * @param array            $payload    Import payload.
+	 * @param bool             $allow_keys Whether keys are imported.
+	 *
+	 * @return array
+	 */
+	private function get_import_warnings( SettingsTransfer $transfer, array $payload, bool $allow_keys ): array {
+		$warnings = [];
+
+		if ( ! $allow_keys && $transfer->get_import_summary( $payload )['has_keys'] ) {
+			$warnings[] = __( 'Keys were present but were not applied.', 'hcaptcha-for-forms-and-more' );
+		}
+
+		if ( $transfer->has_skipped_hosts( $payload, $allow_keys ) ) {
+			$warnings[] = __( 'Enterprise hosts were present but were not applied.', 'hcaptcha-for-forms-and-more' );
+		}
+
+		return $warnings;
 	}
 
 	/**
@@ -791,7 +809,7 @@ class Abilities {
 
 		$data = Utils::json_decode_arr( $json );
 
-		if ( ! $data || JSON_ERROR_NONE !== json_last_error() ) {
+		if ( ! $data ) {
 			return new WP_Error(
 				'hcaptcha_invalid_payload',
 				__( 'Invalid JSON in input file.', 'hcaptcha-for-forms-and-more' )

@@ -14,6 +14,9 @@
 
 namespace HCaptcha\Tests\Integration\Wordfence;
 
+use HCaptcha\Avada\Login as AvadaLogin;
+use HCaptcha\BBPress\Login as BBPressLogin;
+use HCaptcha\ElementorPro\Login as ElementorProLogin;
 use HCaptcha\Helpers\FormSubmitTime;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
@@ -321,11 +324,15 @@ class GeneralTest extends HCaptchaPluginWPTestCase {
 
 	/**
 	 * Protected native login omits Wordfence CAPTCHA while retaining its 2FA script.
+	 *
+	 * @param string $action Action that shows the native login form.
+	 *
+	 * @dataProvider dp_test_protected_login_removes_wordfence_captcha_script
 	 */
-	public function test_protected_login_removes_wordfence_captcha_script(): void {
+	public function test_protected_login_removes_wordfence_captcha_script( string $action ): void {
 		$this->configure_wordfence_captcha( 'recaptcha' );
 		$this->enable_wordfence_integration( [ 'login' ] );
-		$this->mark_native_login_context();
+		$this->mark_native_login_context( $action );
 
 		do_action( 'login_enqueue_scripts' );
 
@@ -335,6 +342,19 @@ class GeneralTest extends HCaptchaPluginWPTestCase {
 			'WFLSVars.useCAPTCHA = false',
 			implode( "\n", wp_scripts()->get_data( 'wordfence-ls-login', 'before' ) )
 		);
+	}
+
+	/**
+	 * Data provider for test_protected_login_removes_wordfence_captcha_script().
+	 *
+	 * @return array
+	 */
+	public function dp_test_protected_login_removes_wordfence_captcha_script(): array {
+		return [
+			'login'                    => [ 'login' ],
+			'entered recovery mode'    => [ 'entered_recovery_mode' ],
+			'action of another plugin' => [ 'some-plugin-action' ],
+		];
 	}
 
 	/** A per-form exemption leaves the native Wordfence provider available. */
@@ -588,6 +608,119 @@ class GeneralTest extends HCaptchaPluginWPTestCase {
 		];
 	}
 
+	/** Third-party login protection must also cover unsigned credential checks. */
+	public function test_unsigned_avada_preflight(): void {
+		$this->enable_wordfence_integration();
+		hcaptcha()->settings()->set( 'avada_status', [ 'login' ] );
+		hcaptcha()->settings()->set( 'login_limit', 0 );
+		$this->load_login_class( AvadaLogin::class );
+
+		$_POST = [
+			'action' => 'wordfence_ls_authenticate',
+			'log'    => 'visitor',
+			'pwd'    => 'test',
+		];
+		self::assertSame( [ 'error' => 'Please complete the hCaptcha.' ], $this->run_wordfence_preflight() );
+	}
+
+	/**
+	 * A class loaded for its plugin does not protect any form while its login setting is off.
+	 *
+	 * @param string $class_name Login class, which is loaded regardless of its setting.
+	 * @param string $setting    Setting name.
+	 *
+	 * @dataProvider dp_test_wordfence_preflight_with_disabled_login_class
+	 */
+	public function test_wordfence_preflight_with_disabled_login_class( string $class_name, string $setting ): void {
+		$this->enable_wordfence_integration();
+		hcaptcha()->settings()->set( 'login_limit', 0 );
+		$this->load_login_class( $class_name );
+
+		$_POST = [
+			'action' => 'wordfence_ls_authenticate',
+			'log'    => 'visitor',
+			'pwd'    => 'test',
+		];
+
+		self::assertNull( $this->run_wordfence_preflight() );
+
+		hcaptcha()->settings()->set( $setting, [ 'login' ] );
+
+		self::assertSame( [ 'error' => 'Please complete the hCaptcha.' ], $this->run_wordfence_preflight() );
+	}
+
+	/**
+	 * Data provider for test_wordfence_preflight_with_disabled_login_class().
+	 *
+	 * @return array
+	 */
+	public function dp_test_wordfence_preflight_with_disabled_login_class(): array {
+		return [
+			'bbPress'       => [ BBPressLogin::class, 'bbp_status' ],
+			'Elementor Pro' => [ ElementorProLogin::class, 'elementor_pro_status' ],
+		];
+	}
+
+	/**
+	 * Protection of another login form does not block wp-login.php, which shows no hCaptcha.
+	 */
+	public function test_wordfence_preflight_on_unprotected_wp_login_page(): void {
+		$this->enable_wordfence_integration();
+		hcaptcha()->settings()->set( 'avada_status', [ 'login' ] );
+		hcaptcha()->settings()->set( 'login_limit', 0 );
+		$this->load_login_class( AvadaLogin::class );
+		$this->mark_native_login_context();
+
+		ob_start();
+		do_action( 'login_form' );
+		$form = (string) ob_get_clean();
+
+		self::assertStringNotContainsString( '<h-captcha', $form );
+		self::assertSame( 1, preg_match( '/name="(hcaptcha-signature-[^"]+)"\s+value="([^"]+)"/', $form, $matches ) );
+
+		$_POST = [
+			'action'    => 'wordfence_ls_authenticate',
+			'log'       => 'visitor',
+			'pwd'       => 'test',
+			$matches[1] => html_entity_decode( $matches[2] ),
+		];
+
+		self::assertNull( $this->run_wordfence_preflight() );
+
+		// The final login accepts the same signature.
+		$user = new WP_User( 1 );
+
+		self::assertSame( $user, hcaptcha()->get( AvadaLogin::class )->check_signature( $user, 'test' ) );
+
+		// The signature gives nothing on a protected page.
+		hcaptcha()->settings()->set( 'wp_status', [ 'login' ] );
+
+		self::assertSame( [ 'error' => 'Please complete the hCaptcha.' ], $this->run_wordfence_preflight() );
+	}
+
+	/**
+	 * Protection of another login form does not block the WooCommerce form, which shows no hCaptcha.
+	 */
+	public function test_wordfence_preflight_on_unprotected_woocommerce_form(): void {
+		$this->enable_wordfence_integration();
+		hcaptcha()->settings()->set( 'avada_status', [ 'login' ] );
+		hcaptcha()->settings()->set( 'login_limit', 0 );
+		$this->load_login_class( AvadaLogin::class );
+
+		$_POST = [
+			'action'                  => 'wordfence_ls_authenticate',
+			'username'                => 'visitor',
+			'password'                => 'test',
+			'woocommerce-login-nonce' => wp_create_nonce( 'woocommerce-login' ),
+		];
+
+		self::assertNull( $this->run_wordfence_preflight() );
+
+		$_POST['woocommerce-login-nonce'] = 'some nonce';
+
+		self::assertSame( [ 'error' => 'Please complete the hCaptcha.' ], $this->run_wordfence_preflight() );
+	}
+
 	/**
 	 * The password check is rejected when admin-ajax takes the action from the query string.
 	 */
@@ -730,6 +863,18 @@ class GeneralTest extends HCaptchaPluginWPTestCase {
 		}
 
 		return '' === $output ? null : json_decode( $output, true );
+	}
+
+	/**
+	 * Load a login class as Main::load_modules() does.
+	 *
+	 * @param string $class_name Class name.
+	 */
+	private function load_login_class( string $class_name ): void {
+		$classes                = $this->get_protected_property( hcaptcha(), 'loaded_classes' );
+		$classes[ $class_name ] = new $class_name();
+
+		$this->set_protected_property( hcaptcha(), 'loaded_classes', $classes );
 	}
 
 	/** Create a timing token old enough to pass the real minimum-time check. */
@@ -1143,12 +1288,14 @@ CSS;
 
 	/**
 	 * Mark the native WordPress login action as dispatched by wp-login.php.
+	 *
+	 * @param string $action Action that shows the native login form.
 	 */
-	private function mark_native_login_context(): void {
+	private function mark_native_login_context( string $action = 'login' ): void {
 		// phpcs:disable WordPress.WP.GlobalVariablesOverride.Prohibited
-		$GLOBALS['wp_actions']['login_init']           = 1;
-		$GLOBALS['wp_actions']['login_form_login']     = 1;
-		$GLOBALS['wp_filters']['login_link_separator'] = 1;
+		$GLOBALS['wp_actions']['login_init']              = 1;
+		$GLOBALS['wp_actions'][ 'login_form_' . $action ] = 1;
+		$GLOBALS['wp_filters']['login_link_separator']    = 1;
 		// phpcs:enable WordPress.WP.GlobalVariablesOverride.Prohibited
 	}
 

@@ -10,6 +10,7 @@ namespace HCaptcha\Tests\Integration\UM;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use HCaptcha\UM\Register;
+use WPDieException;
 
 /**
  * Class RegisterTest.
@@ -51,6 +52,7 @@ class RegisterTest extends HCaptchaPluginWPTestCase {
 	 */
 	public function tearDown(): void {
 		UM()->form()->errors = null;
+		wp_dequeue_script( 'hcaptcha-form-upload' );
 
 		parent::tearDown();
 	}
@@ -229,5 +231,117 @@ class RegisterTest extends HCaptchaPluginWPTestCase {
 		UM()->fields()->set_mode = $subject::UM_MODE;
 
 		return $subject;
+	}
+
+	/**
+	 * Registration uploads must pass verification before Ultimate Member handles the file.
+	 *
+	 * @param string $action    Native upload hook.
+	 * @param bool   $logged_in Whether to act as a subscriber.
+	 * @dataProvider upload_actions
+	 */
+	public function test_registration_upload( string $action, bool $logged_in ): void {
+		wp_set_current_user( $logged_in ? self::factory()->user->create( [ 'role' => 'subscriber' ] ) : 0 );
+		add_filter( 'um_registration_for_loggedin_users', '__return_true' );
+		$form_id = self::factory()->post->create( [ 'post_type' => 'um_form' ] );
+		update_post_meta( $form_id, '_um_mode', 'register' );
+
+		// Replace the native handler with a counter so the test never writes a file.
+		remove_all_actions( $action );
+		$subject = $this->get_subject();
+		$subject->set_form_id( [ 'form_id' => $form_id ] );
+		$subject->enqueue_upload();
+		self::assertTrue( wp_script_is( 'hcaptcha-form-upload' ) );
+		self::assertSame( 0, has_action( $action, [ $subject, 'verify_upload' ] ) );
+
+		$uploads = 0;
+		add_action(
+			$action,
+			static function () use ( &$uploads ) {
+				++$uploads;
+			}
+		);
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter(
+			'wp_die_ajax_handler',
+			static function () {
+				return static function () {
+					throw new WPDieException();
+				};
+			}
+		);
+
+		$_POST['set_id']   = (string) $form_id;
+		$_POST['set_mode'] = 'register';
+		$messages          = hcap_get_error_messages();
+		self::assertSame( $messages['bad-signature'], $this->run_upload( $action ) );
+		$_POST['set_mode'] = 'profile';
+		self::assertSame( $messages['bad-signature'], $this->run_upload( $action ) );
+		$_POST['set_mode'] = 'register';
+		$this->prepare_verify_post( 'hcaptcha_um_register_nonce', 'hcaptcha_um_register', false );
+		$id = [
+			'source'  => [ static::$plugin ],
+			'form_id' => $form_id + 1,
+		];
+
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value( $id );
+		self::assertSame( $messages['bad-signature'], $this->run_upload( $action ) );
+
+		$id['form_id']                         = $form_id;
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value( $id );
+		self::assertSame( $messages['fail'], $this->run_upload( $action ) );
+		self::assertSame( 0, $uploads );
+
+		unset( $_POST['h-captcha-response'] );
+		$this->prepare_verify_request( 'valid-registration-upload' );
+		self::assertNull( $this->run_upload( $action ) );
+		self::assertSame( 1, $uploads );
+
+		$_POST = [ 'set_id' => (string) $form_id ];
+		if ( $logged_in ) {
+			$profile = self::factory()->post->create( [ 'post_type' => 'um_form' ] );
+			update_post_meta( $profile, '_um_mode', 'profile' );
+			$_POST['set_id'] = (string) $profile;
+			self::assertNull( $this->run_upload( $action ) );
+			self::assertSame( 2, $uploads );
+			$_POST['set_id'] = (string) $form_id;
+		}
+
+		add_filter( 'hcap_protect_form', '__return_false' );
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value( $id );
+		self::assertNull( $this->run_upload( $action ) );
+		self::assertSame( $logged_in ? 3 : 2, $uploads );
+	}
+
+	/** Both native endpoints accept guest and authenticated requests. */
+	public static function upload_actions(): array {
+		return [
+			'guest image'      => [ 'wp_ajax_nopriv_um_imageupload', false ],
+			'guest file'       => [ 'wp_ajax_nopriv_um_fileupload', false ],
+			'subscriber image' => [ 'wp_ajax_um_imageupload', true ],
+			'subscriber file'  => [ 'wp_ajax_um_fileupload', true ],
+		];
+	}
+
+	/**
+	 * Dispatch an upload and capture a terminating JSON error.
+	 *
+	 * @param string $action Native upload hook.
+	 */
+	private function run_upload( string $action ): ?string {
+		hcaptcha()->has_result = false;
+		ob_start();
+		try {
+			do_action( $action );
+
+			return null;
+		} catch ( WPDieException $e ) {
+			$response = json_decode( (string) ob_get_contents(), true );
+			self::assertFalse( $response['success'] );
+
+			return $response['data']['error'];
+		} finally {
+			ob_end_clean();
+		}
 	}
 }

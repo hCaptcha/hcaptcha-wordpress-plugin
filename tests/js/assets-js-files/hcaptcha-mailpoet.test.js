@@ -26,12 +26,18 @@ describe( 'hCaptcha MailPoet', () => {
 	}
 
 	beforeEach( () => {
+		jest.spyOn( document, 'addEventListener' );
 		document.body.innerHTML = '';
 		ajaxPrefilterCallback = null;
 		loadMailPoet();
 	} );
 
 	afterEach( () => {
+		for ( const args of document.addEventListener.mock.calls ) {
+			if ( args[ 0 ] === 'submit' ) {
+				document.removeEventListener( ...args );
+			}
+		}
 		$( document ).off( 'ajaxComplete' );
 		$.ajaxPrefilter = originalAjaxPrefilter;
 		delete window.hCaptchaMailPoet;
@@ -112,6 +118,42 @@ describe( 'hCaptcha MailPoet', () => {
 		ajaxPrefilterCallback( options );
 
 		expect( paramsFrom( options ).get( 'h-captcha-response' ) ).toBe( 'popup-token' );
+		expect( paramsFrom( options ).has( 'data[hcaptcha_instance]' ) ).toBe( false );
+	} );
+
+	test( 'renews marker IDs copied by a looping carousel before serialization', () => {
+		document.body.innerHTML = '<form><input name="hcaptcha_mailpoet_nonce"><input name="h-captcha-response" value="first"></form>';
+		const original = document.forms[ 0 ];
+		window.hCaptchaMailPoet.markForm( original );
+		const clone = original.cloneNode( true );
+		document.body.appendChild( clone );
+		clone.querySelector( '[name="h-captcha-response"]' ).value = 'second';
+		clone.dispatchEvent( new Event( 'submit', { bubbles: true } ) );
+		const params = new URLSearchParams( new FormData( clone ) );
+		params.set( 'action', 'mailpoet' );
+		params.delete( 'h-captcha-response' );
+		const options = { data: params.toString() };
+		ajaxPrefilterCallback( options );
+		expect( paramsFrom( options ).get( 'h-captcha-response' ) ).toBe( 'second' );
+	} );
+
+	test( 'uses the original slide when a carousel prepends its unsubmitted clone', () => {
+		const original = document.createElement( 'form' );
+		original.innerHTML = '<input name="hcaptcha_mailpoet_nonce"><input name="h-captcha-response" value="original">';
+		window.hCaptchaMailPoet.markForm( original );
+		const clone = original.cloneNode( true );
+		clone.querySelector( '[name="h-captcha-response"]' ).value = 'clone';
+		document.body.append( clone, original );
+
+		original.dispatchEvent( new Event( 'submit', { bubbles: true } ) );
+		const params = new URLSearchParams( new FormData( original ) );
+		params.set( 'action', 'mailpoet' );
+		params.delete( 'h-captcha-response' );
+		const options = { data: params.toString() };
+
+		ajaxPrefilterCallback( options );
+
+		expect( paramsFrom( options ).get( 'h-captcha-response' ) ).toBe( 'original' );
 		expect( paramsFrom( options ).has( 'data[hcaptcha_instance]' ) ).toBe( false );
 	} );
 

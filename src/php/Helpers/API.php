@@ -122,6 +122,7 @@ class API {
 				'data'               => [], // Form data for antispam checks.
 				'post_data'          => [], // Contains data to set in global POST for verifying hCaptcha response.
 				'expected_id'        => [], // Expected hCaptcha widget id.
+				'keep_fst'           => false, // Whether to leave the timing token for a later submission of the form.
 			]
 		);
 
@@ -150,6 +151,33 @@ class API {
 		self::unset_global_post_data( $entry );
 
 		return $result;
+	}
+
+	/**
+	 * Apply sender restrictions to a form whose hCaptcha response is verified by another plugin.
+	 *
+	 * Such a form has none of our fields, so the honeypot and the submit time cannot be checked.
+	 * An allowed sender is not reported as a verified request, as no response is verified here.
+	 *
+	 * @param array $entry Verification entry with the server-selected form identity.
+	 *
+	 * @return null|string Null if the sender is allowed, error message otherwise.
+	 */
+	public static function verify_sender( array $entry ): ?string {
+		$expected_id = (array) ( $entry['expected_id'] ?? [] );
+
+		if ( self::is_denylisted() ) {
+			return self::filtered_result( hcap_get_error_messages()['fail'], [ 'fail' ], $expected_id );
+		}
+
+		/** This filter is documented in src/php/Helpers/HCaptcha.php. */
+		$protect = apply_filters( 'hcap_protect_form', true, (array) ( $expected_id['source'] ?? [] ), $expected_id['form_id'] ?? 0 );
+
+		if ( $protect && ! self::check_disposable_email( $entry ) ) {
+			return self::filtered_result( hcap_get_error_messages()['disposable-email'], [ 'disposable-email' ], $expected_id );
+		}
+
+		return null;
 	}
 
 	/**
@@ -256,6 +284,21 @@ class API {
 		$entry['expected_id']  = $expected_id;
 
 		return self::verify( $entry );
+	}
+
+	/**
+	 * Verify a file sent before its form is submitted.
+	 *
+	 * The form submits the same timing token later, so check the token, but do not consume it.
+	 *
+	 * @param string $name        Nonce field name.
+	 * @param string $action      Nonce action name.
+	 * @param array  $expected_id Server-selected form identity.
+	 *
+	 * @return null|string Null on success, error message on failure.
+	 */
+	public static function verify_upload( string $name, string $action, array $expected_id ): ?string {
+		return self::verify_post( $name, $action, $expected_id, [ 'keep_fst' => true ] );
 	}
 
 	/**
@@ -406,13 +449,11 @@ class API {
 			$verify_email = HCaptcha::is_protection_enabled( $expected_id );
 		}
 
-		if ( $verify_email && ! self::check_disposable_email( $entry ) ) {
-			return self::filtered_result(
-				hcap_get_error_messages()['disposable-email'],
-				[ 'disposable-email' ],
-				$expected_id,
-				self::$request_result['siteverify']
-			);
+		$email_blocked = $verify_email && ! self::check_disposable_email( $entry );
+
+		// The answer for the address of an existing account must not come before the challenge is verified.
+		if ( $email_blocked && empty( $entry['account_emails'] ) ) {
+			return self::blocked_email_result( $expected_id );
 		}
 
 		if ( self::$request_result['remote_pending'] ) {
@@ -438,6 +479,10 @@ class API {
 			);
 		}
 
+		if ( $email_blocked && null === self::$request_result['result'] ) {
+			return self::blocked_email_result( $expected_id );
+		}
+
 		return self::filtered_result(
 			self::$request_result['result'],
 			self::$request_result['error_codes'],
@@ -446,6 +491,22 @@ class API {
 		);
 	}
 	// phpcs:enable Generic.Metrics.CyclomaticComplexity.TooHigh
+
+	/**
+	 * Get the result for a disposable email address.
+	 *
+	 * @param array $expected_id Server-selected form identity.
+	 *
+	 * @return null|string
+	 */
+	private static function blocked_email_result( array $expected_id ): ?string {
+		return self::filtered_result(
+			hcap_get_error_messages()['disposable-email'],
+			[ 'disposable-email' ],
+			$expected_id,
+			self::$request_result['siteverify']
+		);
+	}
 
 	/**
 	 * Reuse a result only for its form, or the same remotely verified challenge.
@@ -489,19 +550,12 @@ class API {
 		// Apply the form's protection settings before checking its timing token.
 		$protection_enabled = HCaptcha::is_protection_enabled( $expected_id );
 		$consume_fst        = null;
-		$fst_check          = self::check_fst_token( $preverified, $consume_fst );
-
-		/**
-		 * Filters the user IP to check whether it is denylisted.
-		 * For denylisted IPs, any form submission fails.
-		 *
-		 * @param bool   $denylisted IP is denylisted.
-		 * @param string $ip         IP string.
-		 */
-		$denylisted = apply_filters( 'hcap_blacklist_ip', false, hcap_get_user_ip( false ) );
+		$supported          = self::is_antispam_supported( $expected_id );
+		$keep_fst           = (bool) ( $entry['keep_fst'] ?? false );
+		$fst_check          = $supported ? self::check_fst_token( $preverified, $keep_fst, $consume_fst ) : true;
 
 		// The request is denylisted.
-		if ( $denylisted ) {
+		if ( self::is_denylisted() ) {
 			$result      = hcap_get_error_messages()['fail'];
 			$error_codes = [ 'fail' ];
 
@@ -523,7 +577,7 @@ class API {
 		}
 
 		// Check the honeypot field.
-		if ( ! self::check_honeypot_field() ) {
+		if ( ! self::check_honeypot_field( (bool) $expected_id, $supported, $preverified ) ) {
 			$result      = hcap_get_error_messages()['spam'];
 			$error_codes = [ 'spam' ];
 
@@ -551,6 +605,33 @@ class API {
 		$outcome['consume_fst']    = $consume_fst;
 
 		return $outcome;
+	}
+
+	/**
+	 * Whether the form supports honeypot and submission timing.
+	 *
+	 * @param array $expected_id Identity selected on the server. Without it, only the signed widget tells what form was rendered.
+	 *
+	 * @return bool
+	 */
+	private static function is_antispam_supported( array $expected_id ): bool {
+		return HCaptcha::allow_honeypot_and_fst( $expected_id ?: HCaptcha::decode_id_info()['id'] );
+	}
+
+	/**
+	 * Whether the sender's IP is denylisted.
+	 *
+	 * @return bool
+	 */
+	private static function is_denylisted(): bool {
+		/**
+		 * Filters the user IP to check whether it is denylisted.
+		 * For denylisted IPs, any form submission fails.
+		 *
+		 * @param bool   $denylisted IP is denylisted.
+		 * @param string $ip         IP string.
+		 */
+		return (bool) apply_filters( 'hcap_blacklist_ip', false, hcap_get_user_ip( false ) );
 	}
 
 	/**
@@ -606,9 +687,14 @@ class API {
 	 */
 	private static function process_request( array $params ): array {
 		// Process API request.
+		// The host is trusted, as only an authorized administrator can change it. Do not use wp_safe_remote_post() here:
+		// it rejects the host that is resolved by an outgoing proxy only, or has a private address.
 		$raw_response = wp_remote_post(
 			hcaptcha()->get_verify_url(),
-			[ 'body' => $params ]
+			[
+				'body'        => $params,
+				'redirection' => 0,
+			]
 		);
 
 		if ( is_wp_error( $raw_response ) ) {
@@ -762,15 +848,22 @@ class API {
 	/**
 	 * Validates the honeypot field for spam prevention.
 	 *
+	 * @param bool $bound       Whether the submitted widget matched a server-selected identity.
+	 * @param bool $supported   Whether this form supports the global honeypot setting.
+	 * @param bool $preverified Whether this is an atomically redeemed second check.
+	 *
 	 * @return bool True if the honeypot field is valid and empty, false otherwise.
 	 */
-	private static function check_honeypot_field(): bool {
-		$honeypot = hcaptcha()->settings()->is_on( 'honeypot' );
+	private static function check_honeypot_field( bool $bound = false, bool $supported = true, bool $preverified = false ): bool {
+		$honeypot = $supported && hcaptcha()->settings()->is_on( 'honeypot' );
 		$id_info  = HCaptcha::decode_id_info();
 		$id       = $id_info['id'];
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$hp_name = self::get_hp_name( $_POST );
 
 		if ( $id_info['valid'] && array_key_exists( 'honeypot', $id ) && is_bool( $id['honeypot'] ) ) {
-			$honeypot = $id['honeypot'];
+			// A signed widget may strengthen an unbound check, but only a matching form or a form sent without the field may relax it.
+			$honeypot = $bound || '' === $hp_name ? $id['honeypot'] : $honeypot || $id['honeypot'];
 		}
 
 		if ( ! $honeypot ) {
@@ -778,13 +871,11 @@ class API {
 		}
 
 		// Honeypot check: require valid signature and ensure the honeypot field is empty.
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.NonceVerification.Missing
-		$hp_name      = self::get_hp_name( $_POST );
 		$hp_value     = Request::filter_input( INPUT_POST, $hp_name );
 		$hp_signature = Request::filter_input( INPUT_POST, 'hcap_hp_sig' );
 
-		// Verify nonce for logged-in users only.
-		$nonce_verified = ! is_user_logged_in() || wp_verify_nonce( $hp_signature, $hp_name );
+		// Verify nonce for logged-in users only. The first check could have logged in the user, who has a form of a guest.
+		$nonce_verified = $preverified || ! is_user_logged_in() || wp_verify_nonce( $hp_signature, $hp_name );
 
 		$check = $hp_name && $nonce_verified && is_string( $hp_value ) && '' === trim( $hp_value );
 
@@ -803,11 +894,12 @@ class API {
 	 * stateless consumption until a successful siteverify response.
 	 *
 	 * @param bool          $preverified Whether this is an atomically redeemed second check.
+	 * @param bool          $keep_fst    Whether to leave the token for a later submission of the form.
 	 * @param callable|null $consume_fst Deferred stateless token consumption callback.
 	 *
 	 * @return true|WP_Error
 	 */
-	private static function check_fst_token( bool $preverified, ?callable &$consume_fst ) {
+	private static function check_fst_token( bool $preverified, bool $keep_fst, ?callable &$consume_fst ) {
 		if ( ! hcaptcha()->settings()->is_on( 'set_min_submit_time' ) ) {
 			return true;
 		}
@@ -838,7 +930,7 @@ class API {
 			'hcap_verify_fst_token',
 			$fst_obj->verify_token(
 				$min_submit_time,
-				true,
+				! $keep_fst,
 				static function ( callable $consume ) use ( &$consume_fst ): void {
 					$consume_fst = $consume;
 				}

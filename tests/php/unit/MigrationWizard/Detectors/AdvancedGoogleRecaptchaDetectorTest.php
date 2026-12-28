@@ -96,7 +96,7 @@ class AdvancedGoogleRecaptchaDetectorTest extends HCaptchaTestCase {
 		$results  = $detector->detect();
 
 		self::assertSame(
-			[ 'wp_comment', 'wp_login', 'wp_register', 'wc_checkout', 'wc_order_pay' ],
+			[ 'wp_comment', 'wp_login', 'wp_register' ],
 			array_map(
 				static function ( DetectionResult $result ): string {
 					return $result->get_surface();
@@ -162,7 +162,9 @@ class AdvancedGoogleRecaptchaDetectorTest extends HCaptchaTestCase {
 
 		self::assertSame( [ 'wp_login' ], $map['captcha_show_login'] );
 		self::assertSame( [ 'wp_lost_password' ], $map['captcha_show_wp_lost_password'] );
-		self::assertSame( [ 'wc_checkout', 'wc_order_pay' ], $map['captcha_show_woo_checkout'] );
+		self::assertSame( [], $map['captcha_show_woo_checkout'] );
+		self::assertSame( [], $map['captcha_show_woo_registration'] );
+		self::assertSame( [], $map['captcha_show_edd_registration'] );
 		self::assertSame( [ 'wp_comment' ], $map['captcha_show_wp_comment'] );
 
 		$loaded = [ 'WooCommerce', 'Easy_Digital_Downloads' ];
@@ -170,6 +172,9 @@ class AdvancedGoogleRecaptchaDetectorTest extends HCaptchaTestCase {
 
 		self::assertSame( [ 'wp_login', 'wc_login', 'edd_login' ], $map['captcha_show_login'] );
 		self::assertSame( [ 'wp_lost_password', 'wc_lost_password' ], $map['captcha_show_wp_lost_password'] );
+		self::assertSame( [ 'wc_checkout', 'wc_order_pay' ], $map['captcha_show_woo_checkout'] );
+		self::assertSame( [ 'wc_register' ], $map['captcha_show_woo_registration'] );
+		self::assertSame( [ 'edd_register' ], $map['captcha_show_edd_registration'] );
 	}
 
 	/**

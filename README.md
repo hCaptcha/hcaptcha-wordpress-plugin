@@ -139,6 +139,7 @@ This plugin has evolved thanks to the work of many contributors. A few highlight
 * MemberPress Register Form
 * Ninja Forms
 * Otter Blocks Forms
+* Payment Plugins for Stripe WooCommerce — Express Checkout and Pay for Order
 * Profile Builder Login Form
 * Profile Builder Recover Password Form
 * Profile Builder Register Form
@@ -155,6 +156,7 @@ This plugin has evolved thanks to the work of many contributors. A few highlight
 * WooCommerce Checkout Form
 * WooCommerce Order Tracking Form
 * WooCommerce Order Withdrawal Form
+* WooCommerce Stripe Gateway — Express Checkout and Pay for Order
 * WooCommerce Wishlist
 * WPForms Lite
 * wpDiscuz Comment Form

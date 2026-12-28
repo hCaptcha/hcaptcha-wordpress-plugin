@@ -8,11 +8,14 @@ const forms = {
 	profile: 'form.wpsc-my-profile',
 };
 let uploadQueue = Promise.resolve();
+let queuedUploads = 0;
 let uploadFinished = null;
 let uploadStarted = false;
+let activeUpload = null;
 let formNumber = 0;
 
 const uploadSelector = '.hcaptcha-support-candy-upload';
+const uploadArea = '.wpsc-body, .wpsc-modal-body';
 
 const associateButton = ( form, button ) => {
 	if ( ! button || button.form === form ) {
@@ -30,19 +33,45 @@ const patchUpload = () => {
 	}
 
 	const nativeUpload = window.wpsc_file_upload;
+	const nativePending = window.wpsc_uploads_pending;
+	if ( typeof nativePending === 'function' ) {
+		window.wpsc_uploads_pending = ( ...args ) => {
+			if ( nativePending( ...args ) ) {
+				return true;
+			}
+			if ( queuedUploads && window.supportcandy?.translations?.upload_in_progress ) {
+				const wrapper = activeUpload || document.querySelector( uploadSelector );
+				if ( wrapper && ! wrapper.querySelector( '.hcaptcha-upload-status' ) ) {
+					const status = document.createElement( 'p' );
+					status.className = 'hcaptcha-upload-status';
+					status.setAttribute( 'role', 'status' );
+					status.textContent = window.supportcandy.translations.upload_in_progress;
+					wrapper.append( status );
+				}
+			}
+			return queuedUploads > 0;
+		};
+	}
+
 	const wrappedUpload = ( ...args ) => {
+		const attachment = [ ...document.getElementsByClassName( args[ 1 ] ) ]
+			.find( ( node ) => node.matches( '.wpsc-editor-attachment-container, input[type="file"]' ) );
+		const area = attachment?.closest( uploadArea ) || document;
+		const wrapper = area.querySelector( uploadSelector );
+		const isCurrent = () => wrapper?.isConnected && ( ! attachment || attachment.isConnected );
+		queuedUploads++;
 		uploadQueue = uploadQueue.then( () => new Promise( ( resolve ) => {
+			activeUpload = wrapper;
 			let executing = false;
 			const expires = Date.now() + 120000;
 			const waitForToken = window.setInterval( () => {
-				const wrapper = document.querySelector( uploadSelector );
 				const widget = wrapper?.querySelector( '.h-captcha' );
 				// The hidden ID also accompanies a challenge that has not rendered yet.
 				const exempt = ! widget && wrapper?.querySelector( '.hcaptcha-widget-id' );
 				const widgetId = wrapper && window.hCaptchaGetWidgetId?.( wrapper );
 				const response = wrapper?.querySelector( 'textarea[name="h-captcha-response"]' )?.value;
 
-				if ( ! wrapper || Date.now() > expires ) {
+				if ( ! isCurrent() || Date.now() > expires ) {
 					window.clearInterval( waitForToken );
 					resolve();
 					return;
@@ -63,13 +92,18 @@ const patchUpload = () => {
 
 				window.clearInterval( waitForToken );
 				const startUpload = () => {
+					if ( ! isCurrent() ) {
+						resolve();
+						return;
+					}
+
 					uploadStarted = false;
 					uploadFinished = resolve;
 					nativeUpload( ...args );
 
 					window.setTimeout( () => {
+						// A local file rejection never sent the response to the server.
 						if ( ! uploadStarted && uploadFinished === resolve ) {
-							window.hCaptchaReset?.( wrapper );
 							uploadFinished = null;
 							resolve();
 						}
@@ -86,21 +120,33 @@ const patchUpload = () => {
 					startUpload();
 				}
 			}, 250 );
-		} ) );
+		} ) ).finally( () => {
+			activeUpload = null;
+			queuedUploads--;
+			wrapper?.querySelector( '.hcaptcha-upload-status' )?.remove();
+		} );
 	};
 
 	wrappedUpload.hCaptchaPatched = true;
 	window.wpsc_file_upload = wrappedUpload;
 };
 
-const mount = () => {
-	let added = false;
+// Custom elements bind themselves when connected. Only legacy markup needs an explicit bind.
+const bindLegacyWidget = ( container ) => {
+	const widget = container.querySelector( '.h-captcha:not(h-captcha):not(.hcaptcha-widget-id)' );
+	if ( widget ) {
+		window.hCaptchaBindEvents?.( widget );
+	}
+};
 
+const mount = () => {
 	document.querySelectorAll( 'form.wpsc-create-ticket' ).forEach( ( form ) => {
 		const button = form.nextElementSibling?.querySelector( '#wpsc-ct-submit' );
 		associateButton( form, button );
-		added ||= !! form.querySelector( '.h-captcha' ) && ! form.dataset.hCaptchaPortalMounted;
-		form.dataset.hCaptchaPortalMounted = '1';
+		if ( ! form.dataset.hCaptchaPortalMounted ) {
+			form.dataset.hCaptchaPortalMounted = '1';
+			bindLegacyWidget( form );
+		}
 	} );
 
 	for ( const [ surface, selector ] of Object.entries( forms ) ) {
@@ -122,33 +168,43 @@ const mount = () => {
 				return;
 			}
 
+			if ( surface === 'register' ) {
+				const cancel = form.querySelector( 'button[onclick^="window.location.reload"]' );
+				if ( cancel ) {
+					cancel.type = 'button';
+					cancel.addEventListener( 'click', () => form.reset(), true );
+				}
+			}
+
 			const wrapper = document.createElement( 'div' );
 			wrapper.className = `hcaptcha-support-candy-${ surface }`;
 			wrapper.innerHTML = widgets[ surface ];
-			form.append( wrapper );
-			added = true;
+			const register = surface === 'register' && form.querySelector( 'button[onclick^="wpsc_set_default_registration"]' );
+			if ( register ) {
+				register.before( wrapper );
+			} else {
+				form.append( wrapper );
+			}
+			bindLegacyWidget( wrapper );
 		} );
 	}
 
 	if ( widgets.upload ) {
-		const body = document.querySelector( 'div.wpsc-body' );
-		const input = body?.querySelector( 'input[type="file"]' );
-
-		if ( input && ! body.querySelector( uploadSelector ) ) {
+		document.querySelectorAll( uploadArea ).forEach( ( body ) => {
+			const input = body.querySelector( 'input[type="file"], textarea, .mce-tinymce, .tox-tinymce' );
+			if ( ! input || input.closest( uploadArea ) !== body || body.querySelector( ':scope > ' + uploadSelector ) ) {
+				return;
+			}
 			const wrapper = document.createElement( 'div' );
 			wrapper.className = 'hcaptcha-support-candy-upload';
 			wrapper.innerHTML = widgets.upload;
 			wrapper.dataset.hcaptchaHpName = wrapper.querySelector( 'input[id^="hcap_hp_"]' )?.name ?? '';
 			body.prepend( wrapper );
-			added = true;
-		}
+			bindLegacyWidget( wrapper );
+		} );
 	}
 
 	patchUpload();
-
-	if ( added ) {
-		window.hCaptchaBindEvents?.();
-	}
 };
 
 window.wp.hooks.addFilter( 'hcaptcha.formSelector', 'hcaptcha-support-candy-portal',
@@ -169,7 +225,7 @@ window.wp.hooks.addFilter( 'hcaptcha.renderParams', 'hcaptcha-support-candy-port
 const loadForUpload = ( event ) => {
 	const interaction = window.HCaptchaMainObject?.formInteractionEvent;
 	const control = event.target.closest?.( 'input[type="file"], [onclick^="wpsc_trigger_desc_attachments"]' );
-	if ( interaction && event.isTrusted && widgets.upload && control?.closest( '.wpsc-body' ) ) {
+	if ( interaction && event.isTrusted && widgets.upload && control?.closest( uploadArea ) ) {
 		document.dispatchEvent( new CustomEvent( interaction ) );
 	}
 };
@@ -185,7 +241,7 @@ jQuery.ajaxPrefilter( ( options, originalOptions, jqXHR ) => {
 		return;
 	}
 
-	const wrapper = document.querySelector( uploadSelector );
+	const wrapper = activeUpload || document.querySelector( uploadSelector );
 
 	if ( ! wrapper ) {
 		return;
@@ -209,8 +265,8 @@ jQuery.ajaxPrefilter( ( options, originalOptions, jqXHR ) => {
 	}
 
 	jqXHR.always( () => {
+		// The timing token stays for the ticket: a new one would be too fresh for the next request.
 		window.hCaptchaReset?.( wrapper );
-		window.hCaptchaFST?.getToken?.();
 		uploadFinished?.();
 		uploadFinished = null;
 	} );

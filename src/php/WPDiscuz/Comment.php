@@ -7,10 +7,13 @@
 
 namespace HCaptcha\WPDiscuz;
 
+use HCaptcha\Abstracts\CommentBase;
 use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
-use WP_User;
+use HCaptcha\WP\Comment as WPComment;
+use WP_Error;
+use WP_REST_Request;
 
 /**
  * Class Form.
@@ -29,6 +32,10 @@ class Comment extends Base {
 		'wp_ajax_nopriv_wpdAddComment',
 		'wpdiscuz_wpdAddComment',
 		'wpdiscuz_nopriv_wpdAddComment',
+		'wp_ajax_wpdAddInlineComment',
+		'wp_ajax_nopriv_wpdAddInlineComment',
+		'wpdiscuz_wpdAddInlineComment',
+		'wpdiscuz_nopriv_wpdAddInlineComment',
 	];
 
 	/**
@@ -39,29 +46,38 @@ class Comment extends Base {
 	public function init_hooks(): void {
 		parent::init_hooks();
 
-		add_filter( 'wpdiscuz_form_render', [ $this, 'add_hcaptcha' ], 10, 3 );
+		add_action( 'wpdiscuz_submit_button_before', [ $this, 'add_hcaptcha' ] );
+		add_filter( 'wpdiscuz_after_feedback_form_fields', [ $this, 'add_inline_captcha' ], 10, 2 );
+		// The priority must be lower than in the HCaptcha\WP\Comment class.
+		add_filter( 'comment_form_submit_field', [ $this, 'add_core_captcha' ], 9 );
 		add_filter( 'preprocess_comment', [ $this, 'verify' ], 9 );
+		add_filter( 'rest_preprocess_comment', [ $this, 'verify_rest_comment' ], 10, 2 );
 		add_action( 'wp_head', [ $this, 'print_inline_styles' ], 20 );
+	}
+
+	/**
+	 * Include the same post-bound challenge in the dynamically loaded feedback form.
+	 *
+	 * @param string|mixed $fields Existing fields.
+	 * @param int          $post_id Feedback post ID.
+	 *
+	 * @return string
+	 */
+	public function add_inline_captcha( $fields, int $post_id ): string {
+		return (string) $fields . HCaptcha::form( [ 'id' => $this->get_id( $post_id ) ] );
 	}
 
 	/**
 	 * Add hCaptcha to wpDiscuz form.
 	 *
-	 * @param string|mixed  $output         Output.
-	 * @param int|string    $comments_count Comments count.
-	 * @param WP_User|false $current_user   Current user.
-	 *
-	 * @return string
-	 * @noinspection PhpUnusedParameterInspection
+	 * @return void
 	 */
-	public function add_hcaptcha( $output, $comments_count, $current_user ): string {
+	public function add_hcaptcha(): void {
 		global $post;
 
 		$args = [
 			'id' => $this->get_id( $post->ID ?? 0 ),
 		];
-
-		ob_start();
 
 		?>
 		<div class="wpd-field-hcaptcha wpdiscuz-item">
@@ -70,13 +86,35 @@ class Comment extends Base {
 			<div class="clearfix"></div>
 		</div>
 		<?php
+	}
 
-		$form = ob_get_clean();
+	/**
+	 * Add hCaptcha to the comment form of the theme when wpDiscuz has a form for the post but does not show it.
+	 *
+	 * This is so on a static front page, unless wpDiscuz is enabled there.
+	 *
+	 * @param string|mixed $submit_field Submit field of the comment form.
+	 *
+	 * @return string
+	 */
+	public function add_core_captcha( $submit_field ): string {
+		$submit_field = (string) $submit_field;
+		$post_id      = CommentBase::get_comment_post_id( $submit_field );
 
-		$pattern     = '/<div class="(wpd-form-col-.+?)">(\s*?)<div class="wc-field-submit">/m';
-		$replacement = '<div class="$1 wpd-form-col-hcaptcha">$2' . $form . '<div class="wc-field-submit">';
+		if (
+			false !== strpos( $submit_field, 'name="' . HCaptcha::HCAPTCHA_WIDGET_ID . '"' ) ||
+			! $this->is_core_form_protected( $post_id )
+		) {
+			return $submit_field;
+		}
 
-		return preg_replace( $pattern, $replacement, (string) $output );
+		$args = [
+			'sign' => CommentBase::SIGNATURE_GROUP,
+			'id'   => $this->get_id( $post_id ),
+			'auto' => false,
+		];
+
+		return HCaptcha::form( $args ) . $submit_field;
 	}
 
 	/**
@@ -89,9 +127,10 @@ class Comment extends Base {
 	 * @noinspection ForgottenDebugOutputInspection
 	 */
 	public function verify( $comment_data ) {
-		// Nonce is checked by wpDiscuz.
+		$post_id = isset( $comment_data['comment_post_ID'] ) && is_scalar( $comment_data['comment_post_ID'] ) ? (int) $comment_data['comment_post_ID'] : 0;
+		$is_core = ! $this->is_add_comment_request();
 
-		if ( ! $this->is_add_comment_request() ) {
+		if ( $is_core && ! ( CommentBase::is_native_comment_submission() && $this->is_core_form_protected( $post_id ) ) ) {
 			return $comment_data;
 		}
 
@@ -104,7 +143,6 @@ class Comment extends Base {
 			filter_var( wp_unslash( $_POST['h-captcha-response'] ), FILTER_SANITIZE_FULL_SPECIAL_CHARS ) :
 			'';
 
-		$post_id     = isset( $comment_data['comment_post_ID'] ) && is_scalar( $comment_data['comment_post_ID'] ) ? (int) $comment_data['comment_post_ID'] : 0;
 		$expected_id = $this->get_id( $post_id );
 		$result      = API::verify(
 			EntryData::with_emails(
@@ -124,7 +162,76 @@ class Comment extends Base {
 		unset( $_POST['h-captcha-response'], $_POST['g-recaptcha-response'] );
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
-		wp_die( esc_html( $result ) );
+		if ( $is_core ) {
+			wp_die(
+				esc_html( $result ),
+				'',
+				[
+					'response'  => 400,
+					'back_link' => true,
+				]
+			);
+		} else {
+			wp_die( esc_html( $result ) );
+		}
+	}
+
+	/**
+	 * Protect comments sent via the WordPress REST API to posts served by wpDiscuz.
+	 *
+	 * @param array|WP_Error|mixed $prepared_comment Prepared comment or an earlier error.
+	 * @param WP_REST_Request      $request          REST request.
+	 *
+	 * @return array|WP_Error|mixed
+	 */
+	public function verify_rest_comment( $prepared_comment, WP_REST_Request $request ) {
+		$post_id = is_array( $prepared_comment ) ? (int) ( $prepared_comment['comment_post_ID'] ?? 0 ) : 0;
+
+		if ( ! $this->has_form( $post_id ) ) {
+			return $prepared_comment;
+		}
+
+		return CommentBase::verify_rest_form( $prepared_comment, $request, [ 'expected_id' => $this->get_id( $post_id ) ] );
+	}
+
+	/**
+	 * Whether a comment sent to WordPress itself needs the proof of wpDiscuz.
+	 *
+	 * @param int $post_id Target post.
+	 *
+	 * @return bool
+	 */
+	private function is_core_form_protected( int $post_id ): bool {
+		if ( hcaptcha()->get( WPComment::class ) && hcaptcha()->settings()->is( 'wp_status', 'comment' ) ) {
+			return false;
+		}
+
+		return $this->has_form( $post_id );
+	}
+
+	/**
+	 * Whether wpDiscuz has a form for the post.
+	 *
+	 * @param int $post_id Post ID.
+	 *
+	 * @return bool
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	private function has_form( int $post_id ): bool {
+		$forms = wpDiscuz()->wpdiscuzForm ?? null;
+
+		if ( ! $post_id || ! $forms ) {
+			return false;
+		}
+
+		if ( is_callable( [ $forms, 'getPostFormID' ] ) ) {
+			return $forms->getPostFormID( $post_id ) > 0;
+		}
+
+		// Older versions of wpDiscuz.
+		$form = is_callable( [ $forms, 'getForm' ] ) ? $forms->getForm( $post_id ) : null;
+
+		return $form && $form->getFormID() > 0;
 	}
 
 	/**
@@ -150,7 +257,7 @@ class Comment extends Base {
 	public function print_inline_styles(): void {
 		/* language=CSS */
 		$css = '
-	.wpd-form-col-hcaptcha {
+	.wpd-field-hcaptcha {
 		min-width: 302px;
 	}
 

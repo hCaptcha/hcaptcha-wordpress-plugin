@@ -133,6 +133,7 @@ class ProtectTest extends HCaptchaWPTestCase {
 					'input'    => 'private-input',
 					'area'     => '3866',
 					'post_id'  => 123,
+					'area_id'  => 456,
 					'type'     => 'password',
 				]
 			)
@@ -177,6 +178,7 @@ class ProtectTest extends HCaptchaWPTestCase {
 		);
 		$_POST['hcap_hp_test']                 = 'bot';
 		$_POST['area_id']                      = 3866;
+		$_POST['protection']                   = 'area';
 
 		$request = new WP_REST_Request( 'POST', '/passster/v1/unlock' );
 		$request->set_header( 'Content-Type', 'application/json' );
@@ -331,8 +333,151 @@ class ProtectTest extends HCaptchaWPTestCase {
 			)
 		);
 
-		self::assertNull( ( new Protect() )->verify_rest( null, null, $request ) );
+		$subject = new Protect();
+		self::assertNull( $subject->verify_rest( null, null, $request ) );
 		self::assertTrue( hcaptcha()->has_result );
+
+		$response = new WP_REST_Response( [ 'success' => true ] );
+		$subject->after_unlock( $response, [], $request );
+		$grant = $response->get_headers()['X-HCaptcha-Grant'];
+		$hash  = new WP_REST_Request( 'POST', '/Passster/v1/Hash' );
+		$hash->set_param( 'post_id', 123 );
+		self::assertFalse( $subject->verify_rest( null, null, $hash )->get_data()['success'] );
+		$hash->set_param( 'hcaptcha_grant', $grant );
+		$hash->set_param( 'post_id', 124 );
+		self::assertFalse( $subject->verify_rest( null, null, $hash )->get_data()['success'] );
+		$hash->set_param( 'post_id', 123 );
+		self::assertNull( $subject->verify_rest( null, null, $hash ) );
+		self::assertFalse( $subject->verify_rest( null, null, $hash )->get_data()['success'] );
+	}
+
+	/**
+	 * An unlock link opens its post with a response of its own.
+	 *
+	 * @param array    $link        Link data that Passster gives to its script.
+	 * @param int|null $expected_id Post of the printed widget, null when no widget is needed.
+	 *
+	 * @dataProvider dp_test_unlock_link
+	 */
+	public function test_unlock_link( array $link, ?int $expected_id ): void {
+		$subject = new Protect();
+
+		// phpcs:ignore WordPress.WP.EnqueuedResourceParameters.MissingVersion, WordPress.WP.EnqueuedResourceParameters.NotInFooter
+		wp_register_script( 'passster-public', 'https://test.test/passster-public.js' );
+		wp_localize_script( 'passster-public', 'ps_ajax', $link );
+
+		try {
+			ob_start();
+			$subject->print_link_widget();
+			$output = ob_get_clean();
+		} finally {
+			wp_deregister_script( 'passster-public' );
+		}
+
+		if ( null === $expected_id ) {
+			self::assertSame( '', $output );
+
+			return;
+		}
+
+		$widget_id = HCaptcha::widget_id_value(
+			[
+				'source'  => [ 'content-protector/content-protector.php' ],
+				'form_id' => $expected_id,
+			]
+		);
+
+		self::assertStringContainsString( '<div class="hcaptcha-passster-link" hidden>', $output );
+		self::assertStringContainsString( '<h-captcha', $output );
+		self::assertStringContainsString( 'name="hcaptcha_passster_nonce"', $output );
+		self::assertStringContainsString( 'name="hcap_hp_test"', $output );
+		self::assertStringContainsString( $widget_id, $output );
+		self::assertSame( 10, has_action( 'wp_footer', [ $subject, 'print_link_widget' ] ) );
+
+		$hash = new WP_REST_Request( 'POST', '/passster/v1/hash' );
+		$hash->set_param( 'post_id', $expected_id );
+
+		// The password is not checked without a response.
+		self::assertFalse( $subject->verify_rest( null, null, $hash )->get_data()['success'] );
+
+		$this->prepare_verify_post( 'hcaptcha_passster_nonce', 'hcaptcha_passster' );
+		hcaptcha()->settings()->set( 'set_min_submit_time', 'on' );
+		remove_all_filters( 'hcap_verify_fst_token' );
+		hcaptcha()->has_result = false;
+
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = $widget_id;
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		foreach ( $_POST as $name => $value ) {
+			$hash->set_param( $name, $value );
+		}
+
+		// The response belongs to the post of the link.
+		$hash->set_param( 'post_id', $expected_id + 1 );
+		self::assertSame(
+			hcap_get_error_messages()['bad-signature'],
+			$subject->verify_rest( null, null, $hash )->get_data()['error']
+		);
+
+		$hash->set_param( 'post_id', $expected_id );
+		self::assertNull( $subject->verify_rest( null, null, $hash ) );
+	}
+
+	/**
+	 * Data provider for test_unlock_link().
+	 *
+	 * @return array
+	 */
+	public function dp_test_unlock_link(): array {
+		return [
+			'link'                  => [
+				[
+					'post_id'   => 123,
+					'link_pass' => 'c2VjcmV0',
+				],
+				123,
+			],
+			'link with a slash'     => [
+				[
+					'link_pass' => '/zEyMw==',
+					'post_id'   => 124,
+				],
+				124,
+			],
+			'no link'               => [ [ 'post_id' => 123 ], null ],
+			'empty link'            => [
+				[
+					'post_id'   => 123,
+					'link_pass' => '',
+				],
+				null,
+			],
+			'link without a post'   => [
+				[
+					'post_id'   => false,
+					'link_pass' => 'c2VjcmV0',
+				],
+				null,
+			],
+			'no data from Passster' => [ [], null ],
+		];
+	}
+
+	/**
+	 * Both renderers use the ID on the native button, even outside the loop.
+	 */
+	public function test_block_and_legacy_shortcode_use_native_post_id(): void {
+		$subject = new Protect();
+		$html    = '<button name="submit" class="passster-submit" data-post-id="123">Submit</button>';
+		$widget  = HCaptcha::widget_id_value(
+			[
+				'source'  => [ 'content-protector/content-protector.php' ],
+				'form_id' => 123,
+			]
+		);
+		self::assertStringContainsString( $widget, $subject->do_shortcode_tag( $html, 'content_protector', [], [] ) );
+		// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Dynamic core hook includes the native block name.
+		self::assertStringContainsString( $widget, apply_filters( 'render_block_passster/content-lock', $html ) );
 	}
 
 	/**
@@ -349,7 +494,17 @@ class ProtectTest extends HCaptchaWPTestCase {
 
 		$request = new WP_REST_Request( 'POST', '/passster/v1/unlock' );
 		$request->set_header( 'Content-Type', 'application/json' );
-		$request->set_body( wp_json_encode( array_merge( $_POST, [ 'area_id' => 3867 ] ) ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$request->set_body(
+			wp_json_encode(
+				array_merge(
+					$_POST, // phpcs:ignore WordPress.Security.NonceVerification.Missing
+					[
+						'area_id'    => 3867,
+						'protection' => 'area',
+					]
+				)
+			)
+		);
 
 		$response = ( new Protect() )->verify_rest( null, null, $request );
 
@@ -437,5 +592,30 @@ class ProtectTest extends HCaptchaWPTestCase {
 		$request = new WP_REST_Request( 'POST', '/some/v1/route' );
 
 		self::assertNull( ( new Protect() )->verify_rest( null, null, $request ) );
+	}
+
+	/**
+	 * A block is owned by the post even when an area was also supplied.
+	 */
+	public function test_rest_unlock_block_ignores_area(): void {
+		$this->prepare_verify_post( 'hcaptcha_passster_nonce', 'hcaptcha_passster' );
+		$request = new WP_REST_Request( 'POST', '/passster/v1/unlock' );
+		$request->set_param( 'area_id', 3866 );
+		$request->set_param( 'post_id', 3867 );
+		$request->set_param( 'block_id', 'example' );
+		$request->set_param(
+			HCaptcha::HCAPTCHA_WIDGET_ID,
+			HCaptcha::widget_id_value(
+				[
+					'source'  => [ 'content-protector/content-protector.php' ],
+					'form_id' => '3866',
+				]
+			)
+		);
+
+		$response = ( new Protect() )->verify_rest( null, null, $request );
+
+		self::assertInstanceOf( WP_REST_Response::class, $response );
+		self::assertSame( hcap_get_error_messages()['bad-signature'], $response->get_data()['error'] );
 	}
 }

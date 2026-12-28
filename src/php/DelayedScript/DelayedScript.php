@@ -203,9 +203,12 @@ $js
 		}
 
 		const observed = new Set();
+		let launched = false;
 
 		const intersectionObserver = new IntersectionObserver( function( entries ) {
-			if ( entries.some( function( e ) { return e.isIntersecting; } ) ) {
+			if ( entries.some( function( e ) {
+				return e.isIntersecting && observed.has( e.target ) && e.target.isConnected;
+			} ) ) {
 				launch();
 			}
 		} );
@@ -215,7 +218,7 @@ $js
 		} );
 
 		observeNewEls( document.querySelectorAll( selector ) );
-		mutationObserver.observe( document.body, { childList: true, subtree: true } );
+		mutationObserver.observe( document.body, { attributes: true, childList: true, subtree: true } );
 
 		function loadScript( scripts, index = 0 ) {
 			if ( index >= scripts.length ) {
@@ -236,6 +239,14 @@ $js
 		}
 
 		function launch() {
+			if ( launched ) {
+				return;
+			}
+			launched = true;
+			intersectionObserver.disconnect();
+			mutationObserver.disconnect();
+			observed.clear();
+
 			const toLoad = scripts.filter( function( script ) {
 				return ! document.getElementById( script.handle + '-js' );
 			} );
@@ -248,7 +259,16 @@ $js
 		}
 
 		function observeNewEls( els ) {
-			els.forEach( function( el ) {
+			const current = new Set( els );
+
+			observed.forEach( function( el ) {
+				if ( ! current.has( el ) ) {
+					intersectionObserver.unobserve( el );
+					observed.delete( el );
+				}
+			} );
+
+			current.forEach( function( el ) {
 				if ( ! observed.has( el ) ) {
 					observed.add( el );
 					intersectionObserver.observe( el );
@@ -412,7 +432,7 @@ $js
 		$obj->ver  = $obj->ver ?? '';
 
 		// Make URL absolute if needed.
-		if ( $obj->src && 0 !== strpos( $obj->src, 'http' ) ) {
+		if ( $obj->src && ! preg_match( '~^(?:https?:)?//~i', $obj->src ) ) {
 			$obj->src = $wp_scripts->base_url . $obj->src;
 		}
 

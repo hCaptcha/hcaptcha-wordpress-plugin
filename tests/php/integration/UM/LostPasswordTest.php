@@ -70,13 +70,53 @@ class LostPasswordTest extends HCaptchaPluginWPTestCase {
 			has_action( 'um_hcaptcha_form_edit_field', [ $subject, 'display_captcha' ] )
 		);
 		self::assertSame(
-			10,
+			9,
 			has_action( 'um_reset_password_errors_hook', [ $subject, 'verify' ] )
 		);
 		self::assertSame(
 			10,
 			has_action( 'um_after_password_reset_fields', [ $subject, 'um_after_password_reset_fields' ] )
 		);
+	}
+
+	/**
+	 * Only a verified request consumes a native password reset attempt.
+	 *
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	public function test_reset_attempts_require_verification(): void {
+		$user    = $this->factory()->user->create_and_get();
+		$options = UM()->options();
+		$enabled = $options->get( 'enable_reset_password_limit' );
+		$limit   = $options->get( 'reset_password_limit_number' );
+		$hook    = 'um_reset_password_errors_hook';
+		$args    = [ 'username_b' => $user->user_login ];
+
+		add_action( $hook, [ UM()->password(), $hook ] );
+		$this->get_subject();
+
+		try {
+			$options->update( 'enable_reset_password_limit', 1 );
+			$options->update( 'reset_password_limit_number', 3 );
+			update_user_meta( $user->ID, 'password_rst_attempts', 1 );
+			$this->prepare_verify_post( 'hcaptcha_um_password_nonce', 'hcaptcha_um_password' );
+			$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = $this->widget_id( 'login' );
+			do_action( $hook, $args, [ 'mode' => 'password' ] );
+
+			self::assertTrue( UM()->form()->has_error( 'hcaptcha' ) );
+			self::assertSame( 1, (int) get_user_meta( $user->ID, 'password_rst_attempts', true ) );
+			self::assertSame( 1, $options->get( 'enable_reset_password_limit' ) );
+
+			UM()->form()->errors                   = null;
+			$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = $this->widget_id( 'password' );
+			do_action( $hook, $args, [ 'mode' => 'password' ] );
+
+			self::assertFalse( UM()->form()->has_error( 'hcaptcha' ) );
+			self::assertSame( 2, (int) get_user_meta( $user->ID, 'password_rst_attempts', true ) );
+		} finally {
+			$options->update( 'enable_reset_password_limit', $enabled );
+			$options->update( 'reset_password_limit_number', $limit );
+		}
 	}
 
 	/**
@@ -197,18 +237,17 @@ class LostPasswordTest extends HCaptchaPluginWPTestCase {
 	}
 
 	/**
-	 * Recovery selects the last native username field and resolves login before email.
+	 * Recovery needs a solved challenge, but not a permanent email address of the account.
 	 *
-	 * @param bool $blocked Whether the native stored recipient is disposable.
+	 * @param bool $solved Whether the challenge is solved.
 	 *
 	 * @return void
-	 * @dataProvider dp_email_policy
+	 * @dataProvider dp_test_recovery_without_email_policy
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
-	public function test_native_recovery_email_policy( bool $blocked ): void {
-		$email = $blocked ? 'recipient@blocked.test' : 'recipient@allowed.test';
-		$user  = get_userdata( $this->factory()->user->create( [ 'user_email' => $email ] ) );
-		$this->prepare_verify_post( 'hcaptcha_um_password_nonce', 'hcaptcha_um_password' );
+	public function test_recovery_without_email_policy( bool $solved ): void {
+		$user = get_userdata( $this->factory()->user->create( [ 'user_email' => 'recipient@blocked.test' ] ) );
+		$this->prepare_verify_post( 'hcaptcha_um_password_nonce', 'hcaptcha_um_password', $solved );
 		hcaptcha()->settings()->set( 'ultimate_member_status', [ 'lost_pass' ] );
 		hcaptcha()->settings()->set( 'disposable_email', [ 'on' ] );
 		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
@@ -217,39 +256,28 @@ class LostPasswordTest extends HCaptchaPluginWPTestCase {
 				'form_id' => 'password',
 			]
 		);
-		$checked                               = [];
-		add_filter(
-			'hcap_is_disposable_email',
-			static function ( $disposable, string $address ) use ( &$checked ): bool {
-				$checked[] = $address;
+		add_filter( 'hcap_is_disposable_email', '__return_true' );
 
-				return 'recipient@blocked.test' === $address;
-			},
-			10,
-			2
-		);
-		$subject = $this->get_subject();
-		$subject->verify(
+		$this->get_subject()->verify(
 			[
-				'username_b'    => 'unknown',
-				'username_b-99' => ' ' . $user->user_login . ' ',
-				'user_email'    => 'forged@allowed.test',
+				'username_b' => $user->user_login,
+				'user_email' => $user->user_email,
+				'email'      => $user->user_email,
 			]
 		);
 
-		self::assertSame( $blocked ? 'Please use a permanent email address.' : null, UM()->form()->errors['hcaptcha'] ?? null );
-		self::assertSame( [ $email ], $checked );
+		self::assertSame( $solved ? null : hcap_get_error_messages()['fail'], UM()->form()->errors['hcaptcha'] ?? null );
 	}
 
 	/**
-	 * Native recipient policy outcomes.
+	 * Data provider for test_recovery_without_email_policy().
 	 *
 	 * @return array
 	 */
-	public function dp_email_policy(): array {
+	public function dp_test_recovery_without_email_policy(): array {
 		return [
-			'blocked recipient' => [ true ],
-			'allowed recipient' => [ false ],
+			'solved challenge'   => [ true ],
+			'unsolved challenge' => [ false ],
 		];
 	}
 

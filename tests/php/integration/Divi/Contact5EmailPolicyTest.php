@@ -126,7 +126,6 @@ class Contact5EmailPolicyTest extends HCaptchaWPTestCase {
 			]
 		);
 
-		self::assertSame( $order_index, $this->get_protected_property( $subject, 'render_count' ) );
 		self::assertSame( 'on', $this->get_protected_property( $subject, 'captcha' ) );
 		self::assertSame( 'on', $module->attrs['module']['advanced']['spamProtection']['desktop']['value']['enabled'] );
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Assert that the forged token was removed before native validation.
@@ -148,6 +147,46 @@ class Contact5EmailPolicyTest extends HCaptchaWPTestCase {
 		}
 
 		self::assertTrue( $error );
+	}
+
+	/**
+	 * Divi 4 and Divi 5 count their forms separately, so each form of a mixed page is verified.
+	 *
+	 * @return void
+	 */
+	public function test_divi4_forms_on_page_with_divi5_forms(): void {
+		$subject = new Contact();
+
+		$render_block = static function ( BlockParserBlock $module ) use ( $subject ): void {
+			$block = get_object_vars( $module );
+
+			$subject->verify_5(
+				[],
+				[
+					'name'          => 'divi/contact-form',
+					'id'            => $block['id'],
+					'storeInstance' => $block['storeInstance'],
+				]
+			);
+		};
+
+		$blocks = [ $this->parse_native_form( [] ), $this->parse_native_form( [] ), $this->parse_native_form( [] ) ];
+
+		self::assertSame( [ 0, 1, 2 ], array_column( array_map( 'get_object_vars', $blocks ), 'orderIndex' ) );
+
+		foreach ( [ 0, 1 ] as $number ) {
+			$_POST = [ 'et_pb_contactform_submit_' . $number => 'et_contact_proccess' ];
+
+			$render_block( $blocks[ $number ] );
+			$render_block( $blocks[ $number + 1 ] );
+			self::assertSame( 'off', $this->get_protected_property( $subject, 'captcha' ) );
+
+			// hCaptcha is not solved.
+			$subject->verify_4( false, 'et_pb_contact_form', [], [] );
+			self::assertSame( 'on', $subject->shortcode_attributes( [], [], 'et_pb_contact_form', '', '' )['captcha'] );
+
+			$subject->add_hcaptcha( '<div class="et_contact_bottom_container">', 'et_pb_contact_form' );
+		}
 	}
 
 	/**

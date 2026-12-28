@@ -117,8 +117,15 @@ const fst = window.hCaptchaFST || ( function( document ) {
 			document.addEventListener( 'submit', app.handleSubmit, true );
 		},
 
-		isReady( form ) {
-			return ! pendingRequest && currentToken && Date.now() < tokenExpiresAt &&
+		/**
+		 * Whether the form has a valid token.
+		 *
+		 * @param {HTMLElement} form   Protected form or container.
+		 * @param {number}      margin Time in milliseconds, during which the token must remain valid.
+		 * @return {boolean} Whether the form has a valid token.
+		 */
+		isReady( form, margin = 0 ) {
+			return ! pendingRequest && currentToken && Date.now() + margin < tokenExpiresAt &&
 				form.querySelector( '[name="hcap_fst_token"]' )?.value === currentToken;
 		},
 

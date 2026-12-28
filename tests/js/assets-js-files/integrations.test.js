@@ -9,7 +9,7 @@ require( '../../../assets/js/settings-base.js' );
 require( '../../../assets/js/integrations.js' );
 
 // Mock HCaptchaIntegrationsObject
-global.HCaptchaIntegrationsObject = {
+const defaults = {
 	ajaxUrl: 'https://test.test/wp-admin/admin-ajax.php',
 	action: 'test_action',
 	nonce: 'test_nonce',
@@ -36,6 +36,16 @@ global.HCaptchaIntegrationsObject = {
 	suggestActivate: '',
 	suggestActivateMsg: 'Consider activating this item',
 };
+
+beforeEach( () => {
+	jest.useFakeTimers();
+	global.HCaptchaIntegrationsObject = { ...defaults, themes: { ...defaults.themes } };
+} );
+
+afterEach( () => {
+	jest.restoreAllMocks();
+	jest.useRealTimers();
+} );
 
 function getDom() {
 	return `
@@ -147,7 +157,6 @@ function getDom() {
 }
 
 describe( 'integrations', () => {
-	jest.useFakeTimers();
 	const successMessage = 'Success.';
 	const errorMessage = 'Error.';
 	let postSpy;
@@ -283,6 +292,18 @@ describe( 'integrations', () => {
 		expect( postSpy ).toHaveBeenCalled();
 	} );
 
+	test( 'integration buttons open dialogs without requiring a click on the image', () => {
+		window.kaggDialog = { confirm: jest.fn() };
+		const $button = $( '.hcaptcha-integrations-twentytwentyone-theme button' );
+
+		expect( $( '.hcaptcha-integrations-wp-status button' ) ).toHaveLength( 0 );
+		expect( $button.attr( 'type' ) ).toBe( 'button' );
+		expect( $button.attr( 'aria-label' ) ).toBe( 'Twenty Twenty-One' );
+		$button.trigger( 'click' );
+		expect( window.kaggDialog.confirm ).toHaveBeenCalledTimes( 1 );
+		expect( postSpy ).toHaveBeenCalledTimes( 1 );
+	} );
+
 	test( 'theme deactivation opens dialog with theme select', () => {
 		window.kaggDialog = { confirm: jest.fn() };
 		const $themeImg = $( '.hcaptcha-integrations-twentytwentyone-theme img' );
@@ -291,6 +312,45 @@ describe( 'integrations', () => {
 		const arg = window.kaggDialog.confirm.mock.calls[ 0 ][ 0 ];
 		expect( arg.type ).toBe( 'deactivate' );
 		expect( String( arg.content ) ).toContain( '<select>' );
+	} );
+
+	test.each( [
+		[ '', 'Divi' ],
+		[ 'missing', 'Divi' ],
+		[ 'astra', 'astra' ],
+	] )( 'the initial dependency plan matches the theme select with default "%s"', ( defaultTheme, expected ) => {
+		const original = global.HCaptchaIntegrationsObject;
+		global.HCaptchaIntegrationsObject = { ...original, themes: { Divi: 'Divi', astra: 'Astra' }, defaultTheme };
+		window.kaggDialog = { confirm: jest.fn() };
+
+		try {
+			$( '.hcaptcha-integrations-twentytwentyone-theme img' ).trigger( 'click' );
+
+			const dialog = window.kaggDialog.confirm.mock.calls[ 0 ][ 0 ];
+			expect( $( dialog.content ).filter( 'select' ).val() ).toBe( expected );
+			expect( postSpy.mock.calls[ 0 ][ 0 ].data.newTheme ).toBe( expected );
+		} finally {
+			global.HCaptchaIntegrationsObject = original;
+		}
+	} );
+
+	test.each( [ 0, 120 ] )( 'a link to a filtered integration clears the search after %i ms', ( delay ) => {
+		const $search = $( '#hcaptcha-integrations-search' );
+		const $target = $( '.hcaptcha-integrations-acfe-status fieldset' );
+		const before = $( '#acfe_status_1' ).prop( 'checked' );
+
+		$search.val( 'other' ).trigger( 'input' );
+		jest.advanceTimersByTime( delay );
+		$target.trigger( 'hcaptcha:beforeHighlight' );
+		jest.advanceTimersByTime( 120 );
+
+		expect( $search.val() ).toBe( '' );
+		expect( $target.closest( 'tr' ).css( 'display' ) ).not.toBe( 'none' );
+		expect( $( '#acfe_status_1' ).prop( 'checked' ) ).toBe( before );
+
+		$search.val( 'acf' ).trigger( 'input' );
+		$target.trigger( 'hcaptcha:beforeHighlight' );
+		expect( $search.val() ).toBe( 'acf' );
 	} );
 
 	test( 'unexpected response shows unexpected error message', () => {
@@ -307,6 +367,34 @@ describe( 'integrations', () => {
 		$img.trigger( 'click' );
 
 		expect( document.querySelector( '#hcaptcha-message' ).className ).toContain( 'notice-error' );
+	} );
+
+	test.each( [ true, false ] )( 'only the latest plan error remains visible (parallel: %s)', ( parallel ) => {
+		const first = $.Deferred();
+		const second = $.Deferred();
+		postSpy.mockReturnValueOnce( first ).mockReturnValueOnce( second );
+		const triggerSecond = () => $( '.hcaptcha-integrations-other-plugin img' ).trigger( 'click' );
+
+		$( '.hcaptcha-integrations-other-plugin .hcaptcha-integrations-logo' ).attr( 'data-installed', 'true' );
+		$( '.hcaptcha-integrations-acfe-status img' ).trigger( 'click' );
+		if ( parallel ) {
+			triggerSecond();
+		}
+		first.reject( { statusText: 'First error' } );
+		jest.advanceTimersByTime( 500 );
+		if ( ! parallel ) {
+			triggerSecond();
+		}
+		second.reject( { statusText: 'Second error' } );
+
+		expect( document.querySelectorAll( '#hcaptcha-message' ) ).toHaveLength( 1 );
+		expect( $( '.hcaptcha-fixed-message' ).text() ).toBe( 'Second error' );
+		jest.advanceTimersByTime( 2500 );
+		expect( $( '.hcaptcha-fixed-message' ).text() ).toBe( 'Second error' );
+		jest.advanceTimersByTime( 500 );
+		expect( $( '.hcaptcha-fixed-message' ) ).toHaveLength( 0 );
+		expect( $( '#hcaptcha-message' ).text() ).toBe( 'Second error' );
+		expect( $( '#hcaptcha-message' ).css( 'visibility' ) ).not.toBe( 'hidden' );
 	} );
 
 	test( 'activation messages preserve admin notice', () => {
@@ -357,8 +445,6 @@ describe( 'integrations', () => {
 // Additional coverage for integrations.js
 
 describe( 'additional integrations coverage', () => {
-	jest.useFakeTimers();
-
 	function resetDom( custom = {} ) {
 		document.body.innerHTML = getDom();
 		Object.assign( window.HCaptchaIntegrationsObject, custom );
@@ -512,25 +598,31 @@ describe( 'showMessage setTimeout branch', () => {
 		window.hCaptchaIntegrations( $ );
 	} );
 
-	test( 'setTimeout restores visibility and removes fixed clone after 3 s', () => {
-		jest.useFakeTimers();
-
-		// Trigger a message so the setTimeout is scheduled.
+	test( 'one dismissible notice returns to its normal position after 3 s', () => {
+		// Complete the activation request independently of any previous test.
+		jest.spyOn( $, 'post' ).mockImplementation( () => $.Deferred().resolve( {
+			success: true,
+			data: { message: 'Activated', stati: [] },
+		} ) );
 		window.kaggDialog = { confirm: jest.fn() };
 		const $img = $( '.hcaptcha-integrations-acfe-status img' );
 		$img.trigger( $.Event( 'click', { ctrlKey: true } ) );
 
-		// The fixed clone should be in the body right now.
-		const fixedBefore = $( 'body' ).children( '#hcaptcha-message' ).length;
-		expect( fixedBefore ).toBeGreaterThanOrEqual( 0 ); // just ensure no throw
+		const message = document.getElementById( 'hcaptcha-message' );
+		expect( document.querySelectorAll( '.notice.is-dismissible' ) ).toHaveLength( 1 );
+		expect( document.querySelector( '.hcaptcha-fixed-message' ) ).toBe( message );
+		expect( message.style.position ).toBe( 'fixed' );
+		expect( message.style.insetInlineStart ).toMatch( /^\d+px$/ );
+		expect( message.style.insetInlineEnd ).toBe( '0px' );
+		expect( message.style.left ).toBe( '' );
 
 		// Advance past the 3 000 ms timeout.
 		jest.advanceTimersByTime( 3100 );
 
-		// After the timeout the original message visibility is restored.
-		expect( $( '#hcaptcha-message' ).css( 'visibility' ) ).not.toBe( 'hidden' );
-
-		jest.useRealTimers();
+		expect( document.getElementById( 'hcaptcha-message' ) ).toBe( message );
+		expect( message.style.position ).toBe( '' );
+		expect( message.style.insetInlineStart ).toBe( '' );
+		expect( message.style.insetInlineEnd ).toBe( '' );
 	} );
 } );
 
@@ -538,7 +630,6 @@ describe( 'integrations.js extra branch coverage', () => {
 	let postSpy;
 
 	beforeEach( () => {
-		jest.useFakeTimers();
 		document.body.innerHTML = getDom();
 		window.hCaptchaIntegrations( $ );
 		postSpy = jest.spyOn( $, 'post' ).mockImplementation( () => {
@@ -550,7 +641,6 @@ describe( 'integrations.js extra branch coverage', () => {
 
 	afterEach( () => {
 		postSpy.mockRestore();
-		jest.useRealTimers();
 	} );
 
 	// Line 241: jest !== 'undefined' branch — __integrationsTest is exposed.
@@ -626,6 +716,26 @@ describe( 'integrations.js extra branch coverage', () => {
 
 		expect( global.HCaptchaIntegrationsObject.themes ).toEqual( newThemes );
 		expect( global.HCaptchaIntegrationsObject.defaultTheme ).toBe( 'newtheme' );
+	} );
+
+	test( 'a partial activation failure applies the dependency status and keeps the error', () => {
+		const $tables = $( '.form-table' );
+		const $dependency = $( '.hcaptcha-integrations-wp-status' );
+		const $plugin = $( '.hcaptcha-integrations-acfe-status' );
+
+		$tables.eq( 1 ).find( 'tbody' ).append( $dependency, $plugin );
+		$dependency.find( 'fieldset' ).prop( 'disabled', true );
+		postSpy.mockImplementation( () => $.Deferred().resolve( {
+			success: false,
+			data: { message: 'Cannot activate', stati: { wp_status: true, acfe_status: false } },
+		} ) );
+
+		$plugin.find( 'img' ).trigger( $.Event( 'click', { ctrlKey: true } ) );
+
+		expect( $dependency.closest( 'table' )[ 0 ] ).toBe( $tables[ 0 ] );
+		expect( $dependency.find( 'fieldset' ).prop( 'disabled' ) ).toBe( false );
+		expect( $plugin.closest( 'table' )[ 0 ] ).toBe( $tables[ 1 ] );
+		expect( $( '#hcaptcha-message' ).text() ).toContain( 'Cannot activate' );
 	} );
 
 	// Lines 341-345: done callback with success=false shows error message.
@@ -789,7 +899,6 @@ describe( 'integrations.js remaining branch coverage', () => {
 	let postSpy;
 
 	beforeEach( () => {
-		jest.useFakeTimers();
 		document.body.innerHTML = getDom();
 		// Add #adminmenuwrap for branch 58
 		const wrap = document.createElement( 'div' );
@@ -805,7 +914,6 @@ describe( 'integrations.js remaining branch coverage', () => {
 
 	afterEach( () => {
 		postSpy.mockRestore();
-		jest.useRealTimers();
 	} );
 
 	// Branch 0 (line 58): adminmenuwrap display === 'block' → use its width.
@@ -1256,7 +1364,6 @@ describe( 'integration plan failures and changing dependencies', () => {
 	afterEach( () => {
 		jest.restoreAllMocks();
 		$( '.kagg-dialog' ).remove();
-		jest.useRealTimers();
 	} );
 
 	test( 'activation plan handles server and network errors', () => {
@@ -1372,6 +1479,53 @@ describe( 'integration plan failures and changing dependencies', () => {
 		expect( requests ).toHaveLength( 1 );
 	} );
 
+	test( 'activation waits for the previous status snapshot and preserves the selected form', () => {
+		const other = $( '.hcaptcha-integrations-other-plugin' );
+		other.find( '.hcaptcha-integrations-logo' ).attr( 'data-installed', 'true' );
+		$( '.hcaptcha-integrations-acfe-status img' ).trigger( $.Event( 'click', { ctrlKey: true } ) );
+		other.find( 'img' ).trigger( $.Event( 'click', { ctrlKey: true } ) );
+
+		expect( requests ).toHaveLength( 1 );
+		expect( requests[ 0 ].options.data.status ).toBe( 'acfe-status' );
+		requests[ 0 ].deferred.resolve( {
+			success: true,
+			data: { message: 'ok', stati: { other_plugin: false, acfe_status: true } },
+		} );
+		expect( requests ).toHaveLength( 2 );
+		expect( requests[ 1 ].options.data.status ).toBe( 'other-plugin' );
+
+		const field = $( '#acfe_status_1' ).prop( 'checked', false );
+		field.trigger( 'click' );
+		requests[ 1 ].deferred.resolve( {
+			success: true,
+			data: { message: 'ok', stati: { other_plugin: true, acfe_status: true } },
+		} );
+		expect( field.is( ':disabled' ) ).toBe( false );
+		expect( field.serialize() ).toContain( '=form' );
+	} );
+
+	test.each( [
+		[ 'network failure', 'reject', { statusText: 'Network error' } ],
+		[ 'server error', 'resolve', { success: false, data: 'Cannot activate' } ],
+		[ 'missing statuses', 'resolve', { success: true, data: {} } ],
+	] )( 'a %s releases the next confirmed activation', ( reason, method, response ) => {
+		const other = $( '.hcaptcha-integrations-other-plugin' );
+		other.find( '.hcaptcha-integrations-logo' ).attr( 'data-installed', 'true' );
+		other.find( 'img' ).trigger( $.Event( 'click', { ctrlKey: true } ) );
+		$( '.hcaptcha-integrations-acfe-status img' ).trigger( $.Event( 'click', { ctrlKey: true } ) );
+
+		expect( requests ).toHaveLength( 1 );
+		requests[ 0 ].deferred[ method ]( response );
+		expect( requests ).toHaveLength( 2 );
+		expect( other.hasClass( 'on' ) ).toBe( false );
+		expect( $( '#hcaptcha-message' ).hasClass( 'notice-error' ) ).toBe( true );
+		requests[ 1 ].deferred.resolve( {
+			success: true,
+			data: { message: 'ok', stati: { other_plugin: false, acfe_status: true } },
+		} );
+		expect( $( '#acfe_status_1' ).is( ':disabled' ) ).toBe( false );
+	} );
+
 	test( 'toggle response handles missing success and moves another active row', () => {
 		const image = $( '.hcaptcha-integrations-acfe-status img' );
 		$( '.form-table' ).eq( 1 ).find( 'tbody' ).append( $( '.hcaptcha-integrations-other-plugin' ) );
@@ -1387,6 +1541,20 @@ describe( 'integration plan failures and changing dependencies', () => {
 		} );
 		expect( $( '.hcaptcha-integrations-other-plugin' ).closest( '.form-table' )[ 0 ] )
 			.toBe( $( '.form-table' )[ 0 ] );
+	} );
+
+	test( 'disables Deactivate all when every dependency is required elsewhere', () => {
+		$( '.hcaptcha-integrations-acfe-status fieldset' ).removeAttr( 'disabled' );
+		window.kaggDialog.confirm.mockImplementation( ( settings ) => {
+			$( `<div class="kagg-dialog">${ settings.content }</div>` ).appendTo( document.body );
+		} );
+
+		$( '.hcaptcha-integrations-acfe-status img' ).trigger( 'click' );
+		const plan = { items: [ { plugin: 'base/base.php', name: 'Base', disabled: true } ] };
+		requests[ 0 ].deferred.resolve( { success: true, data: { plan } } );
+
+		expect( $( '.hcaptcha-dependency-all input' ).prop( 'disabled' ) ).toBe( true );
+		expect( $( '.hcaptcha-dependency-item:enabled' ) ).toHaveLength( 0 );
 	} );
 
 	test( 'dependency plan tolerates missing items and item names', () => {

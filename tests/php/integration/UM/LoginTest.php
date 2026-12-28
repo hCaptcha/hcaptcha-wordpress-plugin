@@ -129,7 +129,7 @@ class LoginTest extends HCaptchaPluginWPTestCase {
 			has_action( 'um_hcaptcha_form_edit_field', [ $subject, 'display_captcha' ] )
 		);
 		self::assertSame(
-			10,
+			1,
 			has_action( 'um_submit_form_errors_hook_login', [ $subject, 'verify' ] )
 		);
 		self::assertSame(
@@ -137,7 +137,36 @@ class LoginTest extends HCaptchaPluginWPTestCase {
 			has_action( 'login_errors', [ $subject, 'mute_login_hcaptcha_notice' ] )
 		);
 		self::assertSame( 10, has_action( 'wp_login', [ $subject, 'login' ] ) );
-		self::assertSame( 10, has_action( 'wp_login_failed', [ $subject, 'login_failed' ] ) );
+		self::assertSame( PHP_INT_MIN, has_action( 'wp_login_failed', [ $subject, 'login_failed' ] ) );
+	}
+
+	/** A failed challenge must stop the native password check for this dispatch only. */
+	public function test_challenge_precedes_password_check(): void {
+		$this->get_subject();
+		add_filter( 'hcap_login_limit_exceeded', '__return_true' );
+		$action = 'um_submit_form_errors_hook_login';
+		$checks = 0;
+		add_filter(
+			'check_password',
+			static function ( $valid ) use ( &$checks ) {
+				++$checks;
+
+				return $valid;
+			}
+		);
+		$user = self::factory()->user->create_and_get();
+		do_action(
+			$action,
+			[
+				'username'      => $user->user_login,
+				'user_password' => 'test-password',
+			]
+		);
+
+		self::assertSame( 0, $checks );
+		self::assertTrue( UM()->form()->has_error( 'hcaptcha' ) );
+		self::assertFalse( UM()->form()->has_error( 'user_password' ) );
+		self::assertSame( 10, has_action( $action, $action ) );
 	}
 
 	/**
@@ -154,7 +183,7 @@ class LoginTest extends HCaptchaPluginWPTestCase {
 		$exceeded = $this->set_method_accessibility( $subject, 'is_login_limit_exceeded' );
 
 		self::assertFalse( $exceeded->invoke( $subject ) );
-		self::assertSame( 10, has_action( 'wp_login_failed', [ $subject, 'login_failed' ] ) );
+		self::assertSame( PHP_INT_MIN, has_action( 'wp_login_failed', [ $subject, 'login_failed' ] ) );
 
 		$subject->login_failed( 'sec022-invalid-user' );
 

@@ -82,6 +82,9 @@ class SupportModalTest extends HCaptchaWPTestCase {
 		self::assertStringContainsString( 'var HCaptchaSupportModalObject = ', $script->extra['data'] );
 		self::assertStringContainsString( '"systemInfo"', $script->extra['data'] );
 		self::assertStringContainsString( '### Begin System Info ###', $script->extra['data'] );
+		self::assertStringContainsString( '"pasteReport":"Press Ctrl+V (Cmd+V on Mac) to paste the full report here."', $script->extra['data'] );
+		self::assertStringContainsString( '"openGithub":"Open GitHub"', $script->extra['data'] );
+		self::assertStringContainsString( '"openWordPress":"Open WordPress.org"', $script->extra['data'] );
 	}
 
 	/**
@@ -159,33 +162,33 @@ class SupportModalTest extends HCaptchaWPTestCase {
 		self::assertStringContainsString( 'No information is sent automatically.', $output );
 		self::assertStringContainsString( 'id="hcaptcha-support-include-system-info" checked', $output );
 		self::assertStringContainsString( 'Add system information to the report', $output );
+		self::assertStringContainsString( 'id="hcaptcha-support-paste-info"', $output );
+		self::assertStringContainsString( 'press Ctrl+V (Cmd+V on Mac) to paste it into the description.', $output );
+		self::assertStringContainsString( 'data-hcaptcha-support-continue="github" aria-describedby="hcaptcha-support-paste-info">', $output );
+		self::assertStringContainsString( 'data-hcaptcha-support-continue="wordpress" aria-describedby="hcaptcha-support-paste-info">', $output );
+		self::assertDoesNotMatchRegularExpression( '/<button[^>]*\bdisabled\b[^>]*>\s*Continue on WordPress\.org/', $output );
 		self::assertStringContainsString( 'Continue on GitHub', $output );
 		self::assertStringContainsString( 'Continue on WordPress.org', $output );
 		self::assertStringContainsString( 'class="hcaptcha-support-action-help"', $output );
 		self::assertStringContainsString( 'aria-expanded="false"', $output );
-		self::assertStringContainsString( 'data-hcaptcha-support-continue="wordpress" aria-describedby="hcaptcha-support-wordpress-description hcaptcha-support-wordpress-copy-description" disabled', $output );
 		self::assertStringContainsString( 'Best for general setup questions and public community support.', $output );
-		self::assertStringContainsString( 'First copy the report', $output );
-		self::assertStringContainsString( 'Copy report', $output );
-		self::assertStringContainsString( 'data-hcaptcha-support-action="copy"', $output );
+		self::assertStringContainsString( 'Enter a topic title and paste the report into the description.', $output );
+		self::assertSame( 2, substr_count( $output, 'data-hcaptcha-support-action="' ) );
+		self::assertStringNotContainsString( 'data-hcaptcha-support-copy', $output );
+		self::assertStringContainsString( 'id="hcaptcha-support-status" class="hcaptcha-support-status" role="status" aria-live="polite"', $output );
 		self::assertStringNotContainsString( 'secret_key', $output );
 
-		$copy_pos         = strpos( $output, 'data-hcaptcha-support-copy' );
-		$status_pos       = strpos( $output, 'id="hcaptcha-support-status"' );
 		$area_pos         = strpos( $output, 'id="hcaptcha-support-area"' );
 		$actual_pos       = strpos( $output, 'id="hcaptcha-support-actual"' );
 		$alternatives_pos = strpos( $output, 'id="hcaptcha-support-alternatives"' );
 		$tried_pos        = strpos( $output, 'id="hcaptcha-support-tried"' );
 		$details_pos      = strpos( $output, 'id="hcaptcha-support-details"' );
 
-		self::assertNotFalse( $copy_pos );
-		self::assertNotFalse( $status_pos );
 		self::assertNotFalse( $area_pos );
 		self::assertNotFalse( $actual_pos );
 		self::assertNotFalse( $alternatives_pos );
 		self::assertNotFalse( $tried_pos );
 		self::assertNotFalse( $details_pos );
-		self::assertLessThan( $status_pos, $copy_pos );
 		self::assertLessThan( $actual_pos, $area_pos );
 		self::assertLessThan( $details_pos, $actual_pos );
 		self::assertLessThan( $details_pos, $alternatives_pos );

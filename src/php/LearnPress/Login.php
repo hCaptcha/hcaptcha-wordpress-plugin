@@ -8,7 +8,9 @@
 namespace HCaptcha\LearnPress;
 
 use HCaptcha\Abstracts\LoginBase;
+use HCaptcha\Helpers\API;
 use WP_Error;
+use WP_REST_Request;
 use WP_User;
 
 /**
@@ -26,6 +28,44 @@ class Login extends LoginBase {
 
 		add_action( 'login_form', [ $this, 'add_captcha' ] );
 		add_filter( 'wp_authenticate_user', [ $this, 'verify' ], 10, 2 );
+		add_filter( 'rest_request_before_callbacks', [ $this, 'verify_token_request' ], 10, 3 );
+	}
+
+	/**
+	 * Check the login challenge before LearnPress authenticates JWT credentials.
+	 *
+	 * @param mixed           $response Earlier REST response.
+	 * @param array           $handler  Matched route handler.
+	 * @param WP_REST_Request $request  REST request.
+	 *
+	 * @return mixed
+	 */
+	public function verify_token_request( $response, array $handler, WP_REST_Request $request ) {
+		$id = $this->get_expected_id();
+
+		if (
+			null !== $response ||
+			'POST' !== $request->get_method() ||
+			! preg_match( '@^/(?:learnpress/v1|lp/v2/auth)/token$@i', $request->get_route() ) ||
+			! $this->is_login_limit_exceeded() ||
+			/** This filter is documented in src/php/Helpers/HCaptcha.php. */
+			! apply_filters( 'hcap_protect_form', true, $id['source'], $id['form_id'] )
+		) {
+			return $response;
+		}
+
+		// Isolate the proof from any enclosing form or REST batch.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Restored immediately after verification.
+		$original = $_POST;
+		$_POST    = wp_slash( $request->get_params() );
+
+		try {
+			$error = API::verify( $this->get_login_entry() );
+		} finally {
+			$_POST = $original;
+		}
+
+		return null === $error ? $response : new WP_Error( 'invalid_hcaptcha', $error, [ 'status' => 400 ] );
 	}
 
 	/**

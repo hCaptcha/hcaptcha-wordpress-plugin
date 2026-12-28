@@ -4,6 +4,7 @@
  * @param HCaptchaNotificationsObject.ajaxUrl
  * @param HCaptchaNotificationsObject.dismissNotificationAction
  * @param HCaptchaNotificationsObject.dismissNotificationNonce
+ * @param HCaptchaNotificationsObject.dismissNotificationError
  * @param HCaptchaNotificationsObject.resetNotificationAction
  * @param HCaptchaNotificationsObject.resetNotificationNonce
  */
@@ -108,19 +109,19 @@ const notifications = ( $ ) => {
 			$( navPageSelector ).text( index + 1 );
 			$( navPagesSelector ).text( $notifications.length );
 			$( navSpanSelector ).show();
-			$( navSelectors ).removeClass( 'disabled' );
+			$( navSelectors ).removeClass( 'disabled' ).prop( 'disabled', false );
 		} else {
 			$( navSpanSelector ).hide();
-			$( navSelectors ).addClass( 'disabled' );
+			$( navSelectors ).addClass( 'disabled' ).prop( 'disabled', true );
 			return;
 		}
 
 		if ( index === 0 ) {
-			$( navPrevSelector ).addClass( 'disabled' );
+			$( navPrevSelector ).addClass( 'disabled' ).prop( 'disabled', true );
 		}
 
 		if ( index === $notifications.length - 1 ) {
-			$( navNextSelector ).addClass( 'disabled' );
+			$( navNextSelector ).addClass( 'disabled' ).prop( 'disabled', true );
 		}
 	};
 
@@ -136,39 +137,71 @@ const notifications = ( $ ) => {
 		$( $notifications[ index ] ).find( buttonsSelector ).clone().removeClass( 'hidden' ).prependTo( footerSelector );
 	};
 
-	$( optionsSelector ).on( 'click', dismissSelector, function( event ) {
-		const $notification = $( event.target ).closest( notificationSelector );
+	// Intercept the click before WordPress removes the notice unconditionally.
+	document.querySelector( optionsSelector )?.addEventListener( 'click', function( event ) {
+		const button = event.target.closest( dismissSelector );
+		if ( ! button ) {
+			return;
+		}
 
+		event.preventDefault();
+		event.stopPropagation();
+
+		if ( button.disabled ) {
+			return;
+		}
+
+		const $notification = $( button ).closest( notificationSelector );
 		const data = {
 			action: HCaptchaNotificationsObject.dismissNotificationAction,
 			nonce: HCaptchaNotificationsObject.dismissNotificationNonce,
 			id: $notification.data( 'id' ),
 		};
 
-		let next = $( notificationSelector ).index( $notification ) + 1;
-		next = next < $( notificationSelector ).length ? next : 0;
-		const $next = $( notificationSelector ).eq( next );
+		button.disabled = true;
+		$notification.find( '.hcaptcha-dismiss-error' ).remove();
 
-		$notification.remove();
-		$next.show();
-		$( resetRowSelector ).removeClass( 'hidden' );
-
-		setNavStatus();
-		setButtons();
-		normalizeNotificationHeight();
-
-		if ( $( notificationSelector ).length === 0 ) {
-			$( notificationsSelector ).remove();
-		}
+		const showError = ( message ) => {
+			button.disabled = false;
+			$( '<p>', { class: 'hcaptcha-dismiss-error', role: 'alert' } )
+				.text( message || HCaptchaNotificationsObject.dismissNotificationError )
+				.appendTo( $notification );
+			normalizeNotificationHeight();
+		};
 
 		// noinspection JSVoidFunctionReturnValueUsed,JSCheckFunctionSignatures
 		$.post( {
 			url: HCaptchaNotificationsObject.ajaxUrl,
 			data,
-		} );
+		} ).done( ( response ) => {
+			if ( ! response?.success ) {
+				showError( typeof response?.data === 'string' ? response.data : '' );
+				return;
+			}
 
-		return false;
-	} );
+			const index = $( notificationSelector ).index( $notification );
+			if ( index < 0 ) {
+				return;
+			}
+
+			// Navigation may have changed while the request was in progress.
+			const visible = getVisibleNotificationIndex() === index;
+			$notification.remove();
+			$( resetRowSelector ).removeClass( 'hidden' );
+			const $remaining = $( notificationSelector );
+			if ( ! $remaining.length ) {
+				$( notificationsSelector ).remove();
+				return;
+			}
+			if ( visible ) {
+				$remaining.eq( index % $remaining.length ).show();
+			}
+
+			setNavStatus();
+			setButtons();
+			normalizeNotificationHeight();
+		} ).fail( () => showError() );
+	}, true );
 
 	function handleNavClick( event ) {
 		let direction = 1;
@@ -222,6 +255,7 @@ const notifications = ( $ ) => {
 				$( response.data ).insertBefore( sectionKeysSelector );
 			}
 
+			setNavStatus();
 			setButtons();
 			normalizeNotificationHeight();
 			$( document ).trigger( 'wp-updates-notice-added' );

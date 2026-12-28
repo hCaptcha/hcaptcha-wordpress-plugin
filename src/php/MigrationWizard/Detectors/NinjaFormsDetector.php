@@ -76,7 +76,7 @@ class NinjaFormsDetector extends AbstractDetector {
 						'recaptcha',
 						'ninja_form',
 						DetectionResult::CONFIDENCE_HIGH,
-						'Ninja Forms has reCAPTCHA keys configured. Forms may use reCAPTCHA.'
+						__( 'Ninja Forms has reCAPTCHA keys configured. Forms may use reCAPTCHA.', 'hcaptcha-for-forms-and-more' )
 					),
 				];
 			}

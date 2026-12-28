@@ -8,6 +8,7 @@
 namespace HCaptcha\Admin;
 
 use HCaptcha\Helpers\HCaptcha;
+use HCaptcha\Helpers\Request;
 
 /**
  * Class NativeSettings.
@@ -28,20 +29,32 @@ class NativeSettings {
 	/**
 	 * Enqueue notices only for enabled integrations with native hCaptcha settings.
 	 *
+	 * @param string|mixed $hook_suffix Current admin screen hook.
+	 *
 	 * @return void
 	 */
-	public function enqueue_scripts(): void {
+	public function enqueue_scripts( $hook_suffix ): void {
+		// The parent menu prefix can be translated, but the settings page slug is stable.
+		$page = explode( '_page_', (string) $hook_suffix, 2 )[1] ?? '';
+
+		if ( ! in_array( $page, [ 'cr-reviews-settings', 'awsm-jobs-settings', 'password-protected', 'passster-settings' ], true ) ) {
+			return;
+		}
+
 		$settings = hcaptcha()->settings();
 
 		if ( ! $settings ) {
 			return;
 		}
 
+		$tab          = Request::filter_input( INPUT_GET, 'tab' );
 		$integrations = [
-			'customerReviews'   => $settings->is( 'customer_reviews_status', 'review' ),
-			'jobOpenings'       => $settings->is( 'wp_job_openings_status', 'form' ),
-			'passwordProtected' => $settings->is( 'password_protected_status', 'protect' ),
-			'passster'          => $settings->is( 'passster_status', 'protect' ),
+			'customerReviews'    => 'cr-reviews-settings' === $page && 'forms' === $tab && $settings->is( 'customer_reviews_status', 'review' ),
+			'customerReviewsQna' => 'cr-reviews-settings' === $page && 'qna' === $tab && $settings->is( 'customer_reviews_status', 'q&a' ),
+			'jobOpenings'        => 'awsm-jobs-settings' === $page && 'form' === $tab && $settings->is( 'wp_job_openings_status', 'form' ),
+			'passwordProtected'  => 'password-protected' === $page && 'security' === $tab &&
+				in_array( Request::filter_input( INPUT_GET, 'sub-tab' ), [ '', 'all-captchas' ], true ) && $settings->is( 'password_protected_status', 'protect' ),
+			'passster'           => 'passster-settings' === $page && $settings->is( 'passster_status', 'protect' ),
 		];
 
 		if ( ! in_array( true, $integrations, true ) ) {

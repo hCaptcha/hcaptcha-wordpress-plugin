@@ -14,6 +14,7 @@ beforeEach( () => {
 afterEach( () => {
 	delete global.wp;
 	delete global.hcaptcha;
+	delete window.hCaptchaGetWidgetId;
 	delete window.gform;
 	document.body.innerHTML = '';
 } );
@@ -43,6 +44,150 @@ describe( 'hCaptcha Gravity Forms frontend', () => {
 
 		$( document ).trigger( 'gform_post_render', [ 2 ] );
 		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test.each( [ 'normal', 'compact', 'invisible', 'force' ] )( 'saves a draft from the first page with a %s widget', async ( mode ) => {
+		document.body.innerHTML = `
+			<form id="gform_5">
+				<h-captcha class="h-captcha" data-size="${ mode === 'force' ? 'normal' : mode }" data-force="${ mode === 'force' }"></h-captcha>
+				<div class="gform_page"><button type="button" class="gform_save_link">Save</button></div>
+				<div class="gform_page" style="display:none">
+					<button type="submit" class="gform_previous_button">Previous</button>
+					<button type="submit" id="gform_submit_button_5">Submit</button>
+				</div>
+			</form>`;
+		const widget = document.querySelector( 'h-captcha' );
+		const save = document.querySelector( '.gform_save_link' );
+		const handler = jest.fn();
+		save.addEventListener( 'click', handler );
+		widget.scrollIntoView = jest.fn();
+		const app = new HCaptcha();
+		jest.spyOn( app, 'render' ).mockImplementation( () => {
+			widget.innerHTML = '<textarea name="h-captcha-response"></textarea>';
+			return 'draft';
+		} );
+		app.bindEvents();
+		expect( save.matches( app.submitButtonSelector ) ).toBe( true );
+		window.hCaptchaGetWidgetId = ( element ) => app.getWidgetId( element );
+		window.hcaptcha = { execute: jest.fn().mockResolvedValue( {} ) };
+		save.click();
+		expect( handler ).not.toHaveBeenCalled();
+		widget.querySelector( 'textarea' ).value = 'solved';
+		if ( mode === 'invisible' || mode === 'force' ) {
+			expect( window.hcaptcha.execute ).toHaveBeenCalledWith( 'draft', { async: true } );
+			await Promise.resolve();
+		} else {
+			expect( widget.scrollIntoView ).toHaveBeenCalled();
+			expect( window.hcaptcha.execute ).not.toHaveBeenCalled();
+			save.click();
+		}
+		expect( handler ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	/**
+	 * Render a two-page form with a file on its first page.
+	 *
+	 * @param {string} mode Widget size or 'force'.
+	 * @param {string} name Name of the file input.
+	 * @return {Object} Elements of the form.
+	 */
+	const renderFileForm = ( mode, name = 'input_1' ) => {
+		document.body.innerHTML = `
+			<form id="gform_6">
+				<h-captcha class="h-captcha" data-size="${ mode === 'force' ? 'normal' : mode }" data-force="${ mode === 'force' }"></h-captcha>
+				<div class="gform_page">
+					<input type="file" ${ name ? `name="${ name }"` : '' }>
+					<button type="button" class="gform_next_button">Next</button>
+				</div>
+				<div class="gform_page" style="display:none">
+					<button type="submit" class="gform_previous_button">Previous</button>
+					<button type="submit" id="gform_submit_button_6">Submit</button>
+				</div>
+			</form>`;
+		const widget = document.querySelector( 'h-captcha' );
+		const input = document.querySelector( '[type="file"]' );
+		const next = document.querySelector( '.gform_next_button' );
+		const handler = jest.fn();
+		next.addEventListener( 'click', handler );
+		widget.scrollIntoView = jest.fn();
+		const app = new HCaptcha();
+		jest.spyOn( app, 'render' ).mockImplementation( () => {
+			widget.innerHTML = '<textarea name="h-captcha-response"></textarea>';
+			return 'page';
+		} );
+		app.bindEvents();
+		window.hCaptchaGetWidgetId = ( element ) => app.getWidgetId( element );
+		window.hcaptcha = { execute: jest.fn().mockResolvedValue( {} ) };
+		const select = ( ...files ) => {
+			Object.defineProperty( input, 'files', { configurable: true, value: files } );
+			input.dispatchEvent( new Event( 'change', { bubbles: true } ) );
+		};
+
+		return { app, widget, next, handler, select };
+	};
+
+	test.each( [ 'normal', 'compact', 'invisible', 'force' ] )( 'sends a new file with the next page after a %s challenge', async ( mode ) => {
+		const { app, widget, next, handler, select } = renderFileForm( mode );
+
+		expect( app.getFoundFormById( document.forms[ 0 ].dataset.hCaptchaId ).submitButtonElement.id ).toBe( 'gform_submit_button_6' );
+		select( new File( [ 'text' ], 'test.txt' ) );
+		// Deferred API loading and timing checks hold this button too.
+		expect( next.matches( app.submitButtonSelector ) ).toBe( true );
+
+		next.click();
+		expect( handler ).not.toHaveBeenCalled();
+		widget.querySelector( 'textarea' ).value = 'solved';
+
+		if ( mode === 'invisible' || mode === 'force' ) {
+			expect( window.hcaptcha.execute ).toHaveBeenCalledWith( 'page', { async: true } );
+			await Promise.resolve();
+		} else {
+			expect( widget.scrollIntoView ).toHaveBeenCalled();
+			expect( window.hcaptcha.execute ).not.toHaveBeenCalled();
+			next.click();
+		}
+
+		expect( handler ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	test( 'changes a page without a new file at once', () => {
+		const { app, next, handler, select } = renderFileForm( 'invisible' );
+
+		next.click();
+		expect( handler ).toHaveBeenCalledTimes( 1 );
+
+		select( new File( [ 'text' ], 'test.txt' ) );
+		select();
+		expect( next.matches( app.submitButtonSelector ) ).toBe( false );
+		next.click();
+		expect( handler ).toHaveBeenCalledTimes( 2 );
+		expect( window.hcaptcha.execute ).not.toHaveBeenCalled();
+	} );
+
+	test( 'does not count files of the multi-file uploader', () => {
+		const { next, handler, select } = renderFileForm( 'invisible', '' );
+
+		select( new File( [ 'text' ], 'test.txt' ) );
+		next.click();
+
+		expect( handler ).toHaveBeenCalledTimes( 1 );
+		expect( window.hcaptcha.execute ).not.toHaveBeenCalled();
+	} );
+
+	test( 'renews the widget that stays on the page after the file is sent', () => {
+		const { widget, select } = renderFileForm( 'invisible' );
+
+		$( document ).trigger( 'gform_post_render', [ 6, 1 ] );
+		expect( window.hCaptchaBindEvents ).not.toHaveBeenCalled();
+
+		select( new File( [ 'text' ], 'test.txt' ) );
+		// Gravity Forms clears the input without an event.
+		Object.defineProperty( document.querySelector( '[type="file"]' ), 'files', { configurable: true, value: [] } );
+		$( document ).trigger( 'gform_post_render', [ 6, 2 ] );
+		$( document ).trigger( 'gform_post_render', [ 6, 1 ] );
+
+		expect( window.hCaptchaBindEvents ).toHaveBeenCalledTimes( 1 );
+		expect( window.hCaptchaBindEvents ).toHaveBeenCalledWith( widget );
 	} );
 
 	test.each( [

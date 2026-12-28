@@ -76,7 +76,13 @@ class CreateGroupTest extends HCaptchaPluginWPTestCase {
 	public function tearDown(): void {
 		global $bp;
 
-		unset( $bp->signup, $bp->current_component, $bp->current_action, $bp->action_variables );
+		unset(
+			$bp->signup,
+			$bp->current_component,
+			$bp->current_action,
+			$bp->action_variables,
+			$GLOBALS['wp_rest_application_password_uuid']
+		);
 
 		parent::tearDown();
 	}
@@ -212,6 +218,65 @@ class CreateGroupTest extends HCaptchaPluginWPTestCase {
 		}
 
 		self::assertTrue( $result );
+	}
+
+	/**
+	 * An application password does not replace hCaptcha.
+	 *
+	 * @param string $capability   User capability.
+	 * @param bool   $is_protected Whether the form is protected.
+	 * @param bool   $expected     Whether the group is allowed.
+	 *
+	 * @dataProvider dp_test_rest_group_of_application
+	 */
+	public function test_rest_group_of_application( string $capability, bool $is_protected, bool $expected ): void {
+		$user_id = $this->factory()->user->create();
+
+		wp_set_current_user( $user_id );
+		wp_get_current_user()->add_cap( $capability );
+		$GLOBALS['wp_rest_application_password_uuid'] = wp_generate_uuid4();
+
+		add_filter(
+			'bp_loggedin_user_id',
+			static function () use ( $user_id ): int {
+				return $user_id;
+			}
+		);
+		add_filter(
+			'hcap_protect_form',
+			static function ( $value, $source, $form_id ) use ( $is_protected ) {
+				return [ 'buddypress/bp-loader.php' ] === $source && 'create_group' === $form_id ? $is_protected : $value;
+			},
+			10,
+			3
+		);
+
+		new CreateGroup();
+
+		$request = new WP_REST_Request( 'POST', '/buddypress/v1/groups' );
+		$request->set_body_params(
+			[
+				'name'       => 'Test group',
+				'creator_id' => $user_id,
+			]
+		);
+
+		$result = ( new BP_REST_Groups_Endpoint() )->create_item_permissions_check( $request );
+
+		self::assertSame( $expected ? true : 'hcaptcha_bp_rest_group', is_wp_error( $result ) ? $result->get_error_code() : $result );
+	}
+
+	/**
+	 * Data provider for test_rest_group_of_application().
+	 *
+	 * @return array
+	 */
+	public function dp_test_rest_group_of_application(): array {
+		return [
+			'member'                    => [ 'read', true, false ],
+			'moderator'                 => [ 'bp_moderate', true, true ],
+			'allowed by the site owner' => [ 'read', false, true ],
+		];
 	}
 
 	/**

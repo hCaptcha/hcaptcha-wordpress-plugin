@@ -256,7 +256,25 @@ class Form extends Base {
 		$form_id = Request::filter_input( INPUT_POST, '_kb_form_id' );
 		$form    = $this->get_form( $blocks, $form_id );
 
-		return $form['attrs']['fields'] ?? [];
+		if ( ! $form ) {
+			return [];
+		}
+
+		// Kadence's classic AJAX handler restores these fields only for a missing or invalid schema.
+		return is_array( $form['attrs']['fields'] ?? null ) ? $form['attrs']['fields'] : [
+			[
+				'type'  => 'text',
+				'label' => 'Name',
+			],
+			[
+				'type'  => 'email',
+				'label' => 'Email',
+			],
+			[
+				'type'  => 'textarea',
+				'label' => 'Message',
+			],
+		];
 	}
 
 	/**

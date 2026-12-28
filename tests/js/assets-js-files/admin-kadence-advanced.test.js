@@ -84,22 +84,24 @@ describe( 'admin-kadence-advanced.js', () => {
 		);
 	} );
 
-	test( 'panel observer updates inputs only for added nodes containing buttons', () => {
+	test( 'updates replaced controls and handles a provider change inside an open panel', () => {
 		boot();
 		const panel = makePanel( 'recaptcha' );
-		panel.insertAdjacentHTML( 'beforeend', '<div class="hcaptcha-notice">Old notice</div>' );
 		observers[ 0 ].callback( [ { addedNodes: [ panel ] } ] );
 
-		const fakeNode = {
-			hasOwnProperty: jest.fn( () => true ),
-			querySelector: jest.fn( () => document.createElement( 'button' ) ),
-			closest: jest.fn( () => panel ),
-		};
+		const select = panel.querySelector( 'select' );
+		select.value = 'hcaptcha';
+		const controls = document.createElement( 'div' );
+		controls.innerHTML = '<input><button>Check</button>';
+		panel.append( controls );
+		observers[ 1 ].callback( [ { addedNodes: [ document.createTextNode( '' ), controls ] } ] );
+		expect( panel.querySelectorAll( '.hcaptcha-notice' ) ).toHaveLength( 1 );
+		expect( controls.querySelector( 'input' ).disabled ).toBe( true );
 
-		observers[ 1 ].callback( [ { addedNodes: [ document.createElement( 'span' ), fakeNode ] } ] );
-
+		select.value = 'recaptcha';
+		select.dispatchEvent( new Event( 'change', { bubbles: true } ) );
 		expect( panel.querySelector( '.hcaptcha-notice' ) ).toBeNull();
-		expect( panel.querySelector( 'input' ).disabled ).toBe( false );
+		expect( controls.querySelector( 'input' ).disabled ).toBe( false );
 	} );
 
 	test( 'returns when panel has no select or no hCaptcha option', () => {

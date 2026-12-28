@@ -12,6 +12,7 @@ namespace HCaptcha\Brizy;
 
 use Brizy_Editor_Project;
 use HCaptcha\Helpers\API;
+use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Helpers\Utils;
 use WP_Post;
@@ -20,6 +21,13 @@ use WP_Post;
  * Class Base.
  */
 abstract class Base {
+
+	/**
+	 * Whether a Brizy submit container received a widget on this page.
+	 *
+	 * @var bool
+	 */
+	private bool $form_shown = false;
 
 	/**
 	 * Base constructor.
@@ -57,41 +65,126 @@ abstract class Base {
 			return $content;
 		}
 
+		$content = (string) $content;
+		if ( hcaptcha()->settings()->is_on( 'disposable_email' ) && false !== strpos( $content, 'data-brz-form-id' ) ) {
+			// Brizy stores integrations on the form object, but field types only in the rendered markup.
+			$content = preg_replace_callback( '~<form\s+([^>]+)>(.*?)</form>~is', [ $this, 'sign_email_fields' ], $content ) ?? $content;
+		}
+
 		$args = [
 			'action' => static::ACTION,
 			'name'   => static::NAME,
 			'id'     => $this->get_expected_id(),
 		];
 
-		$search  = '<div class="brz-forms2 brz-forms2__item brz-forms2__item-button"';
-		$replace =
-			'<div class="brz-forms2 brz-forms2__item">' .
-			HCaptcha::form( $args ) .
-			'</div>' .
-			$search;
+		return preg_replace_callback(
+			'~<div\s+([^>]*brz-forms2__item-button[^>]*)>~i',
+			function ( array $matches ) use ( $args ): string {
+				$attributes = wp_kses_hair( $matches[1], wp_allowed_protocols() );
+				$classes    = preg_split( '/\s+/', $attributes['class']['value'] ?? '' );
 
-		return str_replace( $search, $replace, (string) $content );
+				if ( ! in_array( 'brz-forms2__item-button', $classes, true ) ) {
+					return $matches[0];
+				}
+
+				$widget           = HCaptcha::form( $args );
+				$this->form_shown = $this->form_shown || '' !== $widget;
+
+				return '<div class="brz-forms2 brz-forms2__item">' . $widget . '</div>' . $matches[0];
+			},
+			$content
+		) ?? $content;
+	}
+
+	/**
+	 * Bind native email field names to this Brizy form, including forms without email fields.
+	 *
+	 * @param array $matches Form markup and attributes.
+	 *
+	 * @return string
+	 */
+	private function sign_email_fields( array $matches ): string {
+		$attributes = wp_kses_hair( $matches[1], wp_allowed_protocols() );
+		$form_id    = $attributes['data-brz-form-id']['value'] ?? '';
+
+		if ( '' === $form_id ) {
+			return $matches[0];
+		}
+
+		$names = [];
+		preg_match_all( '~<input\s+([^>]+)>~i', $matches[2], $inputs );
+		foreach ( $inputs[1] as $input ) {
+			$field = wp_kses_hair( $input, wp_allowed_protocols() );
+			$name  = $field['name']['value'] ?? '';
+			if ( '' !== $name && ( 'email' === strtolower( $field['type']['value'] ?? '' ) || 'email' === strtolower( $field['data-brz-type']['value'] ?? '' ) ) ) {
+				$names[] = wp_specialchars_decode( $name, ENT_QUOTES );
+			}
+		}
+
+		$payload = bin2hex( wp_json_encode( $names ) );
+		$hash    = hash_hmac( 'sha256', 'brizy|' . $form_id . '|' . $payload, wp_salt() );
+
+		return '<form data-hcap-brizy-fields="' . esc_attr( $hash . '.' . $payload ) . '" ' . $matches[1] . '>' . $matches[2] . '</form>';
+	}
+
+	/**
+	 * Reject missing or mismatched field definitions when the email policy is enabled.
+	 *
+	 * @param mixed $form Brizy form loaded by the native handler.
+	 *
+	 * @return array|null
+	 */
+	private function email_fields( $form ): ?array {
+		if ( ! hcaptcha()->settings()->is_on( 'disposable_email' ) ) {
+			return [];
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The field list is authenticated below.
+		$value = isset( $_POST['hcap_brizy_fields'] ) ? sanitize_text_field( wp_unslash( $_POST['hcap_brizy_fields'] ) ) : '';
+		if ( ! is_object( $form ) || ! is_callable( [ $form, 'getId' ] ) || false === strpos( $value, '.' ) ) {
+			return null;
+		}
+
+		[ $hash, $payload ] = explode( '.', $value, 2 );
+		$expected           = hash_hmac( 'sha256', 'brizy|' . $form->getId() . '|' . $payload, wp_salt() );
+
+		return hash_equals( $expected, $hash ) ? Utils::json_decode_arr( hex2bin( $payload ) ) : null;
+	}
+
+	/**
+	 * Read the same submission as Brizy without altering encoded addresses.
+	 *
+	 * @return array
+	 */
+	private function submitted_fields(): array {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Individual fields are selected below.
+		$data = wp_unslash( $_REQUEST['data'] ?? $_POST['data'] ?? '' );
+
+		return is_string( $data ) ? Utils::json_decode_arr( $data ) : [];
 	}
 
 	/**
 	 * Verify captcha.
 	 *
-	 * @param mixed $form Validate fields.
+	 * @param mixed $form Brizy form.
 	 *
-	 * @noinspection PhpUnusedParameterInspection
+	 * @return mixed
 	 */
 	public function verify( $form ) {
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing
-		$data = isset( $_POST['data'] ) ? sanitize_text_field( wp_unslash( $_POST['data'] ) ) : '';
+		$post_data    = [];
+		$email_fields = $this->email_fields( $form );
+		$emails       = [];
 
-		$data_arr  = Utils::json_decode_arr( $data );
-		$post_data = [];
-
-		foreach ( $data_arr as $item ) {
+		foreach ( $this->submitted_fields() as $item ) {
 			if ( ! isset( $item['name'], $item['value'] ) || ! is_string( $item['name'] ) ) {
 				continue;
 			}
 
+			if ( is_string( $item['value'] ) && in_array( $item['name'], $email_fields ?? [], true ) ) {
+				$emails[] = sanitize_text_field( $item['value'] );
+			}
+
+			$item['value'] = map_deep( $item['value'], 'sanitize_text_field' );
 			if ( 'g-recaptcha-response' === $item['name'] ) {
 				$post_data['h-captcha-response'] = $post_data['h-captcha-response'] ?? $item['value'];
 
@@ -101,7 +194,9 @@ abstract class Base {
 			$post_data[ $item['name'] ] = $item['value'];
 		}
 
-		$error_message = API::verify_post_data( static::NAME, static::ACTION, $post_data, $this->get_expected_id() );
+		$error_message = null === $email_fields
+			? hcap_get_error_messages()['bad-signature']
+			: API::verify_post_data( static::NAME, static::ACTION, $post_data, $this->get_expected_id(), EntryData::with_emails( [], $emails ) );
 
 		if ( null !== $error_message ) {
 			wp_send_json_error(
@@ -147,7 +242,7 @@ abstract class Base {
 	 * @return void
 	 */
 	public function enqueue_scripts(): void {
-		if ( ! hcaptcha()->form_shown ) {
+		if ( ! $this->form_shown || ! hcaptcha()->form_shown ) {
 			return;
 		}
 
@@ -156,7 +251,7 @@ abstract class Base {
 		wp_enqueue_script(
 			static::HANDLE,
 			HCAPTCHA_URL . "/assets/js/hcaptcha-brizy$min.js",
-			[ 'jquery' ],
+			[ 'jquery', 'wp-hooks' ],
 			HCAPTCHA_VERSION,
 			true
 		);

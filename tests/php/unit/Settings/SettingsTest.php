@@ -49,6 +49,7 @@ class SettingsTest extends HCaptchaTestCase {
 		$subject = Mockery::mock( $class_name )->makePartial();
 		$subject->shouldAllowMockingProtectedMethods();
 		$subject->shouldReceive( 'init' )->once();
+		WP_Mock::expectActionAdded( 'switch_blog', [ $subject, 'refresh_settings' ], 1, 0 );
 
 		$constructor = ( new ReflectionClass( $class_name ) )->getConstructor();
 
@@ -277,6 +278,19 @@ class SettingsTest extends HCaptchaTestCase {
 		$subject->shouldReceive( 'get' )->with( 'config_params' )->andReturn( $config_params );
 
 		self::assertSame( $expected, $subject->get_config_params() );
+	}
+
+	/**
+	 * Widget config keeps empty objects and numeric property names on a JSON round trip.
+	 */
+	public function test_widget_config_params(): void {
+		$json    = '{"component":{},"other":{"0":"a","1":"b"},"items":[]}';
+		$subject = Mockery::mock( Settings::class )->makePartial();
+		$subject->shouldReceive( 'get' )->with( 'config_params' )->andReturn( $json, 'invalid', 'true' );
+
+		self::assertSame( $json, json_encode( $subject->get_widget_config_params() ) );
+		self::assertSame( [], $subject->get_widget_config_params() );
+		self::assertSame( [], $subject->get_widget_config_params() );
 	}
 
 	/**
@@ -509,6 +523,27 @@ class SettingsTest extends HCaptchaTestCase {
 		$general_value = '';
 		$empty_value   = '';
 		self::assertSame( $empty_value, $subject->get( $general_key, $empty_value ) );
+	}
+
+	/**
+	 * Every tab may have cached the previous value.
+	 *
+	 * @throws ReflectionException ReflectionException.
+	 */
+	public function test_clear_shared_setting(): void {
+		$general      = Mockery::mock( General::class )->makePartial();
+		$integrations = Mockery::mock( Integrations::class )->makePartial();
+		$subject      = Mockery::mock( Settings::class )->makePartial();
+
+		foreach ( [ $general, $integrations ] as $tab ) {
+			$this->set_protected_property( $tab, 'settings', [ 'language' => 'de' ] );
+		}
+
+		$this->set_protected_property( $subject, 'tabs', [ $general, $integrations ] );
+		$general->shouldReceive( 'update_option' )->with( 'language', '' )->once();
+
+		self::assertTrue( $subject->update( 'language', '' ) );
+		self::assertSame( '', $subject->get( 'language' ) );
 	}
 
 	/**

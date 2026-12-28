@@ -35,6 +35,13 @@ class HCaptchaWPTestCase extends WPTestCase {
 	private ?string $saved_pagenow = null;
 
 	/**
+	 * Number of siteverify requests made after accept_response_once().
+	 *
+	 * @var int
+	 */
+	protected int $siteverify = 0;
+
+	/**
 	 * Setup test
 	 */
 	public function setUp(): void {
@@ -202,10 +209,8 @@ HTML;
 		$source  = (array) ( $id['source'] ?? [] );
 		$form_id = $id['form_id'] ?? 0;
 
-		// This method allows/disallows honeypot and fst.
-		hcaptcha()->allow_honeypot_and_fst( true, $source, $form_id );
-
-		$honeypot = $honeypot ?? hcaptcha()->settings()->is_on( 'honeypot' );
+		$supported = hcaptcha()->allow_honeypot_and_fst( true, $source, $form_id );
+		$honeypot  = $honeypot ?? ( $supported && hcaptcha()->settings()->is_on( 'honeypot' ) );
 
 		return $honeypot ? $hp_field : '';
 	}
@@ -222,6 +227,15 @@ HTML;
 			'<input type="text" name="user_login">[hcaptcha auto="true"]</form>';
 
 		do_action( 'hcap_auto_verify_register', do_shortcode( $form ) );
+	}
+
+	/**
+	 * Open a page whose address looks like references to a matched pattern.
+	 *
+	 * The nonce field of the widget has the page address, which must not change when the widget is inserted into a form.
+	 */
+	protected function open_page_with_references(): void {
+		$_SERVER['REQUEST_URI'] = '/some-page/$0/$1/';
 	}
 
 	/**
@@ -401,6 +415,38 @@ HTML;
 		$_POST['h-captcha-response'] = $hcaptcha_response;
 
 		$this->prepare_verify_request( $hcaptcha_response, $result );
+	}
+
+	/**
+	 * Accept the prepared response and the token of the submit time only once, as in real life.
+	 *
+	 * @return void
+	 */
+	protected function accept_response_once(): void {
+		add_filter(
+			'pre_http_request',
+			function ( $response, array $args, string $url ) {
+				if ( 'https://api.hcaptcha.com/siteverify' !== $url || 1 === ++$this->siteverify ) {
+					return $response;
+				}
+
+				$response['body'] = '{"success":false,"error-codes":["already-seen-response"]}';
+
+				return $response;
+			},
+			11,
+			3
+		);
+
+		remove_filter( 'hcap_verify_fst_token', '__return_true' );
+		add_filter(
+			'hcap_verify_fst_token',
+			static function ( $check ) {
+				static $count = 0;
+
+				return 0 === $count++ ? true : $check;
+			}
+		);
 	}
 
 	/**

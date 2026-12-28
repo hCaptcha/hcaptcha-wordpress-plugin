@@ -46,7 +46,7 @@ abstract class Base {
 	 * @noinspection RegExpUnnecessaryNonCapturingGroup
 	 */
 	public function add_captcha( $output, string $tag, $attr, array $m ) {
-		if ( 'forum' !== $tag ) {
+		if ( ! in_array( $tag, [ 'forum', 'Forum' ], true ) ) {
 			return $output;
 		}
 

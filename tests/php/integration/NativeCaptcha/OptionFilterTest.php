@@ -71,9 +71,19 @@ class OptionFilterTest extends HCaptchaWPTestCase {
 
 	/** Load real verifier callbacks for the surfaces under test. */
 	private function load_verifiers(): void {
-		$load = $this->set_method_accessibility( hcaptcha(), 'load' );
+		$load    = $this->set_method_accessibility( hcaptcha(), 'load' );
+		$classes = [
+			\HCaptcha\WC\Checkout::class,
+			\HCaptcha\WC\OrderPay::class,
+			\HCaptcha\DownloadManager\Login::class,
+			\HCaptcha\DownloadManager\Register::class,
+			\HCaptcha\EasyDigitalDownloads\Checkout::class,
+			\HCaptcha\EasyDigitalDownloads\Login::class,
+			\HCaptcha\EasyDigitalDownloads\LostPassword::class,
+			\HCaptcha\EasyDigitalDownloads\Register::class,
+		];
 
-		foreach ( [ \HCaptcha\WC\Checkout::class, \HCaptcha\WC\OrderPay::class, \HCaptcha\DownloadManager\Login::class, \HCaptcha\DownloadManager\Register::class ] as $class ) {
+		foreach ( $classes as $class ) {
 			$load->invoke( hcaptcha(), $class );
 		}
 	}
@@ -272,6 +282,289 @@ class OptionFilterTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * WooCommerce and wpForo verify only their own forms, but native plugins recognize these forms on wp-login.php as well.
+	 *
+	 * @param string $status  Status option of the integration.
+	 * @param string $form    Form name in the status options.
+	 * @param string $option  Native option.
+	 * @param mixed  $value   Stored value of the native option.
+	 * @param mixed  $masked  Masked value of the native option.
+	 *
+	 * @dataProvider dp_test_own_account_form_switches_on_wp_login_page
+	 */
+	public function test_own_account_form_switches_on_wp_login_page( string $status, string $form, string $option, $value, $masked ): void {
+		update_option( $option, $value );
+		hcaptcha()->settings()->set( $status, [ $form ] );
+		hcaptcha()->settings()->set( 'wp_status', [] );
+		hcaptcha()->settings()->set( 'login_limit', '0' );
+		new OptionFilter();
+
+		$GLOBALS['pagenow'] = 'index.php'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+
+		self::assertSame( $masked, $this->read_native_option( $option ) );
+
+		$this->on_wp_login_page();
+
+		self::assertSame( $value, $this->read_native_option( $option ) );
+
+		// Protection of another WordPress form does not count.
+		hcaptcha()->settings()->set( 'wp_status', array_values( array_diff( [ 'login', 'register', 'lost_pass' ], [ $form ] ) ) );
+
+		self::assertSame( $value, $this->read_native_option( $option ) );
+
+		hcaptcha()->settings()->set( 'wp_status', [ $form ] );
+
+		self::assertSame( $masked, $this->read_native_option( $option ) );
+	}
+
+	/**
+	 * Read an option as its plugin does.
+	 *
+	 * @param string $option Option name.
+	 *
+	 * @return mixed
+	 */
+	private function read_native_option( string $option ) {
+		$value = get_option( $option );
+
+		return 'wpforo_recaptcha' === $option ? apply_filters( 'wpforo_get_option', $value, $option, [], true ) : $value;
+	}
+
+	/**
+	 * Data provider for test_own_account_form_switches_on_wp_login_page().
+	 *
+	 * @return array
+	 */
+	public function dp_test_own_account_form_switches_on_wp_login_page(): array {
+		return [
+			'Turnstile, WooCommerce login'         => [ 'woocommerce_status', 'login', 'cfturnstile_woo_login', '1', '0' ],
+			'Turnstile, WooCommerce lost password' => [ 'woocommerce_status', 'lost_pass', 'cfturnstile_woo_reset', '1', '0' ],
+			'4WP, WooCommerce login'               => [
+				'woocommerce_status',
+				'login',
+				'c4wp_admin_options',
+				[ 'enabled_forms' => [ 'comment', 'wc_login' ] ],
+				[ 'enabled_forms' => [ 'comment' ] ],
+			],
+			'4WP, WooCommerce lost password'       => [
+				'woocommerce_status',
+				'lost_pass',
+				'c4wp_admin_options',
+				[ 'enabled_forms' => [ 'comment', 'wc_lost_password' ] ],
+				[ 'enabled_forms' => [ 'comment' ] ],
+			],
+			'wpForo login'                         => [
+				'wpforo_status',
+				'login',
+				'wpforo_recaptcha',
+				[ 'wpf_login_form' => true ],
+				[ 'wpf_login_form' => false ],
+			],
+			'wpForo registration'                  => [
+				'wpforo_status',
+				'register',
+				'wpforo_recaptcha',
+				[ 'wpf_reg_form' => true ],
+				[ 'wpf_reg_form' => false ],
+			],
+			'wpForo lost password'                 => [
+				'wpforo_status',
+				'lost_pass',
+				'wpforo_recaptcha',
+				[ 'wpf_lostpass_form' => true ],
+				[ 'wpf_lostpass_form' => false ],
+			],
+		];
+	}
+
+	/**
+	 * The Avada login form is sent to wp-login.php and is verified there without the WordPress forms.
+	 */
+	public function test_avada_switch_does_not_need_wordpress_forms(): void {
+		update_option( 'fusion_options', [ 'recaptcha_login_form' => 1 ] );
+		hcaptcha()->settings()->set( 'avada_status', [ 'login', 'lost_pass', 'register' ] );
+		hcaptcha()->settings()->set( 'wp_status', [] );
+		hcaptcha()->settings()->set( 'login_limit', '0' );
+		$this->on_wp_login_page();
+		new OptionFilter();
+
+		self::assertSame( 0, get_option( 'fusion_options' )['recaptcha_login_form'] );
+	}
+
+	/**
+	 * EDD switches stay on when the EDD integration is not loaded, for example with EDD Pro.
+	 */
+	public function test_edd_switches_need_loaded_integration(): void {
+		$settings   = [
+			'captcha_provider'     => 'turnstile',
+			'recaptcha_checkout'   => 'always',
+			'recaptcha_site_key'   => 'some site key',
+			'recaptcha_secret_key' => 'some secret key',
+			'turnstile_site_key'   => 'some site key',
+			'turnstile_secret_key' => 'some secret key',
+			'currency'             => 'USD',
+		];
+		$turnstiles = [ 'cfturnstile_edd_checkout', 'cfturnstile_edd_login', 'cfturnstile_edd_register' ];
+
+		update_option( 'edd_settings', $settings );
+
+		foreach ( $turnstiles as $turnstile ) {
+			update_option( $turnstile, '1' );
+		}
+
+		hcaptcha()->settings()->set( 'easy_digital_downloads_status', [ 'checkout', 'login', 'lost_pass', 'register' ] );
+		hcaptcha()->settings()->set( 'login_limit', '0' );
+		new OptionFilter();
+
+		self::assertSame( $settings, get_option( 'edd_settings' ) );
+
+		foreach ( $turnstiles as $turnstile ) {
+			self::assertSame( '1', get_option( $turnstile ), $turnstile );
+		}
+
+		$this->load_verifiers();
+
+		self::assertSame(
+			array_merge( array_fill_keys( array_keys( $settings ), '' ), [ 'currency' => 'USD' ] ),
+			get_option( 'edd_settings' )
+		);
+
+		foreach ( $turnstiles as $turnstile ) {
+			self::assertSame( '0', get_option( $turnstile ), $turnstile );
+		}
+	}
+
+	/**
+	 * The comment switch stays on for REST routes where hCaptcha does not verify comments.
+	 *
+	 * @param string $uri      Requested address.
+	 * @param array  $get      GET variables.
+	 * @param array  $post     POST variables.
+	 * @param int    $expected Expected value of the switch.
+	 *
+	 * @dataProvider dp_test_comment_switch_in_rest
+	 */
+	public function test_comment_switch_in_rest( string $uri, array $get, array $post, int $expected ): void {
+		$request_uri = $_SERVER['REQUEST_URI'] ?? ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		$script_name = $_SERVER['SCRIPT_NAME'] ?? ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+
+		$this->set_permalink_structure( '/%postname%/' );
+		update_option( 'gglcptch_options', [ 'comments_form' => 1 ] );
+		hcaptcha()->settings()->set( 'wp_status', [ 'comment' ] );
+		new OptionFilter();
+
+		$_SERVER['REQUEST_URI'] = $uri;
+		$_SERVER['SCRIPT_NAME'] = '/index.php';
+		$_GET                   = $get;
+		$_POST                  = $post;
+
+		try {
+			self::assertSame( $expected, get_option( 'gglcptch_options' )['comments_form'] );
+		} finally {
+			$_SERVER['REQUEST_URI'] = $request_uri;
+			$_SERVER['SCRIPT_NAME'] = $script_name;
+			$_GET                   = [];
+		}
+	}
+
+	/**
+	 * Data provider for test_comment_switch_in_rest().
+	 *
+	 * @return array
+	 */
+	public function dp_test_comment_switch_in_rest(): array {
+		$core   = [ 'rest_route' => '/wp/v2/comments' ];
+		$custom = [ 'rest_route' => '/some-theme/v1/comments' ];
+
+		return [
+			'page'                          => [ '/some-post/', [], [], 0 ],
+			'comments route'                => [ '/wp-json/wp/v2/comments', [], [], 0 ],
+			'comments route with a slash'   => [ '/wp-json/wp/v2/comments/', [], [], 0 ],
+			'comments route in GET'         => [ '/?rest_route=/wp/v2/comments', $core, [], 0 ],
+			'custom route'                  => [ '/wp-json/some-theme/v1/comments', [], [], 1 ],
+			'custom route with core ending' => [ '/wp-json/some-theme/wp/v2/comments', [], [], 1 ],
+			'custom route in GET'           => [ '/?rest_route=/some-theme/v1/comments', $custom, [], 1 ],
+			'custom route in POST'          => [ '/', [], $custom, 1 ],
+			'custom route in GET and path'  => [ '/wp-json/wp/v2/comments?rest_route=/some-theme/v1/comments', $custom, [], 1 ],
+			'several routes in GET'         => [ '/wp-json/wp/v2/comments', [ 'rest_route' => [ '/wp/v2/comments' ] ], [], 1 ],
+		];
+	}
+
+	/**
+	 * A theme can send the comment form with its own script. Without the native CAPTCHA, hCaptcha verifies the comment.
+	 */
+	public function test_comment_sent_in_ajax_is_verified(): void {
+		$post_id = $this->factory()->post->create();
+		$data    = [
+			'comment_post_ID'      => $post_id,
+			'comment_author'       => 'Some author',
+			'comment_author_email' => 'author@example.com',
+			'comment_author_url'   => '',
+			'comment_content'      => 'Some comment',
+			'comment_type'         => 'comment',
+			'comment_parent'       => 0,
+			'user_id'              => 0,
+		];
+
+		update_option( 'gglcptch_options', [ 'comments_form' => 1 ] );
+		$this->prepare_verify_post( 'hcaptcha_comment_nonce', 'hcaptcha_comment' );
+		hcaptcha()->settings()->set( 'wp_status', [ 'comment' ] );
+		$this->set_method_accessibility( hcaptcha(), 'load' )->invoke( hcaptcha(), \HCaptcha\WP\Comment::class );
+		new OptionFilter();
+
+		// Get the hidden fields that the script sends with the form.
+		$form = apply_filters( 'comment_form_submit_field', '<input name="comment_post_ID" value="' . $post_id . '">', [] );
+
+		preg_match_all( '/name="(hcaptcha-(?:widget-id|signature-[^"]+))"\s+value="([^"]+)"/', $form, $matches, PREG_SET_ORDER );
+
+		$fields = array_column( $matches, 2, 1 );
+
+		self::assertCount( 2, $fields );
+
+		$fields['h-captcha-response'] = 'some response';
+
+		$send_form = static function () use ( $fields ) {
+			foreach ( $fields as $name => $value ) {
+				$_POST[ $name ] = $value;
+			}
+		};
+
+		set_current_screen( 'admin-ajax.php' );
+		add_filter( 'wp_doing_ajax', '__return_true' );
+
+		try {
+			// Without fields of the comment form, the native CAPTCHA verifies the comment.
+			self::assertSame( 1, get_option( 'gglcptch_options' )['comments_form'] );
+
+			$_POST['data'] = http_build_query( $fields );
+
+			self::assertSame( 1, get_option( 'gglcptch_options' )['comments_form'] );
+
+			unset( $_POST['data'] );
+
+			$send_form();
+
+			// The hCaptcha of another form is not accepted.
+			$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+				[
+					'source'  => [ 'WordPress' ],
+					'form_id' => 'login',
+				]
+			);
+
+			self::assertSame( 0, get_option( 'gglcptch_options' )['comments_form'] );
+			self::assertWPError( wp_new_comment( $data, true ) );
+
+			$send_form();
+
+			self::assertIsInt( wp_new_comment( $data, true ) );
+		} finally {
+			unset( $GLOBALS['current_screen'] );
+			remove_filter( 'wp_doing_ajax', '__return_true' );
+		}
+	}
+
+	/**
 	 * Download Manager checks its login and registration reCAPTCHA on every WordPress form.
 	 */
 	public function test_download_manager_switches_need_wordpress_forms(): void {
@@ -441,6 +734,65 @@ class OptionFilterTest extends HCaptchaWPTestCase {
 		} finally {
 			unset( $GLOBALS['current_screen'] );
 		}
+	}
+
+	/**
+	 * Customer Reviews stores the CAPTCHA type of its questions form in a separate option.
+	 *
+	 * @param string $type Native CAPTCHA type.
+	 *
+	 * @dataProvider dp_test_question_captcha_type
+	 */
+	public function test_question_captcha_type( string $type ): void {
+		update_option( 'ivole_qna_captcha_type', $type );
+		update_option( 'ivole_qna_enable_captcha', 'yes' );
+		hcaptcha()->settings()->set( 'customer_reviews_status', [ 'review' ] );
+		new OptionFilter();
+
+		self::assertSame( $type, get_option( 'ivole_qna_captcha_type' ) );
+		self::assertSame( 'yes', get_option( 'ivole_qna_enable_captcha' ) );
+
+		hcaptcha()->settings()->set( 'customer_reviews_status', [ 'q&a' ] );
+
+		self::assertSame( '', get_option( 'ivole_qna_captcha_type' ) );
+		self::assertSame( 'no', get_option( 'ivole_qna_enable_captcha' ) );
+
+		// The native plugin saves back what it has read.
+		update_option( 'ivole_qna_captcha_type', get_option( 'ivole_qna_captcha_type' ) );
+		set_current_screen( 'admin-ajax.php' );
+
+		try {
+			self::assertSame( $type, get_option( 'ivole_qna_captcha_type' ) );
+
+			// A question is sent by AJAX with the signed widget.
+			add_filter( 'wp_doing_ajax', '__return_true' );
+			self::assertSame( $type, get_option( 'ivole_qna_captcha_type' ) );
+
+			$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+				[
+					'source'  => [ 'customer-reviews-woocommerce/ivole.php' ],
+					'form_id' => 'q&a',
+				]
+			);
+			self::assertSame( '', get_option( 'ivole_qna_captcha_type' ) );
+		} finally {
+			unset( $_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ], $GLOBALS['current_screen'] );
+			remove_filter( 'wp_doing_ajax', '__return_true' );
+		}
+	}
+
+	/**
+	 * Data provider for test_question_captcha_type().
+	 *
+	 * @return array
+	 */
+	public function dp_test_question_captcha_type(): array {
+		return [
+			'turnstile'  => [ 'turnstile' ],
+			'hcaptcha'   => [ 'hcaptcha' ],
+			'recaptcha2' => [ 'recaptcha2' ],
+			'recaptcha3' => [ 'recaptcha3' ],
+		];
 	}
 
 	/**

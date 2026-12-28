@@ -3,6 +3,27 @@
 import { helper } from './hcaptcha-helper.js';
 
 ( function( $ ) {
+	// Divi 4 calls its subscription handler directly on Enter, bypassing the button's click listeners.
+	document.addEventListener( 'keypress', ( event ) => {
+		if (
+			event.key !== 'Enter' || event.defaultPrevented || event.isComposing ||
+			! event.target.matches?.( '.et_pb_newsletter_form .et_pb_newsletter_field input.input' )
+		) {
+			return;
+		}
+
+		const form = event.target.form;
+		const button = form?.querySelector( 'a.et_pb_newsletter_button.et_pb_button' );
+
+		if ( ! button || ! form.querySelector( '.h-captcha[data-size="invisible"], .h-captcha[data-force="true"]' ) ) {
+			return;
+		}
+
+		event.preventDefault();
+		event.stopPropagation();
+		button.click();
+	}, true );
+
 	// noinspection JSCheckFunctionSignatures
 	$.ajaxPrefilter( function( options ) {
 		// eslint-disable-next-line @wordpress/no-global-active-element

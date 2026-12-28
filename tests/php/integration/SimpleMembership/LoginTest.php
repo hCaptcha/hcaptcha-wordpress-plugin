@@ -33,6 +33,20 @@ class LoginTest extends HCaptchaWPTestCase {
 		self::assertStringContainsString( '#swpm-login-form .h-captcha', ob_get_clean() );
 	}
 
+	/**
+	 * The widget is inserted before the submit button when the login limit is exceeded.
+	 */
+	public function test_add_hcaptcha(): void {
+		$this->open_page_with_references();
+
+		add_filter( 'hcap_login_limit_exceeded', '__return_true' );
+
+		$submit = '<div class="swpm-login-submit"></div>';
+		$output = $this->subject()->add_hcaptcha( $submit, 'swpm_login_form', [], [] );
+
+		self::assertStringContainsString( wp_referer_field( false ), $output );
+		self::assertStringEndsWith( "\n$submit", $output );
+	}
 
 	/**
 	 * Isolated failed-login address.
@@ -173,7 +187,7 @@ class LoginTest extends HCaptchaWPTestCase {
 	 */
 	public function test_native_success_resets_captured_attempts(): void {
 		$attempts = new LoginAttempts();
-		$attempts->increment( $this->ip, time(), 15 * MINUTE_IN_SECONDS );
+		$attempts->increment( $this->ip, time(), 15 * MINUTE_IN_SECONDS, 'swpm:sec024-member' );
 		$subject = $this->subject();
 		$this->set_protected_property(
 			$subject,

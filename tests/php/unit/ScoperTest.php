@@ -12,6 +12,7 @@
 
 namespace HCaptcha\Tests\Unit;
 
+use HCaptcha\Scoper\Scoper;
 use HCaptcha\Vendors\GeoIp2\Database\Reader;
 use HCaptcha\Vendors\MatthiasMullie\Minify\JS;
 use Symfony\Component\Finder\Finder;
@@ -43,7 +44,7 @@ class ScoperTest extends HCaptchaTestCase {
 			class_alias( Finder::class, \Isolated\Symfony\Component\Finder\Finder::class );
 		}
 
-		$config  = require dirname( __DIR__, 3 ) . '/.php-scoper/hcaptcha-wordpress-plugin-scoper.php';
+		$config  = require Scoper::CONFIG_FILE;
 		$patcher = $config['patchers'][0];
 		$path    = 'vendor/matthiasmullie/minify/src/JS.php';
 		$content = "<?php\ncall_user_func_array(array($literal, '__construct'), func_get_args());";

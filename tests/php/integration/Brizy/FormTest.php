@@ -44,7 +44,7 @@ class FormTest extends HCaptchaWPTestCase {
 	 * @return void
 	 */
 	public function tearDown(): void {
-		unset( $_POST['data'] );
+		unset( $_POST['data'], $_POST['hcap_brizy_fields'] );
 
 		parent::tearDown();
 	}
@@ -87,6 +87,12 @@ class FormTest extends HCaptchaWPTestCase {
 		self::assertSame(
 			'<div class="brz-forms2 brz-forms2__item">captcha</div>' . $content,
 			$subject->add_captcha( $content, $project, $post, 'body' )
+		);
+
+		$story = '<div class="brz-forms2__item-button brz-forms2 brz-forms2__item brz-forms2-story">Submit</div>';
+		self::assertSame(
+			'<div class="brz-forms2 brz-forms2__item">captcha</div>' . $story,
+			$subject->add_captcha( $story, $project, $post, 'body' )
 		);
 		self::assertSame(
 			[
@@ -207,6 +213,56 @@ class FormTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Only the rendered email controls can supply email policy values.
+	 */
+	public function test_email_fields_are_bound_to_the_rendered_form(): void {
+		hcaptcha()->settings()->set( 'disposable_email', 'on' );
+		$subject = new Form();
+		$form    = Mockery::mock();
+		$form->shouldReceive( 'getId' )->andReturn( 'contact' );
+
+		$markup = '<form class="brz-form" data-brz-form-id="contact">' .
+			'<input type="text" name="email"><input type="email" name="contact">' .
+			'<input data-brz-type="Email" name="other"></form>';
+		$html   = $subject->add_captcha( $markup, Mockery::mock( Brizy_Editor_Project::class ), null, 'body' );
+		self::assertSame( 1, preg_match( '/data-hcap-brizy-fields="([^"]+)"/', $html, $matches ) );
+		$_POST['hcap_brizy_fields'] = $matches[1];
+		$_POST['data']              = wp_json_encode(
+			[
+				[
+					'name'  => 'email',
+					'type'  => 'Email',
+					'value' => 'text@example.test',
+				],
+				[
+					'name'  => 'contact',
+					'type'  => 'Text',
+					'value' => ' first@disposable.example ',
+				],
+				[
+					'name'  => 'other',
+					'value' => 'second@example.test',
+				],
+			]
+		);
+		$emails                     = [];
+		FunctionMocker::replace(
+			'\\HCaptcha\\Helpers\\API::verify_post_data',
+			static function ( $name, $action, $submitted, $id, $entry ) use ( &$emails ) {
+				$emails = $entry['email_addresses'];
+			}
+		);
+		self::assertSame( $form, $subject->verify( $form ) );
+		self::assertSame( [ 'first@disposable.example', 'second@example.test' ], $emails );
+
+		$method                      = $this->set_method_accessibility( $subject, 'email_fields' );
+		$_POST['hcap_brizy_fields'] .= '00';
+		self::assertNull( $method->invoke( $subject, $form ) );
+		unset( $_POST['hcap_brizy_fields'] );
+		self::assertNull( $method->invoke( $subject, $form ) );
+	}
+
+	/**
 	 * Test that the legacy response field is normalized.
 	 */
 	public function test_verify_with_legacy_response_name(): void {
@@ -312,6 +368,23 @@ class FormTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * A widget from another integration must not load the Brizy adapter.
+	 */
+	public function test_text_without_form(): void {
+		$subject = new Form();
+		$project = Mockery::mock( Brizy_Editor_Project::class );
+		$text    = '<div class="brz-forms2__item-button-copy">Text</div>';
+
+		hcaptcha()->form_shown = false;
+		self::assertSame( $text, $subject->add_captcha( $text, $project, null, 'body' ) );
+		self::assertFalse( hcaptcha()->form_shown );
+
+		hcaptcha()->form_shown = true;
+		$subject->enqueue_scripts();
+		self::assertFalse( wp_script_is( Form::HANDLE ) );
+	}
+
+	/**
 	 * Test script loads when a form is shown.
 	 *
 	 * @param bool $form_shown Whether a form is shown.
@@ -319,14 +392,18 @@ class FormTest extends HCaptchaWPTestCase {
 	 * @dataProvider dp_test_enqueue_scripts
 	 */
 	public function test_enqueue_scripts( bool $form_shown, bool $expected ): void {
-		$subject               = new Form();
-		hcaptcha()->form_shown = $form_shown;
+		$subject = new Form();
+		if ( $form_shown ) {
+			$project = Mockery::mock( Brizy_Editor_Project::class );
+			$subject->add_captcha( '<div class="brz-forms2__item-button"></div>', $project, null, 'body' );
+		}
 
 		$subject->enqueue_scripts();
 
 		self::assertSame( $expected, wp_script_is( Form::HANDLE ) );
 
 		if ( $expected ) {
+			self::assertContains( 'wp-hooks', wp_scripts()->registered[ Form::HANDLE ]->deps );
 			self::assertSame(
 				HCAPTCHA_URL . '/assets/js/hcaptcha-brizy' . hcap_min_suffix() . '.js',
 				wp_scripts()->registered[ Form::HANDLE ]->src

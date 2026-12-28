@@ -13,6 +13,7 @@ use HCaptcha\Admin\OnboardingWizard;
 use HCaptcha\Helpers\Request;
 use HCaptcha\MigrationWizard\MigrationWizard;
 use HCaptcha\Settings\Advanced;
+use HCaptcha\Settings\AntiSpamPage;
 use HCaptcha\Settings\General;
 use HCaptcha\Settings\PluginSettingsBase;
 use HCaptcha\Settings\SettingsTransfer;
@@ -168,6 +169,7 @@ class NetworkSettingsAuthorizationTest extends WPAjaxTestCase {
 			[
 				'license' => $license,
 				'mode'    => 'live',
+				'theme'   => 'light',
 			]
 		);
 		hcaptcha()->settings()->init();
@@ -184,19 +186,27 @@ class NetworkSettingsAuthorizationTest extends WPAjaxTestCase {
 		$submitted = [
 			'api_host'   => 'unapproved.example',
 			'asset_host' => 'assets.unapproved.example',
+			'backend'    => 'backend.unapproved.example',
+			'delay'      => '500',
 			'theme'      => 'dark',
 		];
+		set_current_screen( 'options' );
 		update_option( $option, $advanced->sanitize_option_callback( $submitted ) );
+		unset( $GLOBALS['current_screen'] );
 
 		$saved = get_option( $option );
-		self::assertSame( 'dark', $saved['theme'] );
+		self::assertSame( '500', $saved['delay'] );
+		self::assertSame( 'light', $saved['theme'] );
 		self::assertSame( $host, $saved['api_host'] ?? '' );
 		self::assertArrayNotHasKey( 'asset_host', $saved );
+		self::assertNotSame( 'backend.unapproved.example', $saved['backend'] ?? '' );
 
 		wp_set_current_user( 0 );
 		hcaptcha()->settings()->init();
 		self::assertSame( 'https://' . ( $host ?: 'js.hcaptcha.com' ) . '/1/api.js', hcaptcha()->get_api_url() );
 		self::assertStringNotContainsString( 'unapproved.example', hcaptcha()->get_api_src() );
+		self::assertStringNotContainsString( 'unapproved.example', hcaptcha()->get_verify_url() );
+		self::assertStringNotContainsString( 'unapproved.example', hcaptcha()->get_check_site_config_url() );
 	}
 
 	/**
@@ -208,6 +218,56 @@ class NetworkSettingsAuthorizationTest extends WPAjaxTestCase {
 		return [
 			'disabled fields'     => [ 'free', '' ],
 			'previously approved' => [ 'enterprise', 'captcha.customer.example' ],
+		];
+	}
+
+	/**
+	 * A site administrator manages the keys of the site when the network has no common settings.
+	 *
+	 * @param string $classname Class name of the tab.
+	 * @param array  $submitted Submitted settings.
+	 *
+	 * @dataProvider dp_test_site_administrator_can_save_keys
+	 */
+	public function test_site_administrator_can_save_keys( string $classname, array $submitted ): void {
+		$option = PluginSettingsBase::OPTION_NAME;
+
+		$this->create_main_site_administrator();
+		self::assertFalse( current_user_can( 'unfiltered_html' ) );
+		self::assertFalse( $this->general->is_network_wide() );
+		update_option( $option, [ 'theme' => 'light' ] );
+
+		$tab = hcaptcha()->settings()->get_tab( $classname );
+
+		add_filter( 'pre_update_option_' . $option, [ $tab, 'pre_update_option_filter' ], 10, 2 );
+		update_option( $option, $tab->sanitize_option_callback( $submitted ) );
+
+		$saved = get_option( $option );
+
+		self::assertEquals( $submitted, array_intersect_key( $saved, $submitted ) );
+		self::assertSame( 'light', $saved['theme'] );
+	}
+
+	/**
+	 * Data provider for test_site_administrator_can_save_keys().
+	 *
+	 * @return array
+	 */
+	public function dp_test_site_administrator_can_save_keys(): array {
+		return [
+			'General'   => [
+				General::class,
+				[
+					'site_key'   => 'some-site-key',
+					'secret_key' => 'some-secret-key',
+					'mode'       => 'live',
+					'theme'      => 'light',
+				],
+			],
+			'Anti-Spam' => [
+				AntiSpamPage::class,
+				[ 'maxmind_key' => 'some-maxmind-key' ],
+			],
 		];
 	}
 
@@ -233,6 +293,42 @@ class NetworkSettingsAuthorizationTest extends WPAjaxTestCase {
 		self::assertSame( 'dark', $saved['theme'] );
 		self::assertArrayNotHasKey( 'api_host', $saved );
 		self::assertSame( 'https://js.hcaptcha.com/1/api.js', hcaptcha()->get_api_url() );
+	}
+
+	/**
+	 * A network that has no license yet gets the hosts with the imported settings.
+	 */
+	public function test_network_administrator_can_import_enterprise_hosts(): void {
+		$this->create_network_administrator();
+		$this->activate_network_settings();
+		self::assertSame( 'free', hcaptcha()->settings()->get_license() );
+
+		$payload = [
+			'meta'     => [
+				'plugin'         => hcaptcha()->settings()->get_plugin_name(),
+				'schema_version' => SettingsTransfer::SCHEMA_VERSION,
+			],
+			'settings' => [
+				'api_host' => 'js.enterprise.example',
+				'theme'    => 'dark',
+			],
+		];
+
+		// The import asks hCaptcha for the license level.
+		add_filter(
+			'pre_http_request',
+			static function () {
+				return [ 'body' => '{"features":[]}' ];
+			}
+		);
+
+		self::assertNull( ( new SettingsTransfer() )->apply_import_payload( $payload, true ) );
+
+		$saved = get_site_option( PluginSettingsBase::OPTION_NAME );
+
+		self::assertSame( 'dark', $saved['theme'] );
+		self::assertSame( 'js.enterprise.example', $saved['api_host'] ?? '' );
+		self::assertSame( self::NETWORK_SITE_KEY, $saved['site_key'] );
 	}
 
 	/**
@@ -658,6 +754,62 @@ class NetworkSettingsAuthorizationTest extends WPAjaxTestCase {
 			'anonymous'          => [ false ],
 			'site administrator' => [ true ],
 		];
+	}
+
+	/**
+	 * Neither an interrupted destination write nor a failed switch can change active settings.
+	 */
+	public function test_failed_network_activation(): void {
+		$this->create_network_administrator();
+		$this->activate_network_settings();
+		$option = PluginSettingsBase::OPTION_NAME;
+		$flag   = $option . SettingsBase::NETWORK_WIDE;
+		update_site_option( $flag, [] );
+		$previous = get_site_option( $option );
+		$local    = [ 'theme' => 'dark' ];
+		$block    = static function ( $incoming, $old ) {
+			return $old;
+		};
+
+		foreach ( [ $option, $flag ] as $failed ) {
+			$hook = 'pre_update_site_option_' . $failed;
+			add_filter( $hook, $block, 99, 2 );
+			try {
+				$input = $local + [ SettingsBase::NETWORK_WIDE => [ 'on' ] ];
+				self::assertSame( $local, $this->general->pre_update_option_filter( $input, $local ) );
+				self::assertSame( [], get_site_option( $flag ) );
+				self::assertSame( $previous, get_site_option( $option ) );
+			} finally {
+				remove_filter( $hook, $block, 99 );
+			}
+		}
+	}
+
+	/**
+	 * A mode change copies all settings from the same source, including other tabs.
+	 */
+	public function test_switch_preserves_all_tabs(): void {
+		$this->create_network_administrator();
+		$this->activate_network_settings();
+		$option = PluginSettingsBase::OPTION_NAME;
+		update_site_option( $option . SettingsBase::NETWORK_WIDE, [] );
+		$local = [
+			'theme'          => 'dark',
+			'language'       => 'fr',
+			'wpforms_status' => [ 'auto' ],
+			'delay'          => '200',
+		];
+
+		$advanced = hcaptcha()->settings()->get_tab( Advanced::class );
+		$advanced->pre_update_option_filter( [ SettingsBase::NETWORK_WIDE => [ 'on' ] ], $local );
+		$network = get_site_option( $option );
+		foreach ( $local as $key => $expected ) {
+			self::assertSame( $expected, $network[ $key ] );
+		}
+
+		$advanced->pre_update_option_filter( [ SettingsBase::NETWORK_WIDE => [] ], [ 'theme' => 'light' ] );
+		self::assertSame( 'dark', get_option( $option )['theme'] );
+		self::assertSame( 'fr', get_option( $option )['language'] );
 	}
 
 	/**

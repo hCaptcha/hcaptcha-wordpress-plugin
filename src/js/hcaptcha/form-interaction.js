@@ -1,4 +1,5 @@
-import { getFormSelector, getSubmitButtonSelector } from './form-selector';
+import { getFormOwner, getFormSelector, getSubmitButtonSelector } from './form-selector';
+import { needsHydration } from './interactivity';
 
 /**
  * Time to hold a submission while the hCaptcha API loads.
@@ -25,6 +26,8 @@ class FormInteraction {
 		this.pending = new Map();
 		this.timeout = null;
 		this.listeners = [];
+		this.frameDocuments = new Map();
+		this.frameObserver = null;
 
 		this.handleTimeout = this.handleTimeout.bind( this );
 		this.handleScriptError = this.handleScriptError.bind( this );
@@ -89,6 +92,7 @@ class FormInteraction {
 		this.addListener( targetDocument, 'pointerup', this.handleActivation, { ...options, passive: true } );
 		this.addListener( targetDocument, 'click', this.handleActivation, options );
 		this.addListener( targetDocument, 'submit', this.handleSubmit, options );
+		this.addListener( targetDocument, 'reset', ( event ) => this.pending.delete( event.target ), options );
 	}
 
 	/**
@@ -108,8 +112,43 @@ class FormInteraction {
 	 * @param {HTMLIFrameElement} frame Iframe element.
 	 */
 	listenInFrame( frame ) {
-		if ( frame.contentDocument && frame.closest( getFormSelector( true ) ) ) {
-			this.listenForInteraction( frame.contentDocument );
+		this.pruneFrames();
+		if ( ! frame.contentDocument || this.frameDocuments.has( frame ) || ! frame.closest( getFormSelector( true ) ) ) {
+			return;
+		}
+
+		this.frameDocuments.set( frame, frame.contentDocument );
+		this.listenForInteraction( frame.contentDocument );
+
+		if ( ! this.frameObserver ) {
+			this.frameObserver = new MutationObserver( () => this.pruneFrames() );
+			this.frameObserver.observe( document, { childList: true, subtree: true } );
+		}
+	}
+
+	/**
+	 * Release editor documents removed from the page or replaced by navigation.
+	 */
+	pruneFrames() {
+		this.frameDocuments.forEach( ( doc, frame ) => {
+			if ( frame.isConnected && frame.contentDocument === doc ) {
+				return;
+			}
+
+			this.frameDocuments.delete( frame );
+			this.listeners = this.listeners.filter( ( [ target, type, handler, options ] ) => {
+				if ( target !== doc ) {
+					return true;
+				}
+
+				target.removeEventListener( type, handler, options );
+				return false;
+			} );
+		} );
+
+		if ( ! this.frameDocuments.size ) {
+			this.frameObserver?.disconnect();
+			this.frameObserver = null;
 		}
 	}
 
@@ -125,6 +164,9 @@ class FormInteraction {
 
 		this.listening = false;
 		this.loading = false;
+		this.frameObserver?.disconnect();
+		this.frameObserver = null;
+		this.frameDocuments.clear();
 		this.listeners.forEach( ( [ target, type, handler, options ] ) => target.removeEventListener( type, handler, options ) );
 		this.listeners = [];
 		this.pending.clear();
@@ -184,8 +226,18 @@ class FormInteraction {
 		}
 
 		if ( button ) {
+			if (
+				button.form === form && button.type === 'submit' &&
+				! wp.hooks.applyFilters( 'hcaptcha.ajaxSubmitButton', false, button ) &&
+				! form.noValidate && ! button.formNoValidate && ! form.reportValidity()
+			) {
+				event.preventDefault();
+				this.load();
+				return;
+			}
+
 			this.defer( event, form, () => {
-				if ( button.isConnected ) {
+				if ( button.isConnected && getFormOwner( button, getFormSelector( true ) ) === form ) {
 					button.click();
 				}
 			} );
@@ -213,11 +265,28 @@ class FormInteraction {
 		const submitter = event.submitter;
 		this.defer( event, form, () => {
 			if ( submitter ) {
-				if ( submitter.form === form ) {
+				if ( submitter.form !== form || submitter.matches( ':disabled' ) || ! [ 'submit', 'image' ].includes( submitter.type ) ) {
+					return;
+				}
+
+				// Replaying a submit as a click can reopen the theme's confirmation dialog.
+				if ( typeof form.requestSubmit === 'function' ) {
+					form.requestSubmit( submitter );
+				} else {
 					submitter.click();
 				}
-			} else {
+			} else if ( typeof form.requestSubmit === 'function' ) {
 				form.requestSubmit();
+			} else {
+				const fallback = form.ownerDocument.createElement( 'button' );
+				fallback.type = 'submit';
+				fallback.hidden = true;
+				form.append( fallback );
+				try {
+					fallback.click();
+				} finally {
+					fallback.remove();
+				}
 			}
 		} );
 		this.load();
@@ -238,23 +307,38 @@ class FormInteraction {
 		event.preventDefault();
 		event.stopImmediatePropagation();
 
-		if ( ! this.pending.has( form ) ) {
-			this.pending.set( form, resume );
+		const previous = this.pending.get( form );
+		if ( ! previous || previous.button?.isConnected === false ) {
+			const button = event.submitter ?? event.target.closest?.( getSubmitButtonSelector() );
+			this.pending.set( form, { button, resume } );
 		}
 	}
 
-	/** Replay the first activation once the SDK and widget handlers are ready, or the SDK failed to load. */
-	handleReady() {
+	/**
+	 * Replay the first activation when the widget is bound or the SDK failed to load.
+	 *
+	 * @param {Event} [event] Widget load event, omitted on SDK failure.
+	 */
+	handleReady( event ) {
 		if ( ! this.listening ) {
 			return;
 		}
 
 		const pending = Array.from( this.pending );
+
+		// A different form may have finished binding first.
+		const waiting = ( [ form ] ) => form.isConnected &&
+			needsHydration( form.querySelector( '.h-captcha:not(.hcaptcha-widget-id)' ) );
+
+		if ( event && pending.some( waiting ) ) {
+			return;
+		}
+
 		this.destroy();
 
-		// Other widgets may have pending bind callbacks for the same SDK load.
-		queueMicrotask( () => {
-			pending.forEach( ( [ form, resume ] ) => {
+		// Wait for pending widget bindings. Separate microtasks keep one failed replay from blocking other forms.
+		pending.forEach( ( [ form, { resume } ] ) => {
+			queueMicrotask( () => {
 				if ( form.isConnected ) {
 					resume();
 				}
@@ -343,7 +427,7 @@ class FormInteraction {
 		}
 
 		const formSelector = getFormSelector( true );
-		const form = target.closest( formSelector ) ?? target.closest( 'button[form], input[form]' )?.form;
+		const form = getFormOwner( target, formSelector );
 
 		// The API is shared by every widget, including markup rendered before opt-in or via AJAX.
 		const widgets = form?.querySelectorAll( '.h-captcha:not(.hcaptcha-widget-id)' ) ?? [];

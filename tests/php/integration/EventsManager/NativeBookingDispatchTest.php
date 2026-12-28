@@ -12,7 +12,9 @@
 
 namespace HCaptcha\Tests\Integration\EventsManager;
 
+use ArrayObject;
 use EM_Booking;
+use EM_Booking_Intents;
 use EM_Event;
 use EM_Notices;
 use EM_Person;
@@ -272,6 +274,176 @@ class NativeBookingDispatchTest extends HCaptchaPluginWPTestCase {
 		self::assertSame( 0, $result['user_insert_calls'] );
 		self::assertSame( 0, $result['booking_save_calls'] );
 		$this->assert_no_guest_records();
+	}
+
+	/**
+	 * A visitor passes hCaptcha once for a hold, its changes, and the booking made from it.
+	 *
+	 * @return void
+	 */
+	public function test_hold_and_booking_share_one_response(): void {
+		$message   = 'Please complete the hCaptcha to hold these spaces while you book.';
+		$responses = $this->prepare_hold_request();
+
+		// The visitor selects a ticket first.
+		unset( $_POST['h-captcha-response'] );
+		$hold = $this->select_spaces( 1 );
+
+		self::assertSame( [ [], [ $message ], 'required', [] ], array_values( $hold ) );
+		self::assertCount( 0, $responses );
+
+		// A wrong response.
+		$_POST['h-captcha-response'] = 'wrong response';
+		$hold                        = $this->select_spaces( 1 );
+
+		self::assertSame( [ [], [ $message ], 'refused', [] ], array_values( $hold ) );
+
+		// The visitor passes hCaptcha.
+		$_POST['h-captcha-response'] = 'some response';
+		$hold                        = $this->select_spaces( 1 );
+
+		self::assertSame( [ [], [], 'verified', [ '1' ] ], array_values( $hold ) );
+		self::assertSame( [ 'wrong response', 'some response' ], $responses->getArrayCopy() );
+
+		// The visitor changes the number of tickets with the same response in the form, or without it.
+		self::assertSame( [ [], [], '', [ '3' ] ], array_values( $this->select_spaces( 3 ) ) );
+
+		unset( $_POST['h-captcha-response'] );
+
+		self::assertSame( [ [], [], '', [ '2' ] ], array_values( $this->select_spaces( 2 ) ) );
+
+		// The visitor books the held spaces with the same response.
+		$_POST['h-captcha-response'] = 'some response';
+		hcaptcha()->has_result       = false;
+		$result                      = $this->dispatch_booking();
+
+		self::assertTrue( $result['native_validated'] );
+		self::assertTrue( $result['validated'] );
+		self::assertSame( [], $result['booking']->get_errors() );
+		self::assertSame( 1, $result['user_insert_calls'] );
+		self::assertSame( [ 'wrong response', 'some response' ], $responses->getArrayCopy() );
+
+		// It cannot be used once more.
+		hcaptcha()->has_result = false;
+		$result                = $this->dispatch_booking();
+
+		self::assertTrue( $result['native_validated'] );
+		self::assertFalse( $result['validated'] );
+		self::assertSame( [ hcap_get_error_message( [ 'already-seen-response' ] ) ], $result['booking']->get_errors() );
+		self::assertSame( 0, $result['user_insert_calls'] );
+	}
+
+	/**
+	 * A response is used for one hold only, and an ended hold cannot be prolonged.
+	 *
+	 * @return void
+	 */
+	public function test_ended_hold_needs_another_response(): void {
+		$message = 'Please complete the hCaptcha to hold these spaces while you book.';
+
+		$this->prepare_hold_request();
+
+		self::assertSame( [ [], [], 'verified', [ '1' ] ], array_values( $this->select_spaces( 1 ) ) );
+
+		$hold = EM_Booking_Intents::from_request();
+
+		EM_Booking_Intents::set_expires( $hold, gmdate( 'Y-m-d H:i:s', time() - 1 ) );
+
+		self::assertSame( [ [], [ $message ], 'refused', [] ], array_values( $this->select_spaces( 1 ) ) );
+
+		unset( $_POST['h-captcha-response'] );
+
+		self::assertSame( [ [], [ $message ], 'required', [] ], array_values( $this->select_spaces( 1 ) ) );
+	}
+
+	/**
+	 * Prepare a visitor who selects tickets of an event with holds.
+	 *
+	 * @return ArrayObject Responses checked by hCaptcha.
+	 */
+	private function prepare_hold_request(): ArrayObject {
+		$this->prepare_booking_request();
+
+		update_option( 'dbem_bookings_intents', 1 );
+		update_option( 'dbem_bookings_currency', 'USD' );
+		EM_Booking_Intents::reset_column_check();
+		EM_Booking_Intents::reset_request();
+
+		$responses = new ArrayObject();
+
+		// hCaptcha accepts a response once.
+		add_filter(
+			'pre_http_request',
+			static function ( $answer, array $args ) use ( $responses ) {
+				$response    = $args['body']['response'];
+				$is_used     = in_array( $response, $responses->getArrayCopy(), true );
+				$responses[] = $response;
+
+				if ( 'some response' === $response && ! $is_used ) {
+					return $answer;
+				}
+
+				return [
+					'response' => [ 'code' => 200 ],
+					'body'     => wp_json_encode(
+						[
+							'success'     => false,
+							'error-codes' => [ $is_used ? 'already-seen-response' : 'invalid-input-response' ],
+						]
+					),
+				];
+			},
+			20,
+			2
+		);
+
+		return $responses;
+	}
+
+	/**
+	 * Select tickets as the native script does.
+	 *
+	 * @param int $spaces Number of spaces.
+	 *
+	 * @return array Native errors and notices, status of our check, and spaces of all holds.
+	 */
+	private function select_spaces( int $spaces ): array {
+		global $wpdb;
+
+		remove_all_filters( 'em_booking_validate' );
+		remove_all_filters( 'em_booking_intent_availability_errors' );
+		remove_all_filters( 'em_booking_intent_limit_message' );
+		remove_all_filters( 'em_booking_output_intent_html' );
+		new Booking();
+
+		hcaptcha()->has_result = false;
+
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Native code verifies the nonce.
+		$_REQUEST['em_tickets'] = [ $this->event->get_tickets()->get_first()->ticket_id => [ 'spaces' => $spaces ] ];
+
+		$booking = new EM_Booking();
+		$booking->get_post();
+		EM_Booking_Intents::reset_request();
+		EM_Booking_Intents::sync_summary( $booking );
+
+		$html = $booking->output_intent_html();
+
+		// The native script puts these fields to the form.
+		unset( $_REQUEST['booking_intent_token'] );
+		$_REQUEST['booking_intent'] = $booking->booking_uuid;
+
+		if ( false !== strpos( $html, 'name="booking_intent_token"' ) ) {
+			$_REQUEST['booking_intent_token'] = EM_Booking_Intents::token( $booking->booking_uuid );
+		}
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended
+
+		return [
+			'errors'  => EM_Booking_Intents::$errors,
+			'notices' => EM_Booking_Intents::$notices,
+			'status'  => preg_match( '/class="hcaptcha-events-manager-hold" value="(\w+)"/', $html, $matches ) ? $matches[1] : '',
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- EM_BOOKINGS_TABLE is defined by the installed native plugin.
+			'holds'   => $wpdb->get_col( 'SELECT booking_spaces FROM ' . EM_BOOKINGS_TABLE . ' WHERE booking_status = ' . EM_Booking_Intents::STATUS ),
+		];
 	}
 
 	/**
