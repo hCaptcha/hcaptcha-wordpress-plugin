@@ -12,6 +12,7 @@ namespace HCaptcha\Tests\Integration\SupportCandy;
 
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\SupportCandy\Chatbot;
+use HCaptcha\SupportCandy\ChatbotGrant;
 use HCaptcha\SupportCandy\Form;
 use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
 use tad\FunctionMocker\FunctionMocker;
@@ -54,6 +55,13 @@ class ChatbotTest extends HCaptchaWPTestCase {
 	private static int $tickets = 0;
 
 	/**
+	 * Interleaved request invoked by the native test handler.
+	 *
+	 * @var callable|null
+	 */
+	private static $interleave;
+
+	/**
 	 * Last value of the cookie for the script.
 	 *
 	 * @var string|null
@@ -67,6 +75,7 @@ class ChatbotTest extends HCaptchaWPTestCase {
 	 */
 	public function setUp(): void {
 		parent::setUp();
+		ChatbotGrant::delete_all();
 
 		$dir = WP_PLUGIN_DIR . '/supportcandy/includes/admin/ai-chatbot/';
 
@@ -91,6 +100,7 @@ class ChatbotTest extends HCaptchaWPTestCase {
 		);
 
 		self::$tickets                  = 0;
+		self::$interleave               = null;
 		$_COOKIE['wpsc_acb_session_id'] = self::CHAT_ID;
 
 		new Form();
@@ -102,6 +112,7 @@ class ChatbotTest extends HCaptchaWPTestCase {
 	 * @return void
 	 */
 	public function tearDown(): void {
+		ChatbotGrant::delete_all();
 		unset( $_COOKIE['wpsc_acb_session_id'], $_COOKIE['hcaptcha_support_candy_chat'] );
 
 		parent::tearDown();
@@ -188,6 +199,85 @@ class ChatbotTest extends HCaptchaWPTestCase {
 		self::assertSame( 1, self::$tickets );
 	}
 
+	/** Two database connections cannot run the ticket handler under the same verification state. */
+	public function test_overlapping_ticket_creation_consumes_one_proof(): void {
+		global $wpdb;
+
+		$this->use_simple_tool();
+		$this->send_message( true );
+		$verified_state = get_transient( 'hcaptcha_support_candy_chat_' . md5( self::CHAT_ID ) );
+		$primary        = $wpdb;
+		$parallel       = new \wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		$parallel->set_prefix( $wpdb->prefix );
+		$other            = null;
+		self::$interleave = static function () use ( $primary, $parallel, &$other ): void {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Interleave an independent connection while the native handler is running.
+			$GLOBALS['wpdb'] = $parallel;
+			try {
+				$other = Chatbot::create_ticket( self::ARGS, self::CHAT_ID );
+			} finally {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the primary connection.
+				$GLOBALS['wpdb'] = $primary;
+			}
+		};
+
+		try {
+			self::assertTrue( $this->call_tool( self::ARGS )['ticket_created'] );
+			self::assertFalse( $other['ticket_created'] );
+			self::assertSame( 1, self::$tickets );
+			// A worker can have prefetched the old transient before the grant was claimed.
+			set_transient( 'hcaptcha_support_candy_chat_' . md5( self::CHAT_ID ), $verified_state, HOUR_IN_SECONDS );
+			self::assertFalse( $this->call_tool( self::ARGS )['ticket_created'] );
+		} finally {
+			$parallel->close();
+		}
+	}
+
+	/** A changed account gets a fresh challenge and proof without reviving consumed state. */
+	public function test_changed_binding_can_complete_fresh_challenge(): void {
+		$this->use_simple_tool();
+		$this->call_tool( self::ARGS );
+		$this->send_message( true );
+		$old = get_transient( 'hcaptcha_support_candy_chat_' . md5( self::CHAT_ID ) );
+		// This fixture changes an existing account's session; unrelated registration integrations are not involved.
+		remove_all_actions( 'user_register' );
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'subscriber' ] ) );
+		self::assertFalse( $this->call_tool( self::ARGS )['ticket_created'] );
+		self::assertSame( '1', $this->cookie );
+		self::assertFalse( get_transient( 'hcaptcha_support_candy_chat_' . md5( self::CHAT_ID ) ) );
+		$this->send_message( true, 'new-account-proof' );
+		$fresh = get_transient( 'hcaptcha_support_candy_chat_' . md5( self::CHAT_ID ) );
+		self::assertIsArray( $fresh );
+		self::assertNotSame( $old, $fresh );
+		self::assertSame( '', $this->cookie );
+		self::assertTrue( $this->call_tool( self::ARGS )['ticket_created'] );
+		set_transient( 'hcaptcha_support_candy_chat_' . md5( self::CHAT_ID ), $fresh, HOUR_IN_SECONDS );
+		self::assertFalse( $this->call_tool( self::ARGS )['ticket_created'] );
+		self::assertSame( 1, self::$tickets );
+	}
+
+	/** Old chat-keyed records cannot prevent a freshly accepted response after a stale state is discarded. */
+	public function test_legacy_state_requests_new_proof(): void {
+		$this->use_simple_tool();
+		self::assertTrue( ChatbotGrant::issue( self::CHAT_ID, [], [ 'success' => true ] ) );
+		set_transient( 'hcaptcha_support_candy_chat_' . md5( self::CHAT_ID ), 'verified', HOUR_IN_SECONDS );
+		self::assertFalse( $this->call_tool( self::ARGS )['ticket_created'] );
+		self::assertSame( '1', $this->cookie );
+		$this->send_message( true, 'new-legacy-proof' );
+		self::assertTrue( $this->call_tool( self::ARGS )['ticket_created'] );
+		self::assertSame( 1, self::$tickets );
+	}
+
+	/** A response grant stays specific to its chat and can be claimed only once. */
+	public function test_response_proof_is_chat_bound(): void {
+		$proof = ChatbotGrant::issue_for_chat( self::CHAT_ID, 'single-response', [], [ 'success' => true ] );
+		self::assertNotSame( '', $proof );
+		self::assertSame( '', ChatbotGrant::issue_for_chat( self::CHAT_ID, 'single-response', [], [ 'success' => true ] ) );
+		self::assertNull( ChatbotGrant::redeem_for_chat( 'another-chat', $proof, [] ) );
+		self::assertSame( [ 'success' => true ], ChatbotGrant::redeem_for_chat( self::CHAT_ID, $proof, [] ) );
+		self::assertNull( ChatbotGrant::redeem_for_chat( self::CHAT_ID, $proof, [] ) );
+	}
+
 	/**
 	 * The email policy applies to the address, which the customer has given in the chat.
 	 *
@@ -244,6 +334,11 @@ class ChatbotTest extends HCaptchaWPTestCase {
 	 * @return array
 	 */
 	public static function create_simple_ticket(): array {
+		if ( null !== self::$interleave ) {
+			$interleave       = self::$interleave;
+			self::$interleave = null;
+			$interleave();
+		}
 		++self::$tickets;
 
 		return [
@@ -291,16 +386,21 @@ class ChatbotTest extends HCaptchaWPTestCase {
 	 * Send a message to the chatbot.
 	 *
 	 * @param bool|null $solved Whether hCaptcha is solved. Null for a message without hCaptcha.
+	 * @param string    $response Optional independent response for a new challenge.
 	 *
 	 * @return void
 	 */
-	private function send_message( ?bool $solved ): void {
+	private function send_message( ?bool $solved, string $response = '' ): void {
 		$_POST = [ 'message' => 'Yes, please.' ];
 
 		$this->set_protected_property( hcaptcha(), 'has_result', false );
 
 		if ( null !== $solved ) {
 			$this->prepare_verify_post( 'hcaptcha_support_candy_new_topic_nonce', 'hcaptcha_support_candy_new_topic', $solved );
+			if ( '' !== $response ) {
+				$_POST['h-captcha-response'] = $response;
+				$this->prepare_verify_request( $response, $solved );
+			}
 
 			$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
 				[

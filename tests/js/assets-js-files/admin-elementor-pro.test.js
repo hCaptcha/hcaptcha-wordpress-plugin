@@ -55,4 +55,15 @@ describe( 'hCaptcha Elementor', () => {
 
 		expect( renderedField ).toContain( global.elementorPro.config.forms.hcaptcha.setup_message );
 	} );
+	test( 'a stored field ID remains an attribute value in the editor preview', () => {
+		global._.escape = ( value ) => String( value )
+			.replace( /&/g, '&amp;' ).replace( /"/g, '&quot;' )
+			.replace( /</g, '&lt;' ).replace( />/g, '&gt;' );
+		item.custom_id = 'field"><img src=x onerror="window.previewExecuted=true">';
+		const template = document.createElement( 'template' );
+		template.innerHTML = window.hCaptchaAdminElementorPro.renderField( '', item );
+
+		expect( template.content.querySelector( 'img' ) ).toBeNull();
+		expect( template.content.firstElementChild.id ).toBe( 'form-field-' + item.custom_id );
+	} );
 } );

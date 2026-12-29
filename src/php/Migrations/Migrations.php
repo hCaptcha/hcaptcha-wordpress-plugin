@@ -125,6 +125,7 @@ class Migrations {
 
 		add_action( 'plugins_loaded', [ $this, 'migrate' ], self::LOAD_PRIORITY );
 		add_action( 'plugins_loaded', [ $this, 'load_action_scheduler' ], -10 );
+		add_action( 'admin_init', [ $this, 'maybe_migrate_network_trusted_headers' ] );
 
 		add_action( 'async_migrate_4_11_0', [ $this, 'async_migrate_4_11_0' ] );
 		add_action( 'async_migrate_5_0_0', [ $this, 'async_migrate_5_0_0' ] );
@@ -502,7 +503,7 @@ class Migrations {
 		}
 
 		$options_map = self::get_legacy_option_map();
-		$new_options = [];
+		$new_options = [ 'mode' => General::MODE_LIVE ];
 
 		foreach ( $options_map as $old_option_name => $new_option_name ) {
 			$old_option = get_option( $old_option_name, '' );
@@ -832,6 +833,8 @@ class Migrations {
 	 * @throws RuntimeException When Action Scheduler needs to retry an incomplete schema change.
 	 */
 	public function async_migrate_5_7_0(): void {
+		$this->add_trusted_address_headers();
+
 		if ( ! $this->expand_events_form_id() ) {
 			throw new RuntimeException( esc_html__( 'Could not expand the form ID column of the hCaptcha events table.', 'hcaptcha-for-forms-and-more' ) );
 		}
@@ -892,9 +895,20 @@ class Migrations {
 	 * @return void
 	 */
 	private function add_trusted_address_headers(): void {
-		$option = get_option( PluginSettingsBase::OPTION_NAME, [] );
+		$scopes = [ false => get_option( PluginSettingsBase::OPTION_NAME, [] ) ];
 
-		if ( ! is_array( $option ) || array_key_exists( 'trusted_address_headers', $option ) ) {
+		if ( is_multisite() ) {
+			$scopes[ true ] = get_site_option( PluginSettingsBase::OPTION_NAME, null );
+		}
+
+		$scopes = array_filter(
+			$scopes,
+			static function ( $option ): bool {
+				return is_array( $option ) && ! array_key_exists( 'trusted_address_headers', $option );
+			}
+		);
+
+		if ( ! $scopes ) {
 			return;
 		}
 
@@ -916,7 +930,24 @@ class Migrations {
 			$changes[ self::REVIEW_TRUSTED_ADDRESS_HEADERS_OPTION ] = 'on';
 		}
 
-		SettingsStorage::update( $changes, [], false );
+		foreach ( $scopes as $network => $option ) {
+			SettingsStorage::update( $changes, [], (bool) $network );
+		}
+	}
+
+	/**
+	 * Repair network settings on installations whose earlier blog migration is complete.
+	 */
+	public function maybe_migrate_network_trusted_headers(): void {
+		if ( ! is_multisite() || ! current_user_can( 'manage_network_options' ) ) {
+			return;
+		}
+
+		$option = get_site_option( PluginSettingsBase::OPTION_NAME, null );
+
+		if ( is_array( $option ) && ! array_key_exists( 'trusted_address_headers', $option ) ) {
+			$this->add_trusted_address_headers();
+		}
 	}
 
 	/**

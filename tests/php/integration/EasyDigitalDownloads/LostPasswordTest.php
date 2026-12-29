@@ -16,7 +16,6 @@ use EDD\Actions\Router;
 use EDD\Utils\Messages;
 use HCaptcha\EasyDigitalDownloads\LostPassword;
 use HCaptcha\Helpers\HCaptcha;
-use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use RuntimeException;
 
 /**
@@ -25,32 +24,11 @@ use RuntimeException;
  * @group easy-digital-downloads
  * @group easy-digital-downloads-lost-password
  */
-class LostPasswordTest extends HCaptchaPluginWPTestCase {
+class LostPasswordTest extends EasyDigitalDownloadsTestCase {
 	/**
 	 * Marker for the native pre-key recovery boundary.
 	 */
 	private const BOUNDARY = 'SEC039 native recovery reached.';
-
-	/**
-	 * Native plugin entry file.
-	 *
-	 * @var string
-	 */
-	protected static $plugin = 'easy-digital-downloads/easy-digital-downloads.php';
-
-	/**
-	 * Replay EDD's deferred bootstrap after the test environment loads it.
-	 *
-	 * @var string[]
-	 */
-	protected static array $plugin_load_hooks = [ 'plugins_loaded' ];
-
-	/**
-	 * Restore the plugin callbacks after WordPress resets test hooks.
-	 *
-	 * @var bool
-	 */
-	protected static bool $force_plugin_load_hooks = true;
 
 	/**
 	 * Request globals before each test.

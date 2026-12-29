@@ -45,7 +45,7 @@ class HCaptchaAdminElementorPro extends elementorModules.editor.utils.Module {
 
 		inputField +=
 			'<div class="elementor-field" id="form-field-' +
-			item.custom_id +
+			_.escape( item.custom_id ) +
 			'">';
 		inputField +=
 			'<div class="elementor-hcaptcha' +

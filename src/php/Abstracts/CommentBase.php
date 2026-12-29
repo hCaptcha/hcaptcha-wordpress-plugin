@@ -345,11 +345,14 @@ abstract class CommentBase {
 		$data['ip']      = $comment_data['comment_author_IP'];
 		$data['agent']   = $comment_data['comment_agent'];
 
-		return [
-			'form_date_gmt' => $post->post_modified_gmt ?? null,
-			'expected_id'   => $this->get_expected_id( (int) $post_id ),
-			'data'          => $data,
-		];
+		return EntryData::with_emails(
+			[
+				'form_date_gmt' => $post->post_modified_gmt ?? null,
+				'expected_id'   => $this->get_expected_id( (int) $post_id ),
+				'data'          => $data,
+			],
+			[ wp_unslash( $comment_data['comment_author_email'] ) ]
+		);
 	}
 
 	/**

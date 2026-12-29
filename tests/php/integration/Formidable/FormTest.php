@@ -35,6 +35,24 @@ use tad\FunctionMocker\FunctionMocker;
  * @group formidable
  */
 class FormTest extends HCaptchaPluginWPTestCase {
+	/** Updating native settings siblings must not persist the runtime CAPTCHA substitution. */
+	public function test_policy_native_key_writeback(): void {
+		$native                   = new FrmSettings();
+		$native->active_captcha   = 'hcaptcha';
+		$native->hcaptcha_pubkey  = 'native-site';
+		$native->hcaptcha_privkey = 'native-secret';
+		update_option( 'frm_options', $native );
+		$subject = new Form();
+		$value   = get_option( 'frm_options' );
+		self::assertSame( '', $value->hcaptcha_privkey );
+		$value->submit_value = 'New submit label';
+		update_option( 'frm_options', $value );
+		remove_filter( 'option_frm_options', [ $subject, 'get_option' ] );
+		$stored = get_option( 'frm_options' );
+		self::assertSame( 'native-secret', $stored->hcaptcha_privkey );
+		self::assertSame( 'New submit label', $stored->submit_value );
+	}
+
 
 	/**
 	 * Plugin relative path.

@@ -370,6 +370,19 @@ class General extends PluginSettingsBase {
 	}
 
 	/**
+	 * Preserve live credentials saved before the mode field was introduced.
+	 */
+	public function init_settings(): void {
+		parent::init_settings();
+
+		$stored = (array) $this->get_raw_settings();
+
+		if ( ! array_key_exists( 'mode', $stored ) && ( ! empty( $stored['site_key'] ) || ! empty( $stored['secret_key'] ) ) ) {
+			$this->settings['mode'] = self::MODE_LIVE;
+		}
+	}
+
+	/**
 	 * Init form fields.
 	 *
 	 * @return void

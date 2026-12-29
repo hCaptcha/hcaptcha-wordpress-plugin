@@ -30,6 +30,20 @@ use tad\FunctionMocker\FunctionMocker;
  * @group settings-events-page
  */
 class EventsPageTest extends HCaptchaTestCase {
+	/** Report initialization must stop before querying settings for unauthorized users. */
+	public function test_policy_unauthorized_report_init(): void {
+		$subject = Mockery::mock( EventsPage::class )->makePartial();
+		$subject->shouldAllowMockingProtectedMethods();
+		$subject->shouldReceive( 'can_manage_settings' )->once()->andReturn( false );
+		$subject->shouldReceive( 'prepare_chart_data' )->never();
+		$settings = Mockery::mock( Settings::class )->makePartial();
+		$settings->shouldReceive( 'is_on' )->never();
+		$main = Mockery::mock( Main::class )->makePartial();
+		$main->shouldReceive( 'settings' )->andReturn( $settings );
+		WP_Mock::userFunction( 'hcaptcha' )->andReturn( $main );
+		$subject->admin_init();
+	}
+
 
 	/**
 	 * Tear down.
@@ -119,6 +133,7 @@ class EventsPageTest extends HCaptchaTestCase {
 		$settings->shouldReceive( 'is_pro' )->andReturn( $is_pro );
 		$subject->shouldAllowMockingProtectedMethods();
 		$subject->shouldReceive( 'option_page' )->times( $times )->andReturn( $option_page );
+		$subject->shouldReceive( 'can_manage_settings' )->andReturn( true );
 		$subject->shouldReceive( 'prepare_chart_data' )->times( $times );
 
 		$this->set_protected_property( $subject, 'parent_slug', $parent_slug );

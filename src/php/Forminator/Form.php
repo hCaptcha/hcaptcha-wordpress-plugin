@@ -82,6 +82,10 @@ class Form {
 		add_filter( 'forminator_custom_form_submit_errors', [ $this, 'check_email_fields' ], 10, 3 );
 		add_action( 'wp_ajax_nopriv_forminator_multiple_file_upload', [ $this, 'verify_upload' ], 0 );
 		add_action( 'wp_ajax_forminator_multiple_file_upload', [ $this, 'verify_upload' ], 0 );
+		foreach ( [ 'forminator_pp_create_order', 'forminator_update_payment_amount', 'forminator_check_stripe_checkout_session_status' ] as $action ) {
+			add_action( 'wp_ajax_' . $action, [ $this, 'reject_payment_uploads' ], 0 );
+			add_action( 'wp_ajax_nopriv_' . $action, [ $this, 'reject_payment_uploads' ], 0 );
+		}
 
 		add_filter( 'hcap_print_hcaptcha_scripts', [ $this, 'print_hcaptcha_scripts' ], 0 );
 
@@ -103,6 +107,30 @@ class Form {
 
 		if ( null !== $error ) {
 			wp_send_json_error( [ 'message' => $error ] );
+		}
+	}
+
+	/** Payment preflights must not upload post images while native visibility is being prepared. */
+	public function reject_payment_uploads(): void {
+		$form_id = (int) \Forminator_Core::sanitize_text_field( 'form_id' );
+		if ( $form_id <= 0 || ! HCaptcha::is_protection_enabled( $this->get_expected_id( $form_id ) ) ) {
+			return;
+		}
+
+		$has_upload = false;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Reject uploads before the native handler initializes the form.
+		foreach ( $_FILES as $file ) {
+			$errors = (array) ( $file['error'] ?? [ UPLOAD_ERR_OK ] );
+			array_walk_recursive(
+				$errors,
+				static function ( $error ) use ( &$has_upload ): void {
+					$has_upload = $has_upload || UPLOAD_ERR_NO_FILE !== (int) $error;
+				}
+			);
+		}
+		if ( $has_upload ) {
+			$error = hcap_get_error_messages()['fail'];
+			wp_send_json_error( $this->is_ajax_action( 'forminator_pp_create_order' ) ? $error : [ 'message' => $error ] );
 		}
 	}
 
@@ -356,7 +384,7 @@ class Form {
 		$paypal = $this->is_ajax_action( 'forminator_pp_create_order' );
 		$stripe = $this->is_ajax_action( 'forminator_update_payment_amount' );
 
-		if ( ( $stripe && empty( $data['stripe_validate_submission'] ) ) || $this->is_ajax_action( 'forminator_check_stripe_checkout_session_status' ) ) {
+		if ( $this->is_ajax_action( 'forminator_check_stripe_checkout_session_status' ) ) {
 			return $data;
 		}
 
@@ -411,9 +439,11 @@ class Form {
 			return hcap_get_error_messages()['fail'];
 		}
 
-		$error = API::verify_post_data( self::NONCE, self::ACTION, $data, $this->get_expected_id( $form_id ) );
+		$stripe = $this->is_ajax_action( 'forminator_update_payment_amount' );
+		// Stripe initialization receives an independent response, like an upload; the form keeps its timing token.
+		$error = API::verify_post_data( self::NONCE, self::ACTION, $data, $this->get_expected_id( $form_id ), [ 'keep_fst' => $stripe ] );
 
-		if ( null !== $error || '' === $response ) {
+		if ( $stripe || null !== $error || '' === $response ) {
 			return $error;
 		}
 

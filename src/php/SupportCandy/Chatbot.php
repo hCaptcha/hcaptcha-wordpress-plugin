@@ -13,6 +13,7 @@ namespace HCaptcha\SupportCandy;
 use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
+use HCaptcha\Helpers\Request;
 use WPSC_ACB_Cookies;
 
 /**
@@ -147,7 +148,19 @@ class Chatbot {
 			return;
 		}
 
-		self::set_state( WPSC_ACB_Cookies::get_request_session_id(), self::VERIFIED );
+		$chat_id  = WPSC_ACB_Cookies::get_request_session_id();
+		$response = Request::filter_input( INPUT_POST, 'h-captcha-response' );
+		$proof_id = is_string( $response ) ? ChatbotGrant::issue_for_chat( $chat_id, $response, self::grant_binding(), API::get_siteverify_response() ) : '';
+		if ( '' === $proof_id ) {
+			return;
+		}
+		self::set_state(
+			$chat_id,
+			[
+				'state' => self::VERIFIED,
+				'proof' => $proof_id,
+			]
+		);
 		self::request_hcaptcha( false );
 	}
 
@@ -165,7 +178,13 @@ class Chatbot {
 		$state   = get_transient( self::get_transient_name( $chat_id ) );
 
 		if ( self::VERIFIED === $state ) {
-			return self::check_email( $args ) ?: self::call_handler( $args, $chat_id );
+			// Cached states from before proofs were response-specific must request a new challenge.
+			self::reset_verification( $chat_id, $state );
+
+			return self::refuse( self::NOTICE );
+		}
+		if ( is_array( $state ) && self::VERIFIED === ( $state['state'] ?? null ) ) {
+			return self::create_verified_ticket( $args, $chat_id, $state );
 		}
 
 		$is_agreed = filter_var( $args['confirm_create_ticket'] ?? null, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE );
@@ -190,6 +209,51 @@ class Chatbot {
 		}
 
 		return self::refuse( 'In the customer\'s own language, ask whether you should create a support ticket. ' . self::NOTICE );
+	}
+
+	/**
+	 * Redeem before invoking the native handler, independently of any cached chat state.
+	 *
+	 * @param array  $args    Native tool arguments.
+	 * @param string $chat_id Native chat identity.
+	 * @param array  $state Cached verification state.
+	 * @return array
+	 */
+	private static function create_verified_ticket( array $args, string $chat_id, array $state ): array {
+		$binding  = self::grant_binding();
+		$proof_id = is_string( $state['proof'] ?? null ) ? $state['proof'] : '';
+		$proof    = ChatbotGrant::redeem_for_chat( $chat_id, $proof_id, $binding );
+		if ( null === $proof ) {
+			self::reset_verification( $chat_id, $state );
+
+			return self::refuse( self::NOTICE );
+		}
+
+		$result = self::check_email( $args ) ?: self::call_handler( $args, $chat_id );
+		// The native tool may ask for confirmation, or the customer may need to correct their email.
+		if ( empty( $result['ticket_created'] ) && ! ChatbotGrant::restore_for_chat( $chat_id, $proof_id, $binding, $proof ) ) {
+			self::reset_verification( $chat_id, $state );
+		}
+
+		return $result;
+	}
+
+	/**
+	 * Clear stale advisory state and let the native client request a fresh proof.
+	 *
+	 * @param string       $chat_id Native chat identity.
+	 * @param array|string $state Verification state that failed.
+	 */
+	private static function reset_verification( string $chat_id, $state ): void {
+		if ( get_transient( self::get_transient_name( $chat_id ) ) === $state ) {
+			delete_transient( self::get_transient_name( $chat_id ) );
+		}
+		self::request_hcaptcha( true );
+	}
+
+	/** Keep a verified chat in its original form, account and site configuration. */
+	private static function grant_binding(): array {
+		return [ get_current_user_id(), hcaptcha()->settings()->get_site_key(), self::$expected_id ];
 	}
 
 	/**
@@ -270,12 +334,12 @@ class Chatbot {
 	/**
 	 * Set the state of a chat.
 	 *
-	 * @param string $chat_id Chat ID.
-	 * @param string $state   State.
+	 * @param string       $chat_id Chat ID.
+	 * @param string|array $state   State.
 	 *
 	 * @return void
 	 */
-	private static function set_state( string $chat_id, string $state ): void {
+	private static function set_state( string $chat_id, $state ): void {
 		// SupportCandy waits for the consent of the customer for 15 minutes, so the state must live longer.
 		set_transient( self::get_transient_name( $chat_id ), $state, HOUR_IN_SECONDS );
 	}

@@ -509,7 +509,7 @@ class Checkout {
 
 	/** Stripe also creates payment intents from the order payment page. */
 	public function add_order_payment_captcha(): void {
-		if ( is_user_logged_in() || ! class_exists( 'WC_Stripe' ) ) {
+		if ( ! class_exists( 'WC_Stripe' ) ) {
 			return;
 		}
 
@@ -522,12 +522,8 @@ class Checkout {
 		$this->display_checkout_captcha( true );
 	}
 
-	/** Require a fresh checkout proof before Stripe creates a remote resource for a guest. */
+	/** Require a fresh checkout proof before Stripe creates a remote resource. */
 	public function verify_stripe_creation(): void {
-		if ( is_user_logged_in() ) {
-			return;
-		}
-
 		// The gateway does not always send the order ID from the Pay for Order page. Sessions always use the cart.
 		$order_pay = hcaptcha()->get( OrderPay::class );
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified below.
@@ -864,7 +860,7 @@ class Checkout {
 	public function enqueue_scripts(): void {
 		$min = hcap_min_suffix();
 
-		if ( ( $this->captcha_added || $this->block_captcha_added ) && ! is_user_logged_in() && class_exists( 'WC_Stripe' ) ) {
+		if ( ( $this->captcha_added || $this->block_captcha_added ) && class_exists( 'WC_Stripe' ) ) {
 			$this->enqueue_stripe_request();
 		}
 

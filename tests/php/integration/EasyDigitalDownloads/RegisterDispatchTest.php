@@ -19,7 +19,6 @@ use HCaptcha\EasyDigitalDownloads\Register;
 use HCaptcha\Helpers\FormSubmitTime;
 use HCaptcha\Helpers\FormSubmitTimeStore;
 use HCaptcha\Helpers\HCaptcha;
-use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 
 /**
  * Exercise the actual EDD registration router and native registration checks.
@@ -27,28 +26,7 @@ use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
  * @group easy-digital-downloads
  * @group easy-digital-downloads-register
  */
-class RegisterDispatchTest extends HCaptchaPluginWPTestCase {
-
-	/**
-	 * Native plugin entry file.
-	 *
-	 * @var string
-	 */
-	protected static $plugin = 'easy-digital-downloads/easy-digital-downloads.php';
-
-	/**
-	 * Replay EDD's deferred bootstrap; registration routing does not need cart init callbacks.
-	 *
-	 * @var string[]
-	 */
-	protected static array $plugin_load_hooks = [ 'plugins_loaded' ];
-
-	/**
-	 * Replay bootstrap when WPTestCase resets action counters.
-	 *
-	 * @var bool
-	 */
-	protected static bool $force_plugin_load_hooks = true;
+class RegisterDispatchTest extends EasyDigitalDownloadsTestCase {
 
 	/**
 	 * Request snapshots before the test.

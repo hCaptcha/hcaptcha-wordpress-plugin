@@ -127,15 +127,21 @@ class Protect {
 	 */
 	private function verify_link( array $post_data, int $post_id ): ?WP_REST_Response {
 		// The visitor fills out nothing, so a link is always too fast.
-		hcaptcha()->settings()->set( 'set_min_submit_time', [ '' ] );
+		$settings = hcaptcha()->settings();
+		$timing   = $settings->get( 'set_min_submit_time' );
+		$settings->set( 'set_min_submit_time', [ '' ] );
 
-		$error_message = API::verify_post_data(
-			self::NONCE,
-			self::ACTION,
-			$post_data,
-			$this->get_id( 0, $post_id ),
-			$this->get_entry( $post_data )
-		);
+		try {
+			$error_message = API::verify_post_data(
+				self::NONCE,
+				self::ACTION,
+				$post_data,
+				$this->get_id( 0, $post_id ),
+				$this->get_entry( $post_data )
+			);
+		} finally {
+			$settings->set( 'set_min_submit_time', $timing );
+		}
 
 		return null === $error_message ? null : $this->error_response( $error_message );
 	}

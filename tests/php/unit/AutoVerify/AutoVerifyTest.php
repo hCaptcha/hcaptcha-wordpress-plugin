@@ -29,6 +29,35 @@ use WP_Mock;
 class AutoVerifyTest extends HCaptchaTestCase {
 	private const WIDGET_ID_VALUE = 'some_widget_id_value';
 
+	/** Native dependencies used by URL context and persisted registration lookup. */
+	public function setUp(): void {
+		parent::setUp();
+		$this->mock_url_helpers();
+		WP_Mock::userFunction( 'home_url' )->andReturn( 'https://test.test/' );
+		WP_Mock::userFunction( 'get_current_blog_id' )->andReturn( 1 );
+		WP_Mock::passthruFunction( 'set_url_scheme' );
+		WP_Mock::userFunction( 'remove_action' )->andReturn( true );
+		WP_Mock::userFunction( 'get_option' )->with( 'home' )->andReturn( 'https://test.test/' );
+		WP_Mock::userFunction( 'get_option' )->with( 'show_on_front' )->andReturn( 'posts' );
+		WP_Mock::userFunction( 'maybe_unserialize' )->andReturnUsing(
+			static function ( $value ) {
+				return $value;
+			}
+		);
+		$GLOBALS['wpdb']          = Mockery::mock( 'wpdb' ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Unit storage fixture.
+		$GLOBALS['wpdb']->options = 'wp_options';
+		$GLOBALS['wpdb']->shouldReceive( 'prepare' )->andReturnUsing(
+			static function ( $sql, $name ) {
+				return $name;
+			}
+		);
+		$GLOBALS['wpdb']->shouldReceive( 'get_var' )->andReturnUsing(
+			static function ( $name ) {
+				return get_option( $name, false );
+			}
+		);
+	}
+
 	/**
 	 * Tear down the test.
 	 */
@@ -811,6 +840,7 @@ class AutoVerifyTest extends HCaptchaTestCase {
 			}
 		);
 		WP_Mock::userFunction( 'get_the_ID' )->andReturn( 123 );
+		WP_Mock::userFunction( 'get_permalink' )->with( 123 )->andReturn( false );
 		WP_Mock::userFunction( 'home_url' )->with( '/' )->andReturn( 'https://test.test/' );
 		WP_Mock::userFunction( 'current_filter' )->andReturn( 'hcap_auto_verify_register' );
 		$expected[0]['trusted']                = true;
@@ -1256,7 +1286,7 @@ class AutoVerifyTest extends HCaptchaTestCase {
 	private function mock_url_helpers(): void {
 		WP_Mock::userFunction( 'wp_parse_url' )
 			->andReturnUsing(
-				static function ( $url, $component ) {
+				static function ( $url, $component = -1 ) {
 					// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url
 					return parse_url( $url, $component );
 				}
@@ -1289,7 +1319,7 @@ class AutoVerifyTest extends HCaptchaTestCase {
 		$query = Mockery::mock( 'overload:WP_Query' );
 		$query->shouldReceive( 'get_queried_object_id' )->once()->andReturn( 123 );
 		WP_Mock::userFunction( 'get_permalink' )->with( 123 )->once()->andReturn( 'https://test.test/canonical/' );
-		WP_Mock::userFunction( 'home_url' )->with( '/' )->once()->andReturn( 'https://test.test/' );
+		WP_Mock::userFunction( 'home_url' )->with( '/' )->andReturn( 'https://test.test/' );
 
 		$form = [
 			'args'      => [ 'auto' => true ],

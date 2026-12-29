@@ -31,6 +31,23 @@ use WP_REST_Request;
  * @group wp
  */
 class CommentTest extends HCaptchaWPTestCase {
+	/** The policy must see the address WordPress stores after unslashing comment input. */
+	public function test_policy_comment_email_normalization(): void {
+		$post_id = self::factory()->post->create();
+		$comment = [
+			'comment_post_ID'      => $post_id,
+			'comment_author'       => 'Reader',
+			'comment_author_email' => wp_slash( "o'hara@disposable.test" ),
+			'comment_author_url'   => '',
+			'comment_content'      => 'Hello',
+			'comment_author_IP'    => '127.0.0.1',
+			'comment_agent'        => '',
+		];
+		$subject = new Comment();
+		$entry   = $this->set_method_accessibility( $subject, 'get_entry' )->invoke( $subject, $comment );
+		self::assertSame( [ "o'hara@disposable.test" ], \HCaptcha\Helpers\EntryData::get_emails( $entry ) );
+	}
+
 
 	/**
 	 * Classes loaded before the test.

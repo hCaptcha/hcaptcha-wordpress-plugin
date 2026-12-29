@@ -198,7 +198,7 @@ class Form {
 			[
 				'action'     => self::ACTION,
 				'name'       => self::NAME,
-				'nonceField' => wp_nonce_field( self::ACTION, self::NAME, true, false ),
+				'nonceField' => wp_nonce_field( self::ACTION, self::NAME, false, false ),
 				'widget'     => HCaptcha::get_widget( $id ),
 			]
 		);

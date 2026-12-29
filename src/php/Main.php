@@ -69,6 +69,7 @@ use HCaptcha\Settings\Integrations;
 use HCaptcha\Settings\Settings;
 use HCaptcha\Settings\SystemInfo;
 use HCaptcha\Settings\Tools;
+use HCaptcha\SupportCandy\ChatbotGrant;
 use HCaptcha\Vendors\GeoIp2\Database\Reader;
 use HCaptcha\WC\OrderPayGrant;
 use HCaptcha\WCGermanized\ReturnRequest;
@@ -197,6 +198,7 @@ class Main {
 	 */
 	public function init(): void {
 		add_action( BookingGrant::CLEANUP_HOOK, [ BookingGrant::class, 'cleanup' ] );
+		add_action( ChatbotGrant::CLEANUP_HOOK, [ ChatbotGrant::class, 'cleanup' ] );
 		add_action( CheckoutGrant::CLEANUP_HOOK, [ CheckoutGrant::class, 'cleanup' ] );
 		add_action( DonationGrant::CLEANUP_HOOK, [ DonationGrant::class, 'cleanup' ] );
 		add_action( LoginGrant::CLEANUP_HOOK, [ LoginGrant::class, 'cleanup' ] );
@@ -293,6 +295,7 @@ class Main {
 
 		if ( wp_doing_cron() ) {
 			$this->load_signup_guard();
+			$this->protect_content->init();
 
 			// Cron can bootstrap plugins with additional query parameters used by form handlers.
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only checking which keys are present.

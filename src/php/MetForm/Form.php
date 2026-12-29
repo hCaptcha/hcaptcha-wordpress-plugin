@@ -66,6 +66,13 @@ class Form {
 	private bool $other_captcha_hidden = false;
 
 	/**
+	 * Stored native keys before runtime masking.
+	 *
+	 * @var array|null
+	 */
+	private ?array $native_captcha_settings = null;
+
+	/**
 	 * Constructor.
 	 */
 	public function __construct() {
@@ -81,6 +88,7 @@ class Form {
 		add_filter( 'elementor/widget/render_content', [ $this, 'add_hcaptcha' ], 10, 2 );
 		add_filter( 'do_shortcode_tag', [ $this, 'builder_shortcode' ], 10, 2 );
 		add_filter( 'option_metform_option__settings', [ $this, 'mask_other_captcha_settings' ] );
+		add_filter( 'pre_update_option_metform_option__settings', [ $this, 'preserve_native_captcha_settings' ], PHP_INT_MAX, 2 );
 		add_filter( 'rest_request_before_callbacks', [ $this, 'capture_form_id' ], 10, 3 );
 		add_filter( 'mf_after_validation_check', [ $this, 'verify' ] );
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
@@ -130,7 +138,18 @@ class Form {
 			return $content;
 		}
 
-		return $this->widget_html( $this->get_form_id() ) . $content;
+		// MetForm parses this widget as a React template. Close void inputs and use React honeypot props.
+		$hcaptcha = $this->widget_html( $this->get_form_id() );
+		$hcaptcha = strtr(
+			$hcaptcha,
+			[
+				'readonly inputmode=' => 'readOnly inputMode=',
+				' autocomplete='      => ' autoComplete=',
+				' tabindex='          => ' tabIndex=',
+			]
+		);
+
+		return preg_replace( '~(<input\b[^>]*)(?<!/)>~i', '$1 />', $hcaptcha ) . $content;
 	}
 
 	/**
@@ -167,6 +186,8 @@ class Form {
 	 * @return mixed
 	 */
 	public function mask_other_captcha_settings( $settings ) {
+		$this->native_captcha_settings = null;
+
 		if (
 			( defined( 'REST_REQUEST' ) && REST_REQUEST && ! $this->form_id ) ||
 			! is_array( $settings ) ||
@@ -176,10 +197,32 @@ class Form {
 		}
 
 		foreach ( [ 'mf_recaptcha_site_key', 'mf_recaptcha_secret_key', 'mf_recaptcha_site_key_v3', 'mf_recaptcha_secret_key_v3' ] as $key ) {
-			$settings[ $key ] = '';
+			$this->native_captcha_settings[ $key ] = $settings[ $key ] ?? '';
+			$settings[ $key ]                      = '';
 		}
 
 		return $settings;
+	}
+
+	/**
+	 * Keep native keys when a caller saves back masked reads with unrelated changes.
+	 *
+	 * @param mixed $value New settings.
+	 * @param mixed $old_value Settings read in this request.
+	 * @return mixed
+	 */
+	public function preserve_native_captcha_settings( $value, $old_value ) {
+		if ( ! is_array( $value ) || ! is_array( $old_value ) || null === $this->native_captcha_settings ) {
+			return $value;
+		}
+
+		foreach ( $this->native_captcha_settings as $key => $stored ) {
+			if ( array_key_exists( $key, $value ) && '' === $value[ $key ] && '' === ( $old_value[ $key ] ?? null ) ) {
+				$value[ $key ] = $stored;
+			}
+		}
+
+		return $value;
 	}
 
 	/**
@@ -423,7 +466,7 @@ class Form {
 	 * @param mixed $value  Submitted field value.
 	 */
 	private function add_recipients( array &$emails, $value ): void {
-		$values = (array) EntryData::sanitize_value( $value );
+		$values = (array) $value;
 
 		foreach ( array_filter( $values, 'is_string' ) as $address ) {
 			foreach ( explode( ',', $address ) as $recipient ) {

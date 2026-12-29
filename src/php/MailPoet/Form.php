@@ -383,7 +383,10 @@ class Form {
 
 		$data = (array) Request::filter_input( INPUT_POST, 'data' );
 
-		$form_id    = (int) ( $data['form_id'] ?? 0 );
+		// MailPoet casts this selector before sanitizing subscription field values.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Mirror the native scalar form selector; it is cast below.
+		$raw_id     = $_POST['data']['form_id'] ?? 0;
+		$form_id    = is_scalar( $raw_id ) ? (int) $raw_id : 0;
 		$fields     = [];
 		$obfuscator = ContainerWrapper::getInstance()->get( FieldNameObfuscator::class );
 

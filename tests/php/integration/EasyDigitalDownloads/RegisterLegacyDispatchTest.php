@@ -16,7 +16,6 @@ use EDD\Actions\Router;
 use EDD\Utils\Messages;
 use HCaptcha\EasyDigitalDownloads\Register;
 use HCaptcha\Helpers\HCaptcha;
-use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 
 /**
  * Exercise EDD 3.6's native action functions and registration handler.
@@ -24,28 +23,7 @@ use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
  * @group easy-digital-downloads
  * @group easy-digital-downloads-register
  */
-class RegisterLegacyDispatchTest extends HCaptchaPluginWPTestCase {
-	/**
-	 * Native plugin entry file.
-	 *
-	 * @var string
-	 */
-	protected static $plugin = 'easy-digital-downloads/easy-digital-downloads.php';
-
-	/**
-	 * Replay EDD's deferred bootstrap.
-	 *
-	 * @var string[]
-	 */
-	protected static array $plugin_load_hooks = [ 'plugins_loaded' ];
-
-	/**
-	 * Replay bootstrap when WPTestCase resets action counters.
-	 *
-	 * @var bool
-	 */
-	protected static bool $force_plugin_load_hooks = true;
-
+class RegisterLegacyDispatchTest extends EasyDigitalDownloadsTestCase {
 	/**
 	 * Request globals before each test.
 	 *

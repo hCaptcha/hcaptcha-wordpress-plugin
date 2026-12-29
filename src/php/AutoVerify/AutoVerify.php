@@ -104,6 +104,8 @@ class AutoVerify {
 		add_filter( 'hcap_form_args', [ $this, 'add_default_id' ] );
 		add_filter( 'the_content', [ $this, 'content_filter' ], PHP_INT_MAX );
 		add_filter( 'widget_block_content', [ $this, 'widget_block_content_filter' ], PHP_INT_MAX, 3 );
+		add_filter( 'widget_text_content', [ $this, 'content_filter' ], PHP_INT_MAX );
+		add_filter( 'widget_text', [ $this, 'content_filter' ], PHP_INT_MAX );
 		add_action( 'hcap_auto_verify_register', [ $this, 'content_filter' ] );
 		add_action( 'hcap_register_form', [ $this, 'register_hcaptcha' ] );
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
@@ -243,8 +245,14 @@ class AutoVerify {
 		$registered_form = $this->get_registered_form_for_request();
 
 		if ( null === $registered_form ) {
+			// A native CPT may not exist at this early init priority. Recheck before its later form handlers.
+			add_action( 'registered_post_type', [ $this, 'verify' ], -PHP_INT_MAX, 0 );
+
 			return;
 		}
+
+		// A response token belongs to one verification even when more types register later in the request.
+		remove_action( 'registered_post_type', [ $this, 'verify' ], -PHP_INT_MAX );
 
 		$args   = $registered_form['args'] ?? [];
 		$ajax   = $args['ajax'] ?? '';
@@ -434,7 +442,9 @@ class AutoVerify {
 		$forms_data = [];
 
 		foreach ( $forms as $form ) {
-			$action = $this->get_form_action( $form );
+			$source  = $this->get_registration_source();
+			$trusted = 'hcap_auto_verify_register' === current_filter();
+			$action  = $this->get_registration_action( $form, $source, $trusted );
 
 			if ( ! $action ) {
 				// We cannot register a form without action specified or determined from $_SERVER['REQUEST_URI'].
@@ -443,9 +453,6 @@ class AutoVerify {
 
 			$widget_id_value = $this->get_widget_id_value( $form );
 			$args            = $this->registry[ $widget_id_value ] ?? [];
-
-			$source  = $this->get_registration_source();
-			$trusted = 'hcap_auto_verify_register' === current_filter();
 
 			if ( ! $trusted && ( '' === $source || ! $this->owns_action( $source, $action ) ) ) {
 				continue;
@@ -527,6 +534,26 @@ class AutoVerify {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
 		}
+	}
+
+	/**
+	 * Scope actionless delegation to the selected owner instead of a visitor's alias.
+	 *
+	 * @param string $form Rendered form.
+	 * @param string $source Selected owner.
+	 * @param bool   $trusted Explicit integration registration.
+	 * @return string
+	 */
+	private function get_registration_action( string $form, string $source, bool $trusted ): string {
+		$attribute = trim( $this->get_form_action_attribute( $form ), "\x00..\x20" );
+
+		if ( $trusted && '' === $attribute && 0 === strpos( $source, 'post:' ) ) {
+			$permalink = get_permalink( (int) substr( $source, 5 ) );
+
+			return $permalink ? $this->get_target_key( $permalink ) : '';
+		}
+
+		return $this->get_form_action( $form );
 	}
 
 	/**
@@ -853,8 +880,11 @@ class AutoVerify {
 			$query_vars[ $key ] = $_POST[ $key ] ?? $_GET[ $key ] ?? '';
 		}
 
-		$post_id = $this->get_query_post_id( $query_vars );
-		$post_id = $post_id ?: url_to_postid( Request::current_url() );
+		$home_path  = $this->get_path( home_url( '/' ) );
+		$index_path = ( '/' === $home_path ? '' : $home_path ) . '/index.php';
+		$path       = $this->get_path( $this->get_request_uri() );
+		$front      = $this->is_static_front_request( $query_vars, $path, [ $home_path, $index_path ] );
+		$post_id    = $this->get_request_post_id( $query_vars, $front );
 
 		if ( ! $post_id ) {
 			return [];
@@ -866,18 +896,40 @@ class AutoVerify {
 			return [];
 		}
 
-		$home_path  = $this->get_path( home_url( '/' ) );
-		$index_path = ( '/' === $home_path ? '' : $home_path ) . '/index.php';
-
 		// Existing registrations can use either plain permalink entry point.
-		return array_unique(
-			[
-				$this->get_target_key( $permalink ),
-				'post:' . $post_id . ':' . $home_path,
-				'post:' . $post_id . ':' . $index_path,
-				$this->get_path( $permalink ),
-			]
-		);
+		$keys = [
+			$this->get_target_key( $permalink ),
+			'post:' . $post_id . ':' . $home_path,
+			'post:' . $post_id . ':' . $index_path,
+			$this->get_path( $permalink ),
+		];
+
+		return array_unique( $front ? array_merge( $keys, [ $home_path, $index_path ] ) : $keys );
+	}
+
+	/**
+	 * Resolve the selected post while retaining a static front page's script alias.
+	 *
+	 * @param array $query_vars Native selectors.
+	 * @param bool  $front Static front-page request.
+	 * @return int
+	 */
+	private function get_request_post_id( array $query_vars, bool $front ): int {
+		$post_id = $front ? (int) get_option( 'page_on_front' ) : $this->get_query_post_id( $query_vars );
+
+		return $post_id ?: url_to_postid( Request::current_url() );
+	}
+
+	/**
+	 * Whether a selector-free entry script addresses the configured static front page.
+	 *
+	 * @param array  $query_vars Native selectors.
+	 * @param string $path Request path.
+	 * @param array  $paths Site and index paths.
+	 * @return bool
+	 */
+	private function is_static_front_request( array $query_vars, string $path, array $paths ): bool {
+		return 'page' === get_option( 'show_on_front' ) && in_array( $path, $paths, true ) && ! array_filter( $query_vars );
 	}
 
 	/**
@@ -975,6 +1027,13 @@ class AutoVerify {
 
 		$path = rawurldecode( $path );
 		$path = preg_replace( '#/+#', '/', $path );
+		$home = untrailingslashit( rawurldecode( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ) ) );
+
+		// Core strips the site's directory prefix case-insensitively; content paths retain their case.
+		if ( '' !== $home && 0 === strncasecmp( $path, $home, strlen( $home ) ) &&
+			( strlen( $path ) === strlen( $home ) || '/' === $path[ strlen( $home ) ] ) ) {
+			$path = $home . substr( $path, strlen( $home ) );
+		}
 
 		// A decoded separator can expose another dot segment.
 		if ( '' !== $path && '/' === $path[0] ) {
@@ -1417,7 +1476,11 @@ class AutoVerify {
 	 * @return array|null
 	 */
 	protected function get_registered_form( string $path ): ?array {
-		$saved_forms  = get_option( $this->get_option_name( $path ), false );
+		global $wpdb;
+
+		// An attacker can choose infinitely many missing paths. Do not retain each in core's shared notoptions cache.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Avoid unbounded negative-cache entries on visitor-controlled keys.
+		$saved_forms  = maybe_unserialize( $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM $wpdb->options WHERE option_name = %s LIMIT 1", $this->get_option_name( $path ) ) ) );
 		$action_forms = is_array( $saved_forms ) ? $saved_forms : [];
 
 		if ( ! $action_forms ) {
@@ -1501,16 +1564,40 @@ class AutoVerify {
 						return true;
 					}
 
-					$owner = $form['source'] ?? '';
-					if ( isset( $form['content_hash'] ) && $form['content_hash'] !== $this->content_hash( $owner ) ) {
-						return false;
-					}
-
-					// Legacy entries lack a source and cannot claim WordPress authentication paths.
-					return $this->owns_action( $owner, $path );
+					return $this->is_owned_registration( $form, $path );
 				}
 			)
 		);
+	}
+
+	/**
+	 * Retain an unchanged owner's registration before its CPT becomes available.
+	 *
+	 * @param array  $form Saved form.
+	 * @param string $path Current target.
+	 * @return bool
+	 */
+	private function is_owned_registration( array $form, string $path ): bool {
+		$owner = $form['source'] ?? '';
+		if ( isset( $form['content_hash'] ) && $form['content_hash'] !== $this->content_hash( $owner ) ) {
+			return false;
+		}
+
+		// Legacy entries lack a source and cannot claim WordPress authentication paths.
+		return $this->has_pending_post_type( $form, $owner ) || $this->owns_action( $owner, $path );
+	}
+
+	/**
+	 * Whether an unchanged owner awaits its plugin's ordinary init registration.
+	 *
+	 * @param array  $form Saved form.
+	 * @param string $owner Selected source.
+	 * @return bool
+	 */
+	private function has_pending_post_type( array $form, string $owner ): bool {
+		$post = 0 === strpos( $owner, 'post:' ) ? get_post( (int) substr( $owner, 5 ) ) : null;
+
+		return isset( $form['content_hash'] ) && $post && ! post_type_exists( $post->post_type );
 	}
 
 	/**

@@ -272,7 +272,8 @@ class Form {
 		// On the subsequent direct POST, we retrieve the cached result instead of verifying again
 		// (which would fail on a consumed token).
 		if ( wp_doing_ajax() ) {
-			$result = API::verify( $this->get_entry( $post_data ) ) ?: true;
+			$error  = API::verify( $this->get_entry( $post_data ) );
+			$result = null === $error ? true : $error;
 
 			if ( true === $result ) {
 				set_transient( $transient_name, [ $this->form_id, true ], 30 );
@@ -284,7 +285,9 @@ class Form {
 		// Some ACFE forms submit directly without the AJAX validation step.
 		// In that case, verify the current POST once instead of requiring a transient.
 		if ( false === get_transient( $transient_name ) ) {
-			return API::verify( $this->get_entry( $post_data ) ) ?: true;
+			$error = API::verify( $this->get_entry( $post_data ) );
+
+			return null === $error ? true : $error;
 		}
 
 		return $this->consume_validation_transient( $transient_name );

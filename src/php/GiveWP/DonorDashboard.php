@@ -52,9 +52,10 @@ class DonorDashboard {
 
 		$widget = HCaptcha::form(
 			[
-				'action' => self::ACTION,
-				'name'   => self::NONCE,
-				'id'     => $this->get_expected_id(),
+				'nonce_referer' => false,
+				'action'        => self::ACTION,
+				'name'          => self::NONCE,
+				'id'            => $this->get_expected_id(),
 			]
 		);
 		$min    = hcap_min_suffix();

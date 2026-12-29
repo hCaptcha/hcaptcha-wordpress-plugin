@@ -332,6 +332,9 @@ class FormsTest extends HCaptchaWPTestCase {
 		self::assertSame( 0, has_action( 'wp_ajax_nopriv_rtcl_gallery_upload', [ $subject, 'verify_upload' ] ) );
 		self::assertSame( 0, has_action( 'wp_ajax_nopriv_rtcl_fb_gallery_image_upload', [ $subject, 'verify_upload' ] ) );
 		self::assertSame( 0, has_action( 'wp_ajax_nopriv_rtcl_fb_file_upload', [ $subject, 'verify_upload' ] ) );
+		self::assertSame( 0, has_action( 'wp_ajax_rtcl_gallery_upload', [ $subject, 'verify_upload' ] ) );
+		self::assertSame( 0, has_action( 'wp_ajax_rtcl_fb_gallery_image_upload', [ $subject, 'verify_upload' ] ) );
+		self::assertSame( 0, has_action( 'wp_ajax_rtcl_fb_file_upload', [ $subject, 'verify_upload' ] ) );
 
 		ob_start();
 		$subject->verify_upload();
@@ -357,5 +360,90 @@ class FormsTest extends HCaptchaWPTestCase {
 		$error = new WP_Error();
 		$subject->verify( $error, [] );
 		self::assertFalse( $error->has_errors() );
+	}
+
+	/** A verified report reaches the native quota filter and reuses the same proof at final validation. */
+	public function test_report_quota_accepts_valid_proof(): void {
+		$subject = new ReportAbuse();
+		$this->prepare_verify_post( 'hcaptcha_classified_listing_report_abuse_nonce', 'hcaptcha_classified_listing_report_abuse' );
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+			[
+				'source'  => [ 'classified-listing/classified-listing.php' ],
+				'form_id' => 'report_abuse',
+			]
+		);
+		self::assertSame( 5, apply_filters( 'rtcl_report_abuse_rate_limit', 5 ) );
+		self::assertTrue( hcaptcha()->has_result );
+		$error = new WP_Error();
+		$subject->verify( $error, [] );
+		self::assertFalse( $error->has_errors() );
+	}
+
+	/** Unverified requests terminate before the native quota can be consumed. */
+	public function test_report_quota_denies_unverified_request(): void {
+		new ReportAbuse();
+		$reached = false;
+		add_filter(
+			'rtcl_report_abuse_rate_limit',
+			static function ( $limit ) use ( &$reached ) {
+				$reached = true;
+
+				return $limit;
+			},
+			10
+		);
+		$this->stop_json_response();
+		ob_start();
+		try {
+			apply_filters( 'rtcl_report_abuse_rate_limit', 5 );
+			self::fail( 'The native quota was reached without verification.' );
+		} catch ( \RuntimeException $error ) {
+			self::assertSame( 'json-response', $error->getMessage() );
+			self::assertFalse( $reached );
+		} finally {
+			ob_end_clean();
+		}
+	}
+
+	/** Signed-in customers need a new proof for each native upload action. */
+	public function test_authenticated_listing_uploads_require_proof(): void {
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'subscriber' ] ) );
+		new Listing();
+		$this->stop_json_response();
+
+		foreach ( [ 'rtcl_gallery_upload', 'rtcl_fb_gallery_image_upload', 'rtcl_fb_file_upload' ] as $action ) {
+			ob_start();
+			try {
+				do_action( 'wp_ajax_' . $action );
+				self::fail( 'An authenticated upload reached its native handler without a proof.' );
+			} catch ( \RuntimeException $error ) {
+				self::assertSame( 'json-response', $error->getMessage() );
+			} finally {
+				ob_end_clean();
+			}
+		}
+
+		$this->prepare_verify_post( 'hcaptcha_classified_listing_listing_nonce', 'hcaptcha_classified_listing_listing' );
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = HCaptcha::widget_id_value(
+			[
+				'source'  => [ 'classified-listing/classified-listing.php' ],
+				'form_id' => 'listing',
+			]
+		);
+		do_action( 'wp_ajax_rtcl_gallery_upload' );
+		self::assertTrue( hcaptcha()->has_result );
+	}
+
+	/** Make the native AJAX response observable without allowing the handler to continue. */
+	private function stop_json_response(): void {
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter(
+			'wp_die_ajax_handler',
+			static function () {
+				return static function (): void {
+					throw new \RuntimeException( 'json-response' );
+				};
+			}
+		);
 	}
 }

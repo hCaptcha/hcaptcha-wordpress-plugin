@@ -275,7 +275,7 @@ class LoginBaseTest extends HCaptchaWPTestCase {
 				$id[ $variant ] = 'hcaptcha_shown' === $variant ? 0 : 'wrong';
 				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
 				$encoded        = base64_encode( wp_json_encode( $id ) );
-				$_POST[ $name ] = $encoded . '-' . wp_hash( $name . '|' . $encoded );
+				$_POST[ $name ] = $encoded . '-' . $this->get_identity_hash( $name, $encoded );
 		}
 
 		$result = apply_filters( 'wp_authenticate_user', new WP_User( 1 ), 'password' );

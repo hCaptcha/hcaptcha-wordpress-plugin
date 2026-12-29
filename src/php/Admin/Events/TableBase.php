@@ -141,7 +141,7 @@ abstract class TableBase extends WP_List_Table {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function set_screen_option( $screen_option, string $option, $value ) {
-		return $value;
+		return static::ITEMS_PER_PAGE === $option ? min( 100, max( 1, (int) $value ) ) : $value;
 	}
 
 	/**
@@ -241,9 +241,18 @@ abstract class TableBase extends WP_List_Table {
 		}
 
 		return sprintf(
-			'<input type="checkbox" name="bulk-checkbox[]" value="%d" aria-label="%s" />',
+			'<input type="checkbox" name="bulk-checkbox[]" value="%d" aria-label="%s" data-form-identity="%s" />',
 			$id,
-			esc_attr( $label )
+			esc_attr( $label ),
+			esc_attr(
+				(string) wp_json_encode(
+					[
+						'source' => (string) ( $item->source ?? '' ),
+						'formId' => (string) $form_id,
+					],
+					JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+				)
+			)
 		);
 	}
 
@@ -298,7 +307,18 @@ abstract class TableBase extends WP_List_Table {
 	 * @param string $column_name Column name.
 	 */
 	protected function column_default( $item, $column_name ): string {
-		return (string) $item->$column_name;
+		return esc_html( (string) $item->$column_name );
+	}
+
+	/**
+	 * Bound saved preferences and filters before allocating report rows.
+	 *
+	 * @param string $option User preference name.
+	 * @param int    $default_value Default page size.
+	 * @return int
+	 */
+	protected function get_items_per_page( $option, $default_value = 20 ): int {
+		return min( 100, max( 1, (int) parent::get_items_per_page( $option, $default_value ) ) );
 	}
 
 	/**

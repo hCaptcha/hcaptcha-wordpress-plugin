@@ -2391,6 +2391,7 @@ class IntegrationsTest extends HCaptchaTestCase {
 		$plugin = 'some-plugin/some-plugin.php';
 
 		$subject = Mockery::mock( Integrations::class )->makePartial();
+		$this->set_protected_property( $subject, 'install', true );
 
 		$subject->shouldAllowMockingProtectedMethods();
 		$subject->shouldReceive( 'install_plugin' )->with( $plugin )->andReturn( null );

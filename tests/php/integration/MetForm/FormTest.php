@@ -37,6 +37,34 @@ use WP_REST_Response;
  * @group metform
  */
 class FormTest extends HCaptchaPluginWPTestCase {
+	/** Extract a native header mailbox before text sanitization removes angle brackets. */
+	public function test_policy_header_mailbox_projection(): void {
+		$subject = new Form();
+		$method  = $this->set_method_accessibility( $subject, 'add_recipients' );
+		$emails  = [];
+		$args    = [ &$emails, 'Reader <person@disposable.test>, ordinary@example.com' ];
+		$method->invokeArgs( $subject, $args );
+		self::assertSame( [ 'person@disposable.test', 'ordinary@example.com' ], $emails );
+	}
+
+	/** A native settings read followed by a sibling update must not erase saved keys. */
+	public function test_policy_native_key_writeback(): void {
+		$keys = [
+			'mf_recaptcha_site_key'   => 'native-site',
+			'mf_recaptcha_secret_key' => 'native-secret',
+		];
+		update_option( 'metform_option__settings', $keys + [ 'unrelated' => 'before' ] );
+		$subject = new Form();
+		$value   = get_option( 'metform_option__settings' );
+		self::assertSame( '', $value['mf_recaptcha_secret_key'] );
+		$value['unrelated'] = 'after';
+		update_option( 'metform_option__settings', $value );
+		remove_filter( 'option_metform_option__settings', [ $subject, 'mask_other_captcha_settings' ] );
+		$stored = get_option( 'metform_option__settings' );
+		self::assertSame( 'native-secret', $stored['mf_recaptcha_secret_key'] );
+		self::assertSame( 'after', $stored['unrelated'] );
+	}
+
 	/**
 	 * Accept MetForm's bundled MCP Adapter deprecation when it is emitted.
 	 *
@@ -242,11 +270,25 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		WidgetsManifest::instance()->register_widgets();
 		new Form();
 
-		$template = ( new Form_Template() )->render( $form_id );
+		$enable_honeypot = static function ( array $args ): array {
+			$args['honeypot'] = true;
+
+			return $args;
+		};
+
+		add_filter( 'hcap_form_args', $enable_honeypot );
+
+		try {
+			$template = ( new Form_Template() )->render( $form_id );
+		} finally {
+			remove_filter( 'hcap_form_args', $enable_honeypot );
+		}
 
 		self::assertStringContainsString( '<h-captcha', $template );
 		self::assertStringContainsString( 'hcaptcha_metform_nonce', $template );
 		self::assertStringNotContainsString( 'data-hcaptcha-html', $template );
+		self::assertDoesNotMatchRegularExpression( '~<input\b[^>]*(?<!/)>~i', $template );
+		self::assertStringContainsString( 'readOnly inputMode="none" autoComplete="new-password" tabIndex="-1"', $template );
 	}
 
 	/**
@@ -337,10 +379,14 @@ class FormTest extends HCaptchaPluginWPTestCase {
 				'form_id' => $form_id,
 			],
 		];
-		$hcap_form = $this->get_hcap_form( $args );
+		$hcap_form = str_replace(
+			'readonly inputmode="none" autocomplete="new-password" tabindex="-1"',
+			'readOnly inputMode="none" autoComplete="new-password" tabIndex="-1"',
+			$this->get_hcap_form( $args )
+		);
 		$expected  = sprintf(
 			'<div class="hcaptcha-metform-placeholder">%1$s</div>' . "\n" . '%2$s',
-			$hcap_form,
+			substr_replace( $hcap_form, ' /', strpos( $hcap_form, '>' ), 0 ),
 			$content
 		);
 

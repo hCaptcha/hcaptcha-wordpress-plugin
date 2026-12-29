@@ -19,6 +19,7 @@ use KB_Ajax_Advanced_Form;
 use KB_Ajax_Form;
 use ReflectionProperty;
 use RuntimeException;
+use Symfony\Component\DomCrawler\Crawler;
 
 /**
  * Keep independently configured Kadence CAPTCHA integrations isolated.
@@ -199,6 +200,77 @@ class CaptchaIsolationTest extends HCaptchaPluginWPTestCase {
 			'classic only, missing proof' => [ [ 'form' ], false ],
 			'both modules, valid proof'   => [ [ 'form', 'advanced_form' ], true ],
 			'both modules, missing proof' => [ [ 'form', 'advanced_form' ], false ],
+		];
+	}
+
+	/**
+	 * Native widget locators cannot borrow an exempt post's signed hCaptcha identity.
+	 *
+	 * @param string $locator Native post/widget locator.
+	 * @param bool   $proof   Whether to use the protected widget's valid proof.
+	 *
+	 * @dataProvider dp_widget_identity
+	 */
+	public function test_widget_identity( string $locator, bool $proof ): void {
+		$this->prepare_verify_request( 'sec003-hcaptcha-proof' );
+		$this->load_kadence_modules( [ 'form' ], true );
+		$exempt_id       = $this->create_classic_form( false );
+		$attrs           = parse_blocks( get_post( $exempt_id )->post_content )[0]['attrs'];
+		$attrs['postID'] = 0;
+		$content         = '<!-- wp:kadence/form ' . wp_json_encode( $attrs ) . ' --><form><div class="kadence-blocks-form-field kb-submit-field"></div></form><!-- /wp:kadence/form -->';
+		update_option( 'widget_block', [ $exempt_id => [ 'content' => $content ] ] );
+		$attrs['postID']   = $exempt_id;
+		$attrs['uniqueID'] = 'sec003-exempt';
+		wp_update_post(
+			[
+				'ID'           => $exempt_id,
+				'post_content' => '<!-- wp:kadence/form ' . wp_json_encode( $attrs ) . ' --><form><div class="kadence-blocks-form-field kb-submit-field"></div></form><!-- /wp:kadence/form -->',
+			]
+		);
+		add_filter(
+			'hcap_protect_form',
+			static function ( $protect, $source, $id ) use ( $exempt_id ) {
+				return [ static::$plugin ] === $source && $exempt_id === $id ? false : $protect; },
+			10,
+			3
+		);
+		$html   = do_blocks( $proof ? $content : get_post( $exempt_id )->post_content );
+		$widget = ( new Crawler( $html ) )->filter( '[name="hcaptcha-widget-id"]' )->attr( 'value' );
+		if ( ! $proof ) {
+			self::assertStringNotContainsString( '<h-captcha', $html );
+		}
+		$post_id = 'exempt' === $locator ? (string) $exempt_id : ( 'widget' === $locator ? 'block-' . $exempt_id : $exempt_id . $locator );
+		$native  = KB_Ajax_Form::get_instance();
+		$form_id = 'exempt' === $locator ? 'sec003-exempt' : 'sec003-classic';
+		$args    = $this->set_method_accessibility( $native, 'get_form_args' )->invoke( $native, $post_id, $form_id );
+		self::assertSame( $form_id, $args['uniqueID'] );
+		self::assertSame( 'exempt' === $locator ? $exempt_id : 0, $args['postID'] );
+		$this->set_kadence_request( false, 'kb_process_ajax_submit' );
+		$_POST['_kb_form_post_id']             = $post_id;
+		$_POST['_kb_form_id']                  = $form_id;
+		$_POST['_kb_verify_email']             = '';
+		$_POST['kb_field_0']                   = 'Reader Name';
+		$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = $widget;
+		if ( ! $proof ) {
+			unset( $_POST['h-captcha-response'] );
+		}
+		$result  = $this->submit_classic_form();
+		$success = $proof || 'exempt' === $locator;
+		self::assertSame( $success, $result['json']['success'] );
+		self::assertCount( $success ? 1 : 0, $result['mail'] );
+	}
+
+	/**
+	 * Native widget selectors, including legitimate protected and exempt controls.
+	 *
+	 * @return array
+	 */
+	public function dp_widget_identity(): array {
+		return [
+			'prefixed widget borrows exemption' => [ 'block', false ],
+			'unknown widget borrows exemption'  => [ 'block-unknown', false ],
+			'protected widget proof'            => [ 'widget', true ],
+			'exempt saved post'                 => [ 'exempt', false ],
 		];
 	}
 

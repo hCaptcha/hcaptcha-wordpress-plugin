@@ -100,7 +100,6 @@ jobs:
 
     env:
       wp-plugin-directory: wordpress/wp-content/plugins/hcaptcha-wordpress-plugin
-      YARN_ENABLE_IMMUTABLE_INSTALLS: false
 
     steps:
       - name: Checkout code
@@ -119,7 +118,7 @@ jobs:
         run: |
           npm install --global corepack@0.36.0
           corepack enable
-          yarn install --no-immutable
+          yarn install --immutable
 
       - name: Audit JS dependencies
         working-directory: ${{ env.wp-plugin-directory }}

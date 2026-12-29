@@ -1855,14 +1855,15 @@ class ProtectContentTest extends HCaptchaWPTestCase {
 
 	/**
 	 * Failure to obtain entropy must not produce a clearance token.
-	 *
-	 * @runInSeparateProcess
-	 * @preserveGlobalState disabled
-	 * @group process-isolation-php74
 	 */
 	public function test_generate_token_fails_closed_when_entropy_fails(): void {
 		$subject = new ProtectContent();
-		require_once dirname( __DIR__ ) . '/Stubs/ProtectContent/random_bytes.php';
+		FunctionMocker::replace(
+			'random_bytes',
+			static function () {
+				throw new \Exception( 'entropy unavailable' );
+			}
+		);
 
 		$method = $this->set_method_accessibility( $subject, 'generate_token' );
 		self::assertSame( '', $method->invoke( $subject ) );

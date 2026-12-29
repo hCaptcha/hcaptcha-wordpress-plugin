@@ -27,6 +27,206 @@ use ReflectionException;
  * @group forminator
  */
 class FormTest extends HCaptchaPluginWPTestCase {
+	/** The client validation hint must not authorize payment-resource initialization. */
+	public function test_stripe_initialization_requires_proof(): void {
+		$subject = new Form();
+		$this->stop_payment_json();
+		Forminator_Front_Action::$module_id = 5;
+		$GLOBALS['wp_current_filter'][]     = 'wp_ajax_nopriv_forminator_update_payment_amount'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Reproduce the native dispatcher.
+		ob_start();
+		try {
+			$subject->remove_other_captcha_fields( [ 'stripe_validate_submission' => false ], null );
+			self::fail( 'An unverified payment preflight passed the native preparation filter.' );
+		} catch ( \RuntimeException $error ) {
+			self::assertSame( 'payment-response', $error->getMessage() );
+		} finally {
+			ob_end_clean();
+			array_pop( $GLOBALS['wp_current_filter'] );
+		}
+
+		$this->prepare_verify_post( 'hcaptcha_forminator_nonce', 'hcaptcha_forminator' );
+		$this->prepare_widget_id( 5 );
+		$data                               = $_POST; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Reuse the native prepared fields.
+		$data['stripe_validate_submission'] = false;
+		$GLOBALS['wp_current_filter'][]     = 'wp_ajax_forminator_update_payment_amount'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Authenticated dispatcher control.
+		try {
+			self::assertSame( $data, $subject->remove_other_captcha_fields( $data, null ) );
+			self::assertTrue( hcaptcha()->has_result );
+		} finally {
+			array_pop( $GLOBALS['wp_current_filter'] );
+		}
+	}
+
+	/**
+	 * Native visibility preparation must not upload a protected post image on a payment preflight.
+	 *
+	 * @param bool $exempt    Whether this saved form is explicitly exempt.
+	 * @param bool $signed_in Whether to use the authenticated native dispatcher.
+	 * @param bool $borrow    Whether the signed exemption belongs to another form.
+	 *
+	 * @dataProvider dp_native_payment_preflight_post_image
+	 */
+	public function test_native_payment_preflight_stops_post_image( bool $exempt, bool $signed_in, bool $borrow ): void {
+		if ( $signed_in ) {
+			wp_set_current_user(
+				self::factory()->user->create(
+					[
+						'user_login' => wp_generate_password( 12, false ),
+						'user_email' => wp_generate_password( 12, false ) . '@example.com',
+					]
+				)
+			);
+		}
+		$form_id = Forminator_API::add_form( 'Payment upload boundary' );
+		if ( $exempt ) {
+			add_filter(
+				'hcap_protect_form',
+				static function ( $protect, $source, $id ) use ( $form_id, $borrow ) {
+					return HCaptcha::get_class_source( Form::class ) === $source && $id === $form_id + ( $borrow ? 1 : 0 ) ? false : $protect;
+				},
+				10,
+				3
+			);
+		}
+		$field_id = Forminator_API::add_form_field(
+			$form_id,
+			'postdata',
+			[
+				'field_label' => 'Post',
+				'post_image'  => true,
+			]
+		);
+		self::assertIsString( $field_id );
+		$uploads = 0;
+		$objects = new \ReflectionProperty( \Forminator_Core::class, 'field_objects' );
+		$objects->setAccessible( true );
+		$original = $objects->getValue();
+		$fields   = $original;
+		$field    = Mockery::mock( $fields['postdata'] )->makePartial();
+		$field->shouldReceive( 'upload_post_image' )->andReturnUsing(
+			static function () use ( &$uploads ): array {
+				++$uploads;
+
+				return [
+					'attachment_id' => 0,
+					'uploaded_file' => 0,
+				];
+			}
+		);
+		$fields['postdata'] = $field;
+		$objects->setValue( null, $fields );
+		new Form();
+		$this->stop_payment_json();
+		$_POST                               = [
+			'action'                     => 'forminator_update_payment_amount',
+			'form_id'                    => $form_id,
+			'forminator_nonce'           => wp_create_nonce( 'forminator_submit_form' . $form_id ),
+			'stripe_validate_submission' => false,
+			HCaptcha::HCAPTCHA_WIDGET_ID => HCaptcha::widget_id_value(
+				[
+					'source'  => HCaptcha::get_class_source( Form::class ),
+					'form_id' => $form_id + ( $borrow ? 1 : 0 ),
+				]
+			),
+		];
+		$_FILES[ $field_id . '-post-image' ] = [
+			'name'     => 'example.jpg',
+			'tmp_name' => 'native-upload-fixture',
+			'error'    => UPLOAD_ERR_OK,
+			'size'     => 12,
+		];
+		\Forminator_CForm_Front_Action::$is_fields_visibility_checked = false;
+		ob_start();
+		try {
+			do_action( 'wp_ajax_' . ( $signed_in ? '' : 'nopriv_' ) . 'forminator_update_payment_amount' );
+		} catch ( \RuntimeException $error ) {
+			self::assertSame( 'payment-response', $error->getMessage() );
+		} finally {
+			ob_end_clean();
+			unset( $_FILES[ $field_id . '-post-image' ] );
+			$objects->setValue( null, $original );
+			wp_set_current_user( 0 );
+		}
+		self::assertSame( $exempt && ! $borrow ? 1 : 0, $uploads );
+	}
+
+	/**
+	 * Protected and explicitly exempt forms use both current native authentication paths.
+	 *
+	 * @return array
+	 */
+	public function dp_native_payment_preflight_post_image(): array {
+		return [
+			'protected visitor'  => [ false, false, false ],
+			'protected member'   => [ false, true, false ],
+			'exempt visitor'     => [ true, false, false ],
+			'exempt member'      => [ true, true, false ],
+			'borrowed exemption' => [ true, false, true ],
+		];
+	}
+
+	/** Preserve native AJAX response semantics while stopping execution in the test. */
+	private function stop_payment_json(): void {
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter(
+			'wp_die_ajax_handler',
+			static function () {
+				return static function (): void {
+					throw new \RuntimeException( 'payment-response' );
+				};
+			}
+		);
+	}
+
+	/** Empty file controls remain valid on all payment preflight actions and authentication states. */
+	public function test_payment_preflights_accept_empty_file_controls(): void {
+		$subject                         = new Form();
+		$_FILES['postdata-1-post-image'] = [
+			'name'  => '',
+			'error' => UPLOAD_ERR_NO_FILE,
+		];
+		try {
+			$subject->reject_payment_uploads();
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput -- Inspect the native empty-file fixture.
+			self::assertSame( UPLOAD_ERR_NO_FILE, $_FILES['postdata-1-post-image']['error'] );
+		} finally {
+			unset( $_FILES['postdata-1-post-image'] );
+		}
+		foreach ( [ 'forminator_pp_create_order', 'forminator_update_payment_amount', 'forminator_check_stripe_checkout_session_status' ] as $action ) {
+			self::assertSame( 0, has_action( 'wp_ajax_' . $action, [ $subject, 'reject_payment_uploads' ] ) );
+			self::assertSame( 0, has_action( 'wp_ajax_nopriv_' . $action, [ $subject, 'reject_payment_uploads' ] ) );
+		}
+	}
+
+	/** Stripe's independent initialization proof must leave the form timing token for final submission. */
+	public function test_stripe_initialization_preserves_form_timing_token(): void {
+		$subject = new Form();
+		$this->prepare_verify_post( 'hcaptcha_forminator_nonce', 'hcaptcha_forminator' );
+		$this->prepare_widget_id( 5 );
+		remove_all_filters( 'hcap_verify_fst_token' );
+		$payload = [
+			'post_id'   => 123,
+			'issued_at' => time() - 10,
+			'ttl'       => 600,
+			'token_id'  => str_repeat( 'a', 32 ),
+		];
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Native legacy timing-token fixture.
+		$data                    = base64_encode( wp_json_encode( $payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
+		$sig                     = wp_hash( $data );
+		$_POST['hcap_fst_token'] = $data . '-' . $sig;
+		set_transient( 'hcap_fst_nonce_' . $sig, $payload, 600 );
+		Forminator_Front_Action::$module_id = 5;
+		$GLOBALS['wp_current_filter'][]     = 'wp_ajax_nopriv_forminator_update_payment_amount'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Native dispatcher fixture.
+		try {
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Reuse the native prepared fields.
+			$subject->remove_other_captcha_fields( $_POST, null );
+			self::assertSame( $payload, get_transient( 'hcap_fst_nonce_' . $sig ) );
+			$_POST['hcap_fst_token'] = $data . '-' . $sig;
+			self::assertTrue( ( new \HCaptcha\Helpers\FormSubmitTime() )->verify_token( 0 ) );
+		} finally {
+			array_pop( $GLOBALS['wp_current_filter'] );
+		}
+	}
 
 	/**
 	 * Plugin relative path.

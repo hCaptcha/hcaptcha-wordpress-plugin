@@ -23,6 +23,7 @@ use HCaptcha\Passster\UnlockGrant;
 use HCaptcha\ProtectContent\ProtectContent;
 use HCaptcha\Settings\PluginSettingsBase;
 use HCaptcha\Settings\SettingsStorage;
+use HCaptcha\SupportCandy\ChatbotGrant;
 use HCaptcha\WC\OrderPayGrant;
 use HCaptcha\Wordfence\LoginGrant;
 use KAGG\Settings\Abstracts\SettingsBase;
@@ -133,6 +134,7 @@ function hcap_cleanup_site_data( array $options ): void {
 	BookingGrant::delete_all();
 	CheckoutGrant::delete_all();
 	DonationGrant::delete_all();
+	ChatbotGrant::delete_all();
 	LoginGrant::delete_all();
 	PaymentGrant::delete_all();
 	PayPalGrant::delete_all();

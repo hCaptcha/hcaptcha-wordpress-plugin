@@ -14,34 +14,12 @@ namespace HCaptcha\Tests\Integration\EasyDigitalDownloads;
 
 use HCaptcha\EasyDigitalDownloads\Register;
 use HCaptcha\Helpers\HCaptcha;
-use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use EDD\Utils\Messages;
 
 /**
  * Exercise the native email policy through the production API.
  */
-class RegisterEmailPolicyTest extends HCaptchaPluginWPTestCase {
-
-	/**
-	 * Native plugin entry file.
-	 *
-	 * @var string
-	 */
-	protected static $plugin = 'easy-digital-downloads/easy-digital-downloads.php';
-
-	/**
-	 * Replay EDD's deferred bootstrap; registration projection does not need cart init callbacks.
-	 *
-	 * @var string[]
-	 */
-	protected static array $plugin_load_hooks = [ 'plugins_loaded' ];
-
-	/**
-	 * Replay bootstrap when WPTestCase resets action counters.
-	 *
-	 * @var bool
-	 */
-	protected static bool $force_plugin_load_hooks = true;
+class RegisterEmailPolicyTest extends EasyDigitalDownloadsTestCase {
 
 	/**
 	 * Prepare deterministic form protection.

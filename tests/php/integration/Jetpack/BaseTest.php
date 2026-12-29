@@ -616,9 +616,10 @@ class BaseTest extends JetpackTestCase {
 	public function test_editor_enqueue_scripts(): void {
 		$admin_handle   = 'admin-jetpack';
 		$args           = [
-			'action' => 'hcaptcha_jetpack',
-			'name'   => 'hcaptcha_jetpack_nonce',
-			'id'     => [
+			'nonce_referer' => false,
+			'action'        => 'hcaptcha_jetpack',
+			'name'          => 'hcaptcha_jetpack_nonce',
+			'id'            => [
 				'source'  => [ 'jetpack/jetpack.php' ],
 				'form_id' => 'contact',
 			],

@@ -1407,7 +1407,9 @@ class HCaptcha {
 	 * @return string
 	 */
 	private static function hash_id( string $hashed_id_field, string $encoded_id ): string {
-		return wp_hash( $hashed_id_field . '|' . $encoded_id );
+		$site = get_current_blog_id() . '|' . untrailingslashit( set_url_scheme( (string) get_option( 'home' ), 'https' ) );
+
+		return wp_hash( $site . '|' . $hashed_id_field . '|' . $encoded_id );
 	}
 
 	/**

@@ -26,6 +26,13 @@ class Gateway {
 	private static bool $verified = false;
 
 	/**
+	 * Verified card form awaiting native checkout validation before Stripe creates its intent.
+	 *
+	 * @var array
+	 */
+	private static array $stripe_form = [];
+
+	/**
 	 * Both login and checkout use the same hooks, registered once by WordPress.
 	 *
 	 * @return void
@@ -37,6 +44,8 @@ class Gateway {
 		add_action( 'edd_gateway_paypal_commerce', [ self::class, 'verify_gateway' ], PHP_INT_MIN );
 		add_action( 'wp_ajax_edds_update_intent', [ self::class, 'verify_card_change' ], 0 );
 		add_action( 'wp_ajax_nopriv_edds_update_intent', [ self::class, 'verify_card_change' ], 0 );
+		add_action( 'wp_ajax_edds_create_payment', [ self::class, 'verify_stripe_payment' ], 0 );
+		add_action( 'wp_ajax_nopriv_edds_create_payment', [ self::class, 'verify_stripe_payment' ], 0 );
 		add_filter( 'edd/actions/router/blocked_hooks', [ self::class, 'block_gateway_hooks' ] );
 		add_filter( 'rest_dispatch_request', [ self::class, 'verify_rest' ], 9, 3 );
 	}
@@ -103,7 +112,14 @@ class Gateway {
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
 	public static function verify_gateway(): void {
-		$error = self::$verified ? null : self::verify( self::get_ajax_form() );
+		$error             = self::$verified ? null : self::verify( self::get_ajax_form() );
+		$form              = self::$stripe_form;
+		self::$stripe_form = [];
+
+		if ( null === $error && $form && doing_action( 'edd_gateway_stripe' ) && ! CheckoutGrant::keep_stripe( $form ) ) {
+			// Store the final callback's proof before Stripe can charge the buyer.
+			$error = hcap_get_error_messages()['already-seen-response'];
+		}
 
 		if ( null === $error ) {
 			return;
@@ -115,6 +131,27 @@ class Gateway {
 
 		// The buyer can pay at the checkout, which has its own widget.
 		edd_send_back_to_checkout();
+	}
+
+	/**
+	 * Verify finalization before EDD can rebuild a missing purchase session and authenticate a buyer.
+	 *
+	 * @return void
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	public static function verify_stripe_payment(): void {
+		if ( ! function_exists( '_edds_map_form_data_to_request' ) ) {
+			return;
+		}
+
+		// Use the native projection before its priority-ten callback reads credentials.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verification below includes the widget nonce.
+		_edds_map_form_data_to_request( $_POST );
+		$error = self::verify( self::get_ajax_form(), false, true );
+
+		if ( null !== $error ) {
+			wp_send_json_error( [ 'message' => $error ] );
+		}
 	}
 
 	/**
@@ -154,13 +191,18 @@ class Gateway {
 	public static function verify_ajax(): void {
 		foreach ( [ 'edds_process_purchase_form', 'edds_prb_ajax_process_checkout', 'edd_square_process_checkout_form' ] as $action ) {
 			if ( doing_action( 'wp_ajax_' . $action ) || doing_action( 'wp_ajax_nopriv_' . $action ) ) {
-				$error = self::verify( self::get_ajax_form(), 'edds_process_purchase_form' === $action );
+				$form  = self::get_ajax_form();
+				$error = self::verify( $form, 'edds_process_purchase_form' === $action );
 				if ( null !== $error ) {
 					if ( 'edd_square_process_checkout_form' === $action && function_exists( 'edd_set_error' ) ) {
 						edd_set_error( 'hcaptcha', $error );
 					}
 
 					wp_send_json_error( [ 'message' => $error ] );
+				}
+
+				if ( 'edds_process_purchase_form' === $action && true === ( API::get_siteverify_response()['success'] ?? false ) ) {
+					self::$stripe_form = $form;
 				}
 
 				return;
@@ -219,12 +261,13 @@ class Gateway {
 	/**
 	 * Choose the same widget as the checkout renderer.
 	 *
-	 * @param array $form    Native checkout data.
-	 * @param bool  $checked Whether EDD could have already checked this form via AJAX.
+	 * @param array $form         Native checkout data.
+	 * @param bool  $checked      Whether EDD could have already checked this form via AJAX.
+	 * @param bool  $stripe_final Whether this is the final callback after Stripe confirmed the intent.
 	 *
 	 * @return string|null
 	 */
-	private static function verify( array $form, bool $checked = false ): ?string {
+	private static function verify( array $form, bool $checked = false, bool $stripe_final = false ): ?string {
 		$settings = hcaptcha()->settings();
 		$checkout = $settings->is( 'easy_digital_downloads_status', 'checkout' );
 		$login    = isset( $form['edd_login_submit'] ) || 'needs-to-login' === sanitize_text_field( $form['edd-purchase-var'] ?? '' );
@@ -248,7 +291,11 @@ class Gateway {
 			[ is_string( $email ) ? sanitize_email( $email ) : '' ]
 		);
 
-		$error = $checked ? CheckoutGrant::verify( $entry ) : API::verify( $entry );
+		if ( $stripe_final ) {
+			$error = CheckoutGrant::verify_stripe( $entry );
+		} else {
+			$error = $checked ? CheckoutGrant::verify( $entry ) : API::verify( $entry );
+		}
 
 		self::$verified = self::$verified || null === $error;
 

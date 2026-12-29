@@ -99,6 +99,8 @@ class CF7 extends Base {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function wpcf7_shortcode( $output, string $tag, $attr, array $m ): string {
+		global $shortcode_tags;
+
 		$output = (string) $output;
 
 		if ( 'wpb-pcf-button' === $tag && '' !== $output ) {
@@ -110,6 +112,11 @@ class CF7 extends Base {
 		}
 
 		if ( ! in_array( $tag, [ 'contact-form-7', 'contact-form' ], true ) ) {
+			return $output;
+		}
+
+		// Jetpack also registers the legacy [contact-form] shortcode.
+		if ( 'contact-form' === $tag && 'wpcf7_contact_form_tag_func' !== ( $shortcode_tags[ $tag ] ?? null ) ) {
 			return $output;
 		}
 
@@ -694,6 +701,13 @@ class CF7 extends Base {
 			}
 
 			$entry['data'][ $name ] = $value;
+		}
+
+		// Brevo maps all submitted names, not only CF7 email tags, to its EMAIL attribute.
+		$brevo = $contact_form->prop( 'sendinblue' );
+		if ( ( ! empty( $brevo['enable_contact_list'] ) || ! empty( $brevo['enable_transactional_email'] ) ) && function_exists( 'wpcf7_sendinblue_collect_parameters' ) ) {
+			$params   = wpcf7_sendinblue_collect_parameters();
+			$emails[] = $params['EMAIL'] ?? '';
 		}
 
 		$entry = EntryData::with_emails( $entry, $emails );

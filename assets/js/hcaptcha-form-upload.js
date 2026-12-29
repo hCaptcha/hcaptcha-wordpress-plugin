@@ -258,7 +258,7 @@ XMLHttpRequest.prototype.open = function( method, url, ...args ) {
 // The form that the visitor has used last.
 let lastForm = null;
 
-[ 'click', 'change', 'drop' ].forEach( ( type ) => {
+[ 'pointerdown', 'keydown', 'click', 'change', 'drop' ].forEach( ( type ) => {
 	document.addEventListener(
 		type,
 		( { target } ) => {
@@ -310,6 +310,9 @@ function uploadForm( endpoint, data ) {
 	if ( action === 'wpforms_upload_chunk_init' && /^\d+$/.test( id ) ) {
 		return [ findForm( '#wpforms-form-' + id ), 'hcaptcha_wpforms_nonce' ];
 	}
+	if ( [ 'wpforms_paypal_commerce_create_order', 'wpforms_paypal_commerce_create_subscription', 'wpforms_paypal_commerce_subscription_processor_create' ].includes( action ) && /^\d+$/.test( data.get( 'wpforms[id]' ) ) ) {
+		return [ findForm( '#wpforms-form-' + data.get( 'wpforms[id]' ) ), 'hcaptcha_wpforms_nonce' ];
+	}
 	if ( action === 'fluentform_file_upload' && /^\d+$/.test( data.get( 'formId' ) ) ) {
 		const formId = data.get( 'formId' );
 		const root = findForm( `form.frm-fluent-form[data-form_id="${ formId }"]` ) ||
@@ -318,7 +321,7 @@ function uploadForm( endpoint, data ) {
 			document.querySelector( `.h-captcha-hidden[data-form-id="${ formId }"]` );
 		return [ root, 'hcaptcha_fluentform_nonce' ];
 	}
-	if ( action === 'forminator_multiple_file_upload' && /^\d+$/.test( id ) ) {
+	if ( [ 'forminator_multiple_file_upload', 'forminator_update_payment_amount' ].includes( action ) && /^\d+$/.test( id ) ) {
 		return [ findForm( '#forminator-module-' + id ), 'hcaptcha_forminator_nonce' ];
 	}
 	if ( action === 'frm_submit_dropzone' && /^\d+$/.test( id ) ) {
@@ -351,8 +354,29 @@ function trackRequest( xhr ) {
 		request.reject();
 		abort.call( xhr );
 	};
+	request.abort = () => xhr.abort();
 
 	return request;
+}
+
+/**
+ * Initialize payment fields after the visitor starts using their form.
+ *
+ * @param {HTMLElement}              root    Native form.
+ * @param {Object}                   request Pending request.
+ * @param {string}                   nonce   Nonce field name.
+ * @param {FormData}                 body    Native payment fields without files.
+ * @param {function(FormData): void} forward Original send operation.
+ */
+async function initializePayment( root, request, nonce, body, forward ) {
+	while ( root.isConnected && request.state() === 'pending' && lastForm !== root && ! root.querySelector( '[name="h-captcha-response"]' )?.value ) {
+		await new Promise( ( resolve ) => window.setTimeout( resolve, 200 ) );
+	}
+	if ( root.isConnected && request.state() === 'pending' ) {
+		queueUpload( root, request, nonce, body, forward );
+	} else {
+		request.abort();
+	}
 }
 
 XMLHttpRequest.prototype.send = function( data ) {
@@ -363,12 +387,75 @@ XMLHttpRequest.prototype.send = function( data ) {
 		return send.call( this, data );
 	}
 
-	const body = init ? new URLSearchParams( data ) : data;
+	const payment = data instanceof FormData && data.get( 'action' ) === 'forminator_update_payment_amount';
+	let body = data;
+	if ( init ) {
+		body = new URLSearchParams( data );
+	}
 	const form = uploadForm( endpoint, body );
 	if ( ! form[ 0 ]?.querySelector( '[name="hcaptcha-widget-id"]' ) ) {
 		return send.call( this, data );
 	}
 
 	const [ root, nonce ] = form;
+	if ( payment ) {
+		if ( ! root.querySelector( 'h-captcha, .h-captcha' ) ) {
+			return send.call( this, data );
+		}
+		body = new FormData();
+		// Native visibility preparation can upload post images; protected initialization needs only scalar fields.
+		for ( const [ name, value ] of data ) {
+			if ( typeof value === 'string' ) {
+				body.append( name, value );
+			}
+		}
+		initializePayment( root, trackRequest( this ), nonce, body, ( proof ) => send.call( this, proof ) );
+		return;
+	}
 	queueUpload( root, trackRequest( this ), nonce, body, ( proof ) => send.call( this, init ? proof.toString() : proof ) );
 };
+
+// Current WPForms PayPal Commerce uses fetch before its final form submission.
+const nativeFetch = window.fetch;
+if ( typeof nativeFetch === 'function' ) {
+	window.fetch = function( input, options ) {
+		const endpoint = new URL( typeof input === 'string' || input instanceof URL ? input : input.url, document.baseURI );
+		const action = endpoint.searchParams.get( 'action' ) || '';
+		if ( endpoint.origin !== window.location.origin || ! endpoint.pathname.endsWith( '/admin-ajax.php' ) ||
+			! /^wpforms_paypal_commerce_(?:create_order|create_subscription|subscription_processor_create)$/.test( action ) ||
+			options?.method?.toUpperCase() !== 'POST' || ! ( options.body instanceof FormData ) ) {
+			return nativeFetch.call( this, input, options );
+		}
+		const form = uploadForm( endpoint, options.body );
+		if ( ! form[ 0 ]?.querySelector( '[name="hcaptcha-widget-id"]' ) ) {
+			return nativeFetch.call( this, input, options );
+		}
+		const [ root, nonce ] = form;
+		const request = jQuery.Deferred();
+		return new Promise( ( resolve, reject ) => {
+			const abort = () => {
+				request.reject();
+				reject( new DOMException( 'The request was aborted.', 'AbortError' ) );
+			};
+			request.abort = abort;
+			if ( options.signal?.aborted ) {
+				abort();
+				return;
+			}
+			options.signal?.addEventListener( 'abort', abort, { once: true } );
+			request.always( () => options.signal?.removeEventListener( 'abort', abort ) );
+			queueUpload( root, request, nonce, options.body, ( proof ) => {
+				nativeFetch.call( this, input, { ...options, body: proof } ).then(
+					( response ) => {
+						request.resolve();
+						resolve( response );
+					},
+					( error ) => {
+						request.reject();
+						reject( error );
+					},
+				);
+			} );
+		} );
+	};
+}

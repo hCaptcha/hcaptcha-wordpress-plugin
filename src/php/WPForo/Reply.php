@@ -11,6 +11,8 @@ namespace HCaptcha\WPForo;
  * Class Reply.
  */
 class Reply extends Base {
+	/** Native validation before a reply is edited. */
+	protected const EDIT_HOOK = 'wpforo_edit_post_data_filter';
 
 	/**
 	 * Nonce action.

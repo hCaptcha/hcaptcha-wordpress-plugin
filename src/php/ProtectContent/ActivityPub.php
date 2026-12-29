@@ -85,6 +85,13 @@ class ActivityPub {
 		}
 
 		$data = $response->get_data();
+		if ( preg_match( '#^/activitypub/[^/]+/(?:users|actors)/([1-9][0-9]*)/?$#i', $request->get_route(), $match ) ) {
+			$user = get_userdata( (int) $match[1] );
+			if ( $user && ( $data['url'] ?? '' ) === get_author_posts_url( $user->ID, $user->user_nicename ) && $this->protection->is_hidden_author( $user ) ) {
+				$data['summary'] = '';
+				unset( $data['summaryMap'] );
+			}
+		}
 
 		foreach ( [ 'orderedItems', 'items' ] as $key ) {
 			if ( isset( $data[ $key ] ) && is_array( $data[ $key ] ) ) {

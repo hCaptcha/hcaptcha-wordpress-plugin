@@ -16,10 +16,10 @@ use EDD\Actions\Router;
 use EDD\Utils\Messages;
 use EDD\Utils\Tokenizer;
 use HCaptcha\EasyDigitalDownloads\Checkout;
+use HCaptcha\EasyDigitalDownloads\CheckoutGrant;
 use HCaptcha\EasyDigitalDownloads\Gateway;
 use HCaptcha\EasyDigitalDownloads\Login;
 use HCaptcha\Helpers\HCaptcha;
-use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use WPDieException;
 
 /**
@@ -28,7 +28,7 @@ use WPDieException;
  * @group easy-digital-downloads
  * @group easy-digital-downloads-checkout
  */
-class CheckoutPurchaseTest extends HCaptchaPluginWPTestCase {
+class CheckoutPurchaseTest extends EasyDigitalDownloadsTestCase {
 
 	/**
 	 * EDD action of the classic purchase form.
@@ -39,6 +39,11 @@ class CheckoutPurchaseTest extends HCaptchaPluginWPTestCase {
 	 * EDD action of the Stripe purchase form with the card fields.
 	 */
 	private const STRIPE = 'wp_ajax_nopriv_edds_process_purchase_form';
+
+	/**
+	 * Native callback after Stripe confirms the card payment.
+	 */
+	private const STRIPE_FINAL = 'wp_ajax_nopriv_edds_create_payment';
 
 	/**
 	 * EDD action of Apple Pay and Google Pay on a product page.
@@ -64,27 +69,6 @@ class CheckoutPurchaseTest extends HCaptchaPluginWPTestCase {
 	 * Field which makes EDD check the form without a purchase.
 	 */
 	private const AJAX_CHECK = [ 'edd_ajax' => 'true' ];
-
-	/**
-	 * Native plugin entry file.
-	 *
-	 * @var string
-	 */
-	protected static $plugin = 'easy-digital-downloads/easy-digital-downloads.php';
-
-	/**
-	 * Replay EDD's deferred bootstrap after test setup.
-	 *
-	 * @var string[]
-	 */
-	protected static array $plugin_load_hooks = [ 'plugins_loaded' ];
-
-	/**
-	 * Restore plugin callbacks after WordPress resets test hooks.
-	 *
-	 * @var bool
-	 */
-	protected static bool $force_plugin_load_hooks = true;
 
 	/**
 	 * Request state before each test.
@@ -135,6 +119,7 @@ class CheckoutPurchaseTest extends HCaptchaPluginWPTestCase {
 	 */
 	public function setUp(): void {
 		parent::setUp();
+		CheckoutGrant::delete_all();
 
 		// phpcs:ignore WordPress.Security.NonceVerification -- Preserve test request globals.
 		$this->request = [ $_GET, $_POST, $_REQUEST, $_COOKIE ];
@@ -167,6 +152,7 @@ class CheckoutPurchaseTest extends HCaptchaPluginWPTestCase {
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
 	public function tearDown(): void {
+		CheckoutGrant::delete_all();
 		edd_empty_cart();
 		Messages::clear();
 		wp_set_current_user( 0 );
@@ -400,6 +386,8 @@ class CheckoutPurchaseTest extends HCaptchaPluginWPTestCase {
 
 		$this->prepare_form( $module );
 		Router::reset();
+		// Current EDD also rejects direct gateway dispatches in its own router, independently of hCaptcha.
+		$blocked = $blocked || version_compare( EDD_VERSION, '3.7.4', '>=' );
 
 		self::assertSame( $blocked, Router::is_blocked( 'edd_gateway_stripe' ) );
 		self::assertSame( $blocked, Router::is_blocked( 'edd_gateway_manual' ) );
@@ -449,6 +437,95 @@ class CheckoutPurchaseTest extends HCaptchaPluginWPTestCase {
 
 		self::assertTrue( $this->send_form( self::UPDATE, $card + [ 'h-captcha-response' => '' ] ) );
 		self::assertSame( 4, $this->siteverify );
+	}
+
+	/**
+	 * The final Stripe callback must not re-enter native credential validation without a proof.
+	 *
+	 * @param bool $valid Whether the form has a fresh hCaptcha response.
+	 *
+	 * @dataProvider dp_test_stripe_final_login
+	 * @noinspection PhpUndefinedFunctionInspection
+	 */
+	public function test_stripe_final_login( bool $valid ): void {
+		// Current EDD still supports this checkout mode, including stores with directly managed Stripe keys.
+		self::assertSame( 'card-elements', edds_get_elements_mode() );
+		self::assertNotFalse( has_action( 'wp_ajax_nopriv_edds_create_payment', 'edds_create_payment' ) );
+		$user_id = self::factory()->user->create(
+			[
+				'user_login' => 'edd_final_' . wp_generate_password( 12, false ),
+				'user_email' => wp_generate_password( 12, false ) . '@example.com',
+				'user_pass'  => 'Buyer-password-1',
+			]
+		);
+		$this->prepare_form();
+		hcaptcha()->settings()->set( 'set_min_submit_time', [] );
+		$form = array_merge(
+			$this->form,
+			[
+				'edd-purchase-var'   => 'needs-to-login',
+				'edd_user_login'     => get_userdata( $user_id )->user_login,
+				'edd_user_pass'      => 'Buyer-password-1',
+				'h-captcha-response' => $valid ? $this->form['h-captcha-response'] : '',
+			]
+		);
+		edd_set_purchase_session( [] );
+		$_POST     = [
+			'form_data' => http_build_query( $form ),
+			'intent'    => [ 'id' => 'pi_local_boundary' ],
+		];
+		$_REQUEST  = $_POST; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$logged_in = 0;
+		$login     = static function () use ( &$logged_in ): void {
+			++$logged_in;
+			throw new WPDieException( 'The request is over.' );
+		};
+		$die       = static function (): void {
+			throw new WPDieException( 'The request is over.' );
+		};
+		$handler   = static function () use ( $die ) {
+			return $die;
+		};
+		$actions   = $GLOBALS['wp_current_filter'];
+		add_action( 'wp_login', $login );
+		add_filter( 'wp_die_ajax_handler', $handler );
+		ob_start();
+		try {
+			do_action( 'wp_ajax_nopriv_edds_create_payment' );
+		} catch ( WPDieException $e ) {
+			self::assertSame( 'The request is over.', $e->getMessage() );
+		} finally {
+			ob_end_clean();
+			remove_action( 'wp_login', $login );
+			remove_filter( 'wp_die_ajax_handler', $handler );
+			$GLOBALS['wp_current_filter'] = $actions; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		}
+		self::assertSame( $valid ? 1 : 0, $logged_in );
+	}
+
+	/**
+	 * Data provider for test_stripe_final_login().
+	 *
+	 * @return array
+	 */
+	public function dp_test_stripe_final_login(): array {
+		return [
+			'missing proof' => [ false ],
+			'fresh proof'   => [ true ],
+		];
+	}
+
+	/**
+	 * The accepted initialization carries one proof through the native final callback, without a second challenge.
+	 */
+	public function test_stripe_final_after_initialization(): void {
+		$this->prepare_form();
+		hcaptcha()->settings()->set( 'set_min_submit_time', [] );
+		self::assertTrue( $this->send_form( self::STRIPE ), $this->response );
+		self::assertTrue( $this->send_form( self::STRIPE_FINAL ) );
+		self::assertSame( 1, $this->siteverify );
+		self::assertFalse( $this->send_form( self::STRIPE_FINAL ) );
+		self::assertSame( 2, $this->siteverify );
 	}
 
 	/**
@@ -576,6 +653,7 @@ class CheckoutPurchaseTest extends HCaptchaPluginWPTestCase {
 			'edd-gateway'                => 'manual',
 			'edd_email'                  => 'buyer@example.com',
 			'edd_first'                  => 'Buyer',
+			'card_name'                  => 'Buyer',
 			'edd-process-checkout-nonce' => wp_create_nonce( 'edd-process-checkout' ),
 		];
 	}
@@ -589,7 +667,7 @@ class CheckoutPurchaseTest extends HCaptchaPluginWPTestCase {
 	 * @return bool Whether EDD has accepted the form.
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
-	private function send_form( string $hook, array $fields = [] ): bool {
+	private function send_form( string $hook, array $fields = [] ): bool { // phpcs:ignore Generic.Metrics.CyclomaticComplexity.TooHigh -- Native request variants share one dispatcher fixture.
 		$gateway = $fields['edd-gateway'] ?? ( self::PURCHASE === $hook ? 'manual' : 'stripe' );
 		$form    = array_merge( $this->form, [ 'edd-gateway' => $gateway ], $fields );
 		$_POST   = $form;
@@ -599,8 +677,9 @@ class CheckoutPurchaseTest extends HCaptchaPluginWPTestCase {
 			? 'edd_checkout_before_gateway'
 			: 'edd_gateway_' . $gateway;
 		$last_hook = self::UPDATE === $hook ? $hook : $last_hook;
+		$last_hook = self::STRIPE_FINAL === $hook ? $hook : $last_hook;
 
-		if ( self::STRIPE === $hook ) {
+		if ( in_array( $hook, [ self::STRIPE, self::STRIPE_FINAL ], true ) ) {
 			$timestamp = (string) time();
 			$_POST     = [
 				'form_data' => http_build_query( $form ),
@@ -653,6 +732,7 @@ class CheckoutPurchaseTest extends HCaptchaPluginWPTestCase {
 
 		hcaptcha()->has_result = false;
 		$this->set_protected_property( new Gateway(), 'verified', false );
+		$this->set_protected_property( new Gateway(), 'stripe_form', [] );
 		wp_set_current_user( $this->user_id );
 		edd_clear_errors();
 		add_action( $last_hook, $accept, 0 );

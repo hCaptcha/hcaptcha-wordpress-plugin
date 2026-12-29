@@ -31,6 +31,11 @@ use WP_REST_Request;
  * @group    wc
  */
 class CheckoutTest extends WooCommerceTestCase {
+	/** Private grants use direct database writes, so isolate them from other test submissions. */
+	public function setUp(): void {
+		parent::setUp();
+		\HCaptcha\WC\OrderPayGrant::delete_all();
+	}
 
 	/**
 	 * Test that the live WooCommerce plugin is loaded.
@@ -50,6 +55,7 @@ class CheckoutTest extends WooCommerceTestCase {
 	 * @noinspection PhpUndefinedFunctionInspection
 	 */
 	public function tearDown(): void {
+		\HCaptcha\WC\OrderPayGrant::delete_all();
 		if ( did_action( 'woocommerce_init' ) ) {
 			wc_clear_notices();
 		}
@@ -658,13 +664,40 @@ class CheckoutTest extends WooCommerceTestCase {
 		self::assertSame( '', $send() );
 		self::assertTrue( hcaptcha()->has_result );
 
-		// Signed-in customers create intents without hCaptcha.
-		$_POST = [];
-		wp_set_current_user( 1 );
+		// Customer accounts must not exempt a protected checkout's remote resource creation.
+		$_POST                 = [];
+		hcaptcha()->has_result = false;
+		$user_id               = self::factory()->user->create(
+			[
+				'role'       => 'subscriber',
+				'user_login' => 'hcap_customer_' . wp_generate_uuid4(),
+				'user_email' => wp_generate_uuid4() . '@example.test',
+			]
+		);
+		self::assertIsInt( $user_id );
+		wp_set_current_user( $user_id );
+		$failure = json_decode( $send(), true );
+		self::assertIsArray( $failure );
+		self::assertFalse( $failure['success'] );
+		$this->prepare_verify_post( Checkout::NONCE, Checkout::ACTION );
+		$this->prepare_widget_id();
+		hcaptcha()->has_result = false;
 
 		self::assertSame( '', $send() );
-	}
 
+		// A deliberately exempt, signed checkout keeps its configured policy for customers.
+		$this->prepare_widget_id();
+		unset( $_POST['h-captcha-response'] );
+		hcaptcha()->has_result = false;
+		$before                = did_filter( 'pre_http_request' );
+		add_filter( 'hcap_protect_form', '__return_false' );
+		try {
+			self::assertSame( '', $send() );
+			self::assertSame( $before, did_filter( 'pre_http_request' ) );
+		} finally {
+			remove_filter( 'hcap_protect_form', '__return_false' );
+		}
+	}
 	/**
 	 * The order can have the response with which Stripe has created an intent for its payment method.
 	 *

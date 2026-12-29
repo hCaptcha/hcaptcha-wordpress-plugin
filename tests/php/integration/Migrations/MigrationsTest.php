@@ -137,6 +137,7 @@ class MigrationsTest extends HCaptchaWPTestCase {
 		];
 		$expected_settings    = [
 			Events::TABLE_CREATED_OPTION_NAME => 'on',
+			'mode'                            => General::MODE_LIVE,
 			'site_key'                        => 'legacy-site-key',
 			'secret_key'                      => 'legacy-secret-key',
 			'theme'                           => '',

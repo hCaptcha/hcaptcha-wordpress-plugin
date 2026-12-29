@@ -16,7 +16,6 @@ use EDD\Utils\Messages;
 use HCaptcha\EasyDigitalDownloads\Checkout;
 use HCaptcha\EasyDigitalDownloads\Gateway;
 use HCaptcha\Helpers\HCaptcha;
-use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 
 /**
  * Verify that native EDD checkout displays a CAPTCHA rejection.
@@ -24,28 +23,7 @@ use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
  * @group easy-digital-downloads
  * @group easy-digital-downloads-checkout
  */
-class CheckoutNoticeTest extends HCaptchaPluginWPTestCase {
-
-	/**
-	 * Native plugin entry file.
-	 *
-	 * @var string
-	 */
-	protected static $plugin = 'easy-digital-downloads/easy-digital-downloads.php';
-
-	/**
-	 * Replay EDD's deferred bootstrap after test setup.
-	 *
-	 * @var string[]
-	 */
-	protected static array $plugin_load_hooks = [ 'plugins_loaded' ];
-
-	/**
-	 * Restore plugin callbacks after WordPress resets test hooks.
-	 *
-	 * @var bool
-	 */
-	protected static bool $force_plugin_load_hooks = true;
+class CheckoutNoticeTest extends EasyDigitalDownloadsTestCase {
 
 	/**
 	 * Request state before each test.

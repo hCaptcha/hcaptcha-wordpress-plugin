@@ -23,6 +23,16 @@ use wpdb;
  * @group helpers-fst
  */
 class FormSubmitTimeTest extends HCaptchaWPTestCase {
+	/** Malformed transport values fail without a PHP type error. */
+	public function test_array_token_fails_normally(): void {
+		foreach ( [ [], [ 'invalid' ], [ [ 'nested' ] ] ] as $token ) {
+			$_POST['hcap_fst_token'] = $token;
+			$result                  = $this->subject->verify_token( 0 );
+
+			self::assertInstanceOf( WP_Error::class, $result );
+			self::assertSame( 'fst-missing-token', $result->get_error_code() );
+		}
+	}
 
 	/**
 	 * FormSubmitTime instance.

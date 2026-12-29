@@ -102,6 +102,10 @@ class Form {
 			add_action( 'wp_ajax_' . $action, [ $this, 'verify_upload' ], 0 );
 			add_action( 'wp_ajax_nopriv_' . $action, [ $this, 'verify_upload' ], 0 );
 		}
+		foreach ( [ 'wpforms_paypal_commerce_create_order', 'wpforms_paypal_commerce_create_subscription', 'wpforms_paypal_commerce_subscription_processor_create' ] as $action ) {
+			add_action( 'wp_ajax_' . $action, [ $this, 'verify_payment' ], 0 );
+			add_action( 'wp_ajax_nopriv_' . $action, [ $this, 'verify_payment' ], 0 );
+		}
 
 		add_action( 'wp_print_footer_scripts', [ $this, 'enqueue_scripts' ], 9 );
 	}
@@ -138,6 +142,34 @@ class Form {
 
 		if ( null !== $error_message ) {
 			wpforms()->obj( 'process' )->errors[ $form_data['id'] ]['footer'] = $wpforms_error_message ?: $error_message;
+		}
+	}
+
+	/**
+	 * Verify an independent proof before PayPal creates an order or subscription for the protected form.
+	 *
+	 * @return void
+	 */
+	public function verify_payment(): void {
+		// Match the native saved-form lookup before its priority-ten payment callback.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Native fields are normalized by get_entry(); verification includes the widget nonce.
+		$submitted = isset( $_POST['wpforms'] ) && is_array( $_POST['wpforms'] ) ? wp_unslash( $_POST['wpforms'] ) : [];
+		$form_id   = absint( $submitted['id'] ?? 0 );
+		$form_data = wpforms()->obj( 'form' )->get( $form_id, [ 'content_only' => true ] );
+
+		if ( ! is_array( $form_data ) || ! $this->process_hcaptcha( $form_data ) ) {
+			return;
+		}
+
+		if ( ! $this->mode_embed && $this->form_has_hcaptcha( $form_data ) ) {
+			$this->use_wpforms_settings();
+		}
+		$entry             = $this->get_entry( $submitted, $form_data );
+		$entry['keep_fst'] = true;
+		$error             = API::verify( $entry );
+
+		if ( null !== $error ) {
+			wp_send_json_error( $error, 403 );
 		}
 	}
 

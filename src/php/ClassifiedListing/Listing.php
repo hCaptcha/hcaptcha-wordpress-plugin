@@ -31,6 +31,7 @@ class Listing {
 		add_filter( 'rtcl_fb_extra_form_validation', [ $this, 'verify_builder' ] );
 
 		foreach ( [ 'rtcl_gallery_upload', 'rtcl_fb_gallery_image_upload', 'rtcl_fb_file_upload' ] as $action ) {
+			add_action( 'wp_ajax_' . $action, [ $this, 'verify_upload' ], 0 );
 			add_action( 'wp_ajax_nopriv_' . $action, [ $this, 'verify_upload' ], 0 );
 		}
 	}
@@ -39,9 +40,7 @@ class Listing {
 	public function add_captcha(): void {
 		$this->enqueue_refresh_tokens_script();
 
-		if ( ! is_user_logged_in() ) {
-			HCaptcha::enqueue_form_upload();
-		}
+		HCaptcha::enqueue_form_upload();
 
 		HCaptcha::form_display(
 			[

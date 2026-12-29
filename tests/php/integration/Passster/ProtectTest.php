@@ -24,6 +24,16 @@ use WP_REST_Server;
  * @group passster
  */
 class ProtectTest extends HCaptchaWPTestCase {
+	/** A link request must not change the timing policy of later REST batch operations. */
+	public function test_link_restores_minimum_submit_time(): void {
+		$subject = new Protect();
+		$request = new WP_REST_Request( 'POST', '/passster/v1/hash' );
+		$request->set_param( 'post_id', 123 );
+		$before = hcaptcha()->settings()->get( 'set_min_submit_time' );
+
+		self::assertFalse( $subject->verify_rest( null, null, $request )->get_data()['success'] );
+		self::assertSame( $before, hcaptcha()->settings()->get( 'set_min_submit_time' ) );
+	}
 
 	/**
 	 * Set up the test.
