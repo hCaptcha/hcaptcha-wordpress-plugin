@@ -797,9 +797,10 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 
 		self::assertNull( $method->invoke( $subject ) );
 
-		// Other trusted registrations keep their protection.
+		// A subsequent request still protects other trusted registrations after the stored settings change.
 		$form['args']['id']['form_id'] = 'other';
 		update_option( 'hcaptcha_auto_verify_form_' . hash( 'sha256', $path ), [ $form ], false );
+		$subject = new AutoVerify();
 
 		self::assertSame( [], $method->invoke( $subject ) );
 	}
@@ -1849,7 +1850,9 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 			]
 		);
 		$this->go_to( get_permalink( $id ) );
-		$subject = new AutoVerify();
+		$subject = Mockery::mock( AutoVerify::class )->makePartial();
+		// A valid signed widget can identify and verify the form before its CPT becomes available.
+		$subject->shouldReceive( 'verify' )->times( $valid ? 1 : 2 )->passthru();
 		$subject->init();
 		apply_filters( 'the_content', $this->get_test_content() );
 		$form = $this->get_registered_action_forms( '/early-forms/contact' )[0];
@@ -1889,10 +1892,25 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 			add_action( 'init', [ $subject, 'verify' ], -PHP_INT_MAX );
 			add_action(
 				'init',
+				static function () {
+					register_post_type( 'hcap_other_first', [ 'public' => true ] );
+					register_post_type( 'hcap_other_second', [ 'public' => true ] );
+				},
+				5
+			);
+			add_action(
+				'init',
 				static function () use ( $definition ) {
 					register_post_type( 'hcap_early', $definition );
 				},
 				10
+			);
+			add_action(
+				'init',
+				static function () {
+					register_post_type( 'hcap_other_last', [ 'public' => true ] );
+				},
+				15
 			);
 			add_action(
 				'init',
@@ -1906,10 +1924,13 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 			do_action( 'init' );
 			self::assertSame( $valid ? 0 : 403, $status );
 			self::assertSame( $valid ? 1 : 0, $handled );
-			self::assertFalse( has_action( 'registered_post_type', [ $subject, 'verify' ] ) );
+			self::assertFalse( has_action( 'registered_post_type', [ $subject, 'verify_post_type' ] ) );
 		} finally {
 			$GLOBALS['wp_filter']['init'] = $previous; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the site's hooks.
 			unregister_post_type( 'hcap_early' );
+			unregister_post_type( 'hcap_other_first' );
+			unregister_post_type( 'hcap_other_second' );
+			unregister_post_type( 'hcap_other_last' );
 		}
 	}
 
@@ -1935,9 +1956,11 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 		$_SERVER['REQUEST_URI']    = '/unrelated-handler';
 		$_GET                      = [];
 		$_POST                     = [ 'unrelated_action' => 'original-value' ];
-		$subject                   = new AutoVerify();
+		$subject                   = Mockery::mock( AutoVerify::class )->makePartial();
+		$subject->shouldReceive( 'verify' )->once()->passthru();
 		$subject->init();
 		$subject->verify();
+		self::assertFalse( has_action( 'registered_post_type', [ $subject, 'verify_post_type' ] ) );
 		register_post_type( 'hcap_unrelated', [ 'public' => true ] );
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Assert the original request remains available to its handler.
 		self::assertSame( [ 'unrelated_action' => 'original-value' ], $_POST );

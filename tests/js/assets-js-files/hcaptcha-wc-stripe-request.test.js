@@ -233,4 +233,31 @@ describe( 'Stripe checkout initialization', () => {
 		expect( data.get( 'h-captcha-response' ) ).toBe( 'token' );
 		request.resolve();
 	} );
+
+	test.each( [ true, false ] )( 'routes account initialization with its native nonce (protected: %s)', async ( protectedForm ) => {
+		document.body.innerHTML = `
+			<form class="checkout"><input name="hcaptcha_wc_checkout_nonce" value="unrelated"></form>
+			<form id="add_payment_method">
+				<input name="woocommerce-add-payment-method-nonce" value="account-context">
+				<input type="radio" name="payment_method" value="stripe_acss_debit" checked>
+				${ protectedForm ? `<input name="hcaptcha_wc_add_payment_method_nonce" value="account-proof">
+				<input name="hcaptcha-widget-id" value="signed-account">
+				<h-captcha class="h-captcha"><textarea name="h-captcha-response">account-token</textarea></h-captcha>` : '' }
+			</form>`;
+		const request = $.Deferred();
+		const send = jest.fn();
+		const options = { url: '/?wc-ajax=wc_stripe_init_setup_intent', xhr: () => ( { send } ) };
+		prefilter( options, {}, request );
+		options.xhr().send( 'payment_method_type=acss_debit&_ajax_nonce=stripe-nonce' );
+		await new Promise( ( resolve ) => setTimeout( resolve ) );
+		const data = new URLSearchParams( send.mock.calls[ 0 ][ 0 ] );
+
+		expect( data.get( 'woocommerce-add-payment-method-nonce' ) ).toBe( 'account-context' );
+		expect( data.get( 'payment_method' ) ).toBe( 'stripe_acss_debit' );
+		expect( data.get( '_ajax_nonce' ) ).toBe( 'stripe-nonce' );
+		expect( data.get( 'hcaptcha_wc_checkout_nonce' ) ).toBeNull();
+		expect( data.get( 'h-captcha-response' ) ).toBe( protectedForm ? 'account-token' : null );
+		expect( data.get( 'hcaptcha-widget-id' ) ).toBe( protectedForm ? 'signed-account' : null );
+		request.resolve();
+	} );
 } );

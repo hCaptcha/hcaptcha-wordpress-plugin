@@ -92,15 +92,26 @@ jQuery.ajaxPrefilter( ( options, original, request ) => {
 		const send = xhr.send.bind( xhr );
 		xhr.send = async ( body ) => {
 			const data = new URLSearchParams( body );
+			const account = url.searchParams.get( 'wc-ajax' ) === 'wc_stripe_init_setup_intent'
+				? document.querySelector( 'form#add_payment_method' ) : null;
+			const accountNonce = account?.querySelector( '[name="woocommerce-add-payment-method-nonce"]' );
+			if ( accountNonce ) {
+				data.set( accountNonce.name, accountNonce.value );
+				data.set( 'payment_method', account.querySelector( '[name="payment_method"]:checked' )?.value || 'stripe' );
+			}
 			// Stripe does not always send the order ID from the Pay for Order page.
-			const order = document.querySelector( 'form#order_review' );
-			const nonce = order && ! order.querySelector( '.hcaptcha-wc-checkout-proof' )
-				? 'hcaptcha_wc_order_pay_nonce'
-				: 'hcaptcha_wc_checkout_nonce';
-			const field = order ? order.querySelector( '[name="hcaptcha-widget-id"]' ) : document.querySelector( `[name="${ nonce }"]` );
+			const order = account || document.querySelector( 'form#order_review' );
+			let nonce = 'hcaptcha_wc_checkout_nonce';
+			if ( account ) {
+				nonce = 'hcaptcha_wc_add_payment_method_nonce';
+			} else if ( order && ! order.querySelector( '.hcaptcha-wc-checkout-proof' ) ) {
+				nonce = 'hcaptcha_wc_order_pay_nonce';
+			}
+			const fieldName = account ? nonce : 'hcaptcha-widget-id';
+			const field = order ? order.querySelector( `[name="${ fieldName }"]` ) : document.querySelector( `[name="${ nonce }"]` );
 			const root = field?.closest( '.hcaptcha-wc-checkout-proof, form, [data-block-name="woocommerce/checkout"]' );
 			if ( ! root || ! await waitForVisitor( root, data.get( 'payment_method_type' ), request ) ) {
-				send( body );
+				send( accountNonce ? data.toString() : body );
 				return;
 			}
 			// The server accepts the same response once more with the order.

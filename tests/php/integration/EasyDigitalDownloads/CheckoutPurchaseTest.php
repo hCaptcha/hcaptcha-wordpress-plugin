@@ -529,6 +529,56 @@ class CheckoutPurchaseTest extends EasyDigitalDownloadsTestCase {
 	}
 
 	/**
+	 * Wallet initialization must carry one proof to the shared final callback after the widget has reset.
+	 *
+	 * @param string $context Native wallet context.
+	 *
+	 * @dataProvider dp_test_wallet_final_after_initialization
+	 */
+	public function test_wallet_final_after_initialization( string $context ): void {
+		$this->prepare_form();
+		hcaptcha()->settings()->set( 'set_min_submit_time', [] );
+		self::assertTrue( $this->send_form( self::WALLET, [ 'context' => $context ] ), $this->response );
+
+		// The product page has no checkout form. Only the saved widget proof reaches the final callback.
+		if ( 'download' === $context ) {
+			foreach ( array_keys( $this->form ) as $name ) {
+				if ( 0 === strpos( $name, 'edd' ) && 'edd-process-checkout-nonce' !== $name ) {
+					unset( $this->form[ $name ] );
+				}
+			}
+		}
+
+		self::assertTrue( $this->send_form( self::STRIPE_FINAL ), $this->response );
+		self::assertSame( 1, $this->siteverify );
+		self::assertFalse( $this->send_form( self::STRIPE_FINAL ) );
+		self::assertSame( 2, $this->siteverify );
+	}
+
+	/**
+	 * Native wallet contexts that share Stripe's final callback.
+	 *
+	 * @return array
+	 */
+	public function dp_test_wallet_final_after_initialization(): array {
+		return [
+			'checkout wallet' => [ 'checkout' ],
+			'product wallet'  => [ 'download' ],
+		];
+	}
+
+	/**
+	 * Failed native wallet validation must not leave a proof for a later final callback.
+	 */
+	public function test_rejected_wallet_has_no_final_proof(): void {
+		$this->prepare_form();
+		hcaptcha()->settings()->set( 'set_min_submit_time', [] );
+		self::assertFalse( $this->send_form( self::WALLET, [ 'edd_email' => 'invalid-address' ] ) );
+		self::assertFalse( $this->send_form( self::STRIPE_FINAL ) );
+		self::assertSame( 2, $this->siteverify );
+	}
+
+	/**
 	 * A purchase link can send the buyer right to the gateway.
 	 *
 	 * @param string $gateway Payment gateway.
@@ -696,6 +746,7 @@ class CheckoutPurchaseTest extends EasyDigitalDownloadsTestCase {
 			add_action( 'edd_pre_process_purchase', 'edds_prb_process_overrides' );
 
 			$timestamp = (string) time();
+			$context   = $fields['context'] ?? 'download';
 			$_POST     = [
 				'email'         => $form['edd_email'],
 				'name'          => $form['edd_first'],
@@ -703,12 +754,11 @@ class CheckoutPurchaseTest extends EasyDigitalDownloadsTestCase {
 				'downloadId'    => $this->download_id,
 				'priceId'       => 'false',
 				'quantity'      => 1,
-				'context'       => 'download',
-				// The purchase link form with the widget.
-				'post_data'     => http_build_query( array_merge( $form, [ 'edd_action' => 'add_to_cart' ] ) ),
+				'context'       => $context,
 				'timestamp'     => $timestamp,
 				'token'         => Tokenizer::tokenize( $timestamp ),
 			];
+			$_POST[ 'checkout' === $context ? 'form_data' : 'post_data' ] = http_build_query( $form );
 		}
 
 		$_REQUEST = $_POST; // phpcs:ignore WordPress.Security.NonceVerification.Missing

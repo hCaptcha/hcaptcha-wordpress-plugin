@@ -64,6 +64,27 @@ class AutoVerify {
 	protected array $registry = [];
 
 	/**
+	 * Raw registration reads, scoped to this request and site.
+	 *
+	 * @var array
+	 */
+	private array $registration_cache = [];
+
+	/**
+	 * Legacy registration reads, scoped to this request and site.
+	 *
+	 * @var array
+	 */
+	private array $legacy_registration_cache = [];
+
+	/**
+	 * Unregistered post types selected by the current request.
+	 *
+	 * @var array
+	 */
+	private array $pending_post_types = [];
+
+	/**
 	 * Delete stored form registrations during plugin uninstallation.
 	 *
 	 * @return void
@@ -245,14 +266,14 @@ class AutoVerify {
 		$registered_form = $this->get_registered_form_for_request();
 
 		if ( null === $registered_form ) {
-			// A native CPT may not exist at this early init priority. Recheck before its later form handlers.
-			add_action( 'registered_post_type', [ $this, 'verify' ], -PHP_INT_MAX, 0 );
+			$this->defer_post_type_verification();
 
 			return;
 		}
 
 		// A response token belongs to one verification even when more types register later in the request.
-		remove_action( 'registered_post_type', [ $this, 'verify' ], -PHP_INT_MAX );
+		remove_action( 'registered_post_type', [ $this, 'verify_post_type' ], -PHP_INT_MAX );
+		$this->pending_post_types = [];
 
 		$args   = $registered_form['args'] ?? [];
 		$ajax   = $args['ajax'] ?? '';
@@ -273,6 +294,50 @@ class AutoVerify {
 					'response'  => 403,
 				]
 			);
+		}
+	}
+
+	/**
+	 * Retry only when a post type selected by the native request becomes available.
+	 *
+	 * @param string $post_type Registered post type.
+	 */
+	public function verify_post_type( string $post_type ): void {
+		if ( ! isset( $this->pending_post_types[ $post_type ] ) ) {
+			return;
+		}
+
+		remove_action( 'registered_post_type', [ $this, 'verify_post_type' ], -PHP_INT_MAX );
+		$this->pending_post_types = [];
+		$this->verify();
+	}
+
+	/**
+	 * Wait for a relevant CPT without retrying unrelated frontend submissions.
+	 */
+	private function defer_post_type_verification(): void {
+		remove_action( 'registered_post_type', [ $this, 'verify_post_type' ], -PHP_INT_MAX );
+		$this->pending_post_types = [];
+		$query_vars               = $this->get_request_query_vars();
+		$selectors                = array_intersect_key( $query_vars, array_flip( self::QUERY_SELECTORS ) );
+
+		if ( ! array_filter( array_filter( $selectors, 'is_scalar' ) ) ||
+			'wp-login.php' === basename( Request::filter_input( INPUT_SERVER, 'SCRIPT_NAME' ) ) ) {
+			return;
+		}
+
+		$post_id    = $this->get_query_post_id( $query_vars );
+		$post       = $post_id ? get_post( $post_id ) : null;
+		$post_types = $post ? [ $post->post_type ] : (array) ( $query_vars['post_type'] ?? [] );
+
+		foreach ( $post_types as $post_type ) {
+			if ( is_string( $post_type ) && '' !== $post_type && ! post_type_exists( $post_type ) ) {
+				$this->pending_post_types[ $post_type ] = true;
+			}
+		}
+
+		if ( $this->pending_post_types ) {
+			add_action( 'registered_post_type', [ $this, 'verify_post_type' ], -PHP_INT_MAX );
 		}
 	}
 
@@ -871,15 +936,7 @@ class AutoVerify {
 			return [];
 		}
 
-		$query_vars = [];
-
-		foreach ( array_merge( self::QUERY_SELECTORS, [ 'post_type' ] ) as $key ) {
-			// Preserve POST-before-GET precedence when collecting query variables.
-			// Nonce is verified later, in API::verify().
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash
-			$query_vars[ $key ] = $_POST[ $key ] ?? $_GET[ $key ] ?? '';
-		}
-
+		$query_vars = $this->get_request_query_vars();
 		$home_path  = $this->get_path( home_url( '/' ) );
 		$index_path = ( '/' === $home_path ? '' : $home_path ) . '/index.php';
 		$path       = $this->get_path( $this->get_request_uri() );
@@ -905,6 +962,23 @@ class AutoVerify {
 		];
 
 		return array_unique( $front ? array_merge( $keys, [ $home_path, $index_path ] ) : $keys );
+	}
+
+	/**
+	 * Collect native selectors using WordPress's POST-before-GET precedence.
+	 *
+	 * @return array
+	 */
+	private function get_request_query_vars(): array {
+		$query_vars = [];
+
+		foreach ( array_merge( self::QUERY_SELECTORS, [ 'post_type' ] ) as $key ) {
+			// Nonce is verified later, in API::verify().
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash
+			$query_vars[ $key ] = $_POST[ $key ] ?? $_GET[ $key ] ?? '';
+		}
+
+		return $query_vars;
 	}
 
 	/**
@@ -1152,9 +1226,11 @@ class AutoVerify {
 	 * @param array $forms_data Forms data to register.
 	 */
 	protected function update_form_registrations( array $forms_data ): void {
-		$transient        = get_transient( self::TRANSIENT );
-		$legacy_forms     = is_array( $transient ) ? $transient : [];
-		$registered_forms = $legacy_forms;
+		$this->registration_cache        = [];
+		$this->legacy_registration_cache = [];
+		$transient                       = get_transient( self::TRANSIENT );
+		$legacy_forms                    = is_array( $transient ) ? $transient : [];
+		$registered_forms                = $legacy_forms;
 
 		foreach ( $forms_data as $form_data ) {
 			$data         = wp_parse_args(
@@ -1476,17 +1552,7 @@ class AutoVerify {
 	 * @return array|null
 	 */
 	protected function get_registered_form( string $path ): ?array {
-		global $wpdb;
-
-		// An attacker can choose infinitely many missing paths. Do not retain each in core's shared notoptions cache.
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Avoid unbounded negative-cache entries on visitor-controlled keys.
-		$saved_forms  = maybe_unserialize( $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM $wpdb->options WHERE option_name = %s LIMIT 1", $this->get_option_name( $path ) ) ) );
-		$action_forms = is_array( $saved_forms ) ? $saved_forms : [];
-
-		if ( ! $action_forms ) {
-			$registered_forms = get_transient( self::TRANSIENT );
-			$action_forms     = (array) ( $registered_forms[ $path ] ?? [] );
-		}
+		$action_forms = $this->get_stored_action_forms( $path );
 
 		if ( ! $action_forms ) {
 			return null;
@@ -1523,6 +1589,39 @@ class AutoVerify {
 		$registered_form = apply_filters( 'hcap_auto_verify_unmatched_form', [], $path, $widget_id );
 
 		return is_array( $registered_form ) ? $registered_form : null;
+	}
+
+	/**
+	 * Read raw registrations once per site and path, without shared negative-cache entries.
+	 *
+	 * Ownership and submission matching are deliberately evaluated after this cache.
+	 *
+	 * @param string $path URL path.
+	 * @return array
+	 */
+	private function get_stored_action_forms( string $path ): array {
+		global $wpdb;
+
+		$site = get_current_blog_id();
+		if ( isset( $this->registration_cache[ $site ][ $path ] ) ) {
+			return $this->registration_cache[ $site ][ $path ];
+		}
+
+		// An attacker can choose infinitely many missing paths. Do not retain each in core's shared notoptions cache.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Request-local caching avoids persistent negative entries on visitor-controlled keys.
+		$saved_forms  = maybe_unserialize( $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM $wpdb->options WHERE option_name = %s LIMIT 1", $this->get_option_name( $path ) ) ) );
+		$action_forms = is_array( $saved_forms ) ? $saved_forms : [];
+
+		if ( ! $action_forms ) {
+			if ( ! isset( $this->legacy_registration_cache[ $site ] ) ) {
+				$this->legacy_registration_cache[ $site ] = (array) get_transient( self::TRANSIENT );
+			}
+			$action_forms = (array) ( $this->legacy_registration_cache[ $site ][ $path ] ?? [] );
+		}
+
+		$this->registration_cache[ $site ][ $path ] = $action_forms;
+
+		return $action_forms;
 	}
 
 	/**

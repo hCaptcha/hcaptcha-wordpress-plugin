@@ -57,6 +57,8 @@ class AddPaymentMethod {
 		add_filter( 'woocommerce_add_payment_method_form_is_valid', [ $this, 'verify' ] );
 		add_filter( 'wc_stripe_is_valid_create_and_confirm_setup_intent_captcha', [ $this, 'verify_stripe_confirmation' ] );
 		add_action( 'wc_ajax_wc_stripe_create_setup_intent', [ $this, 'verify_legacy_stripe' ], 0 );
+		add_action( 'wc_ajax_wc_stripe_init_setup_intent', [ $this, 'verify_stripe_initialization' ], 0 );
+		add_filter( 'script_loader_tag', [ $this, 'add_type_module' ], 10, 2 );
 		add_action( 'wp_ajax_create_setup_intent', [ $this, 'verify_woopayments' ], 0 );
 		add_filter( 'rest_request_before_callbacks', [ $this, 'protect_setup_intent' ], 10, 3 );
 	}
@@ -170,6 +172,10 @@ class AddPaymentMethod {
 	 * @return void
 	 */
 	private function enqueue_setup_script( string $form_id ): void {
+		if ( 'add_payment_method' === $form_id ) {
+			Checkout::enqueue_stripe_request();
+		}
+
 		OrderPay::register_payment_script();
 		wp_enqueue_script( OrderPay::SCRIPT_HANDLE );
 		wp_localize_script(
@@ -348,6 +354,45 @@ class AddPaymentMethod {
 		}
 
 		return null === $this->verify_card( Request::filter_input( INPUT_POST, 'payment_method' ) );
+	}
+
+	/**
+	 * Identify the account form with its native, user-bound WooCommerce nonce.
+	 *
+	 * A client-selected context or referer cannot select an unprotected integration.
+	 *
+	 * @return bool
+	 */
+	public static function is_stripe_setup_request(): bool {
+		$nonce = Request::filter_input( INPUT_POST, 'woocommerce-add-payment-method-nonce' );
+
+		return 'wc_ajax_wc_stripe_init_setup_intent' === current_action() &&
+			is_user_logged_in() && is_string( $nonce ) &&
+			(bool) wp_verify_nonce( $nonce, 'woocommerce-add-payment-method' );
+	}
+
+	/**
+	 * Non-deferred Stripe methods need a setup intent before the account form submits.
+	 */
+	public function verify_stripe_initialization(): void {
+		if ( ! self::is_stripe_setup_request() ) {
+			return;
+		}
+
+		if ( ! $this->verify_stripe_confirmation( true ) ) {
+			wp_send_json_error( [ 'error' => [ 'message' => hcap_get_error_messages()['fail'] ] ] );
+		}
+	}
+
+	/**
+	 * Load the shared Stripe initialization script as a module without checkout protection.
+	 *
+	 * @param string $tag    Script tag.
+	 * @param string $handle Script handle.
+	 * @return string
+	 */
+	public function add_type_module( string $tag, string $handle ): string {
+		return 'hcaptcha-wc-stripe-request' === $handle ? HCaptcha::add_type_module( $tag ) : $tag;
 	}
 
 	/**

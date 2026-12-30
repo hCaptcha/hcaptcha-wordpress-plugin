@@ -1193,6 +1193,12 @@ Instructions for popular native integrations are below:
 == Changelog ==
 
 = 5.8.0 =
+* Clear the page cache and CDN cache after the update. Pages cached before it contain old hCaptcha signatures and scripts, so forms on them can be rejected.
+* Fixed Apple Pay and Google Pay purchases in Easy Digital Downloads, including purchases from product pages.
+* Fixed adding saved payment methods with WooCommerce Stripe when checkout protection is enabled.
+* Fixed Stripe payment initialization when a Forminator form is embedded more than once.
+* Improved content visibility indexing across administrative and public requests.
+* Reduced database queries when checking frontend form submissions.
 * Fixed MetForm forms disappearing when hCaptcha was enabled.
 * Fixed duplicate hCaptcha widgets and failed submissions on Jetpack Classic forms when Contact Form 7 was active.
 * Preserved existing CAPTCHA keys when saving other Formidable Forms settings.

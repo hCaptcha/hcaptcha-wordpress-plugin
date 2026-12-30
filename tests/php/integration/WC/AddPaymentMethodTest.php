@@ -14,6 +14,7 @@ namespace HCaptcha\Tests\Integration\WC;
 
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\WC\AddPaymentMethod;
+use HCaptcha\WC\Checkout;
 use tad\FunctionMocker\FunctionMocker;
 use WC_Payment_Gateway;
 
@@ -413,6 +414,58 @@ class AddPaymentMethodTest extends WooCommerceTestCase {
 		);
 
 		self::assertTrue( $subject->verify( true ) );
+	}
+
+	/**
+	 * A non-deferred account method uses its own widget and carries one proof to the native form.
+	 */
+	public function test_stripe_initialization_uses_account_proof(): void {
+		wp_set_current_user( self::factory()->user->create() );
+		new Checkout();
+		$subject = new AddPaymentMethod();
+		$this->accept_response_once();
+		$this->prepare_verify_post( AddPaymentMethod::NONCE, AddPaymentMethod::ACTION );
+		$this->prepare_widget_id();
+		$_POST['payment_method']                       = 'stripe_acss_debit';
+		$_POST['woocommerce-add-payment-method-nonce'] = wp_create_nonce( 'woocommerce-add-payment-method' );
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter( 'wp_die_ajax_handler', static fn() => static function () {} );
+
+		ob_start();
+		do_action( 'wc_ajax_wc_stripe_init_setup_intent' );
+		self::assertSame( '', (string) ob_get_clean() );
+		self::assertSame( 1, $this->siteverify );
+
+		hcaptcha()->has_result = false;
+		self::assertTrue( $subject->verify( true ) );
+		self::assertSame( 1, $this->siteverify );
+		hcaptcha()->has_result = false;
+		self::assertFalse( $subject->verify( true ) );
+	}
+
+	/**
+	 * The native account nonce does not make a checkout widget valid for the account form.
+	 */
+	public function test_stripe_initialization_rejects_checkout_identity(): void {
+		wp_set_current_user( self::factory()->user->create() );
+		new Checkout();
+		new AddPaymentMethod();
+		$this->prepare_verify_post( AddPaymentMethod::NONCE, AddPaymentMethod::ACTION );
+		$this->prepare_widget_id(
+			[
+				'source'  => [ 'woocommerce/woocommerce.php' ],
+				'form_id' => 'checkout',
+			]
+		);
+		$_POST['woocommerce-add-payment-method-nonce'] = wp_create_nonce( 'woocommerce-add-payment-method' );
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter( 'wp_die_ajax_handler', static fn() => static function () {} );
+
+		ob_start();
+		do_action( 'wc_ajax_wc_stripe_init_setup_intent' );
+		$result = json_decode( (string) ob_get_clean(), true );
+		self::assertFalse( $result['success'] );
+		self::assertNotEmpty( $result['data']['error']['message'] );
 	}
 
 	/**

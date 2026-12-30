@@ -97,6 +97,7 @@ class ProtectContent {
 	private const INDEX_HOOK  = 'hcap_index_protected_content';
 	private const INDEX_STATE = 'hcap_rest_index_state';
 	private const INDEX_META  = '_hcap_rest_scope';
+	private const INDEX_TYPES = 'hcap_content_post_types';
 
 	/**
 	 * Error message.
@@ -195,6 +196,37 @@ class ProtectContent {
 		add_action( 'profile_update', [ $this, 'check_author_url' ], 10, 2 );
 		add_action( 'post_updated', [ $this, 'check_parent_url' ], 10, 3 );
 		add_action( 'init', [ $this, 'schedule_index' ] );
+		add_action( 'registered_post_type', [ $this, 'remember_post_type' ], 10, 2 );
+		add_action( 'wp_loaded', [ $this, 'index_registered_types' ] );
+		foreach ( get_post_types( [], 'objects' ) as $type ) {
+			$this->remember_post_type( $type->name, $type );
+		}
+	}
+
+	/**
+	 * Keep canonical post-type definitions even when another request does not register them.
+	 *
+	 * @param string       $name Post type name.
+	 * @param WP_Post_Type $type Registered post type.
+	 */
+	public function remember_post_type( string $name, WP_Post_Type $type ): void {
+		$rewrite = false;
+		if ( false !== $type->rewrite ) {
+			$args    = is_array( $type->rewrite ) ? $type->rewrite : [];
+			$rewrite = [
+				'slug'       => ! empty( $args['slug'] ) ? $args['slug'] : $name,
+				'with_front' => $args['with_front'] ?? true,
+			];
+		}
+		$definition = [ $rewrite, $type->hierarchical, $type->query_var, $type->public, $type->publicly_queryable, $type->show_in_rest ];
+		$types      = (array) get_option( self::INDEX_TYPES, [] );
+		if ( ( $types[ $name ] ?? null ) === $definition ) {
+			return;
+		}
+
+		$types[ $name ] = $definition;
+		ksort( $types );
+		update_option( self::INDEX_TYPES, $types, false );
 	}
 
 	/** Read configured scopes without evaluating visitor clearance. */
@@ -213,21 +245,14 @@ class ProtectContent {
 
 	/** Scope metadata must never be reused across different URL policies. */
 	private function index_version(): string {
-		global $wp_rewrite;
-
 		$options = [];
-		foreach ( [ 'permalink_structure', 'show_on_front', 'page_on_front', 'page_for_posts', 'default_category', 'category_base', 'tag_base' ] as $option ) {
+		foreach ( [ 'permalink_structure', 'show_on_front', 'page_on_front', 'page_for_posts', 'default_category', 'category_base', 'tag_base', 'rewrite_rules', self::INDEX_TYPES ] as $option ) {
 			$options[ $option ] = get_option( $option );
 		}
-		$types = [];
-		foreach ( get_post_types( [], 'objects' ) as $name => $type ) {
-			$types[ $name ] = [ $type->rewrite, $type->has_archive, $type->hierarchical ];
-		}
-		ksort( $types );
-		$structures = $wp_rewrite->extra_permastructs;
-		ksort( $structures );
 
-		return hash( 'sha256', wp_json_encode( [ 3, $this->get_site_url(), $options, $types, $structures, $wp_rewrite->author_base, $this->protected_urls ] ) );
+		// Persisted rewrite rules change when WordPress rebuilds its routes. Runtime
+		// post types and rewrite objects can differ between admin, cron and frontend requests.
+		return hash( 'sha256', wp_json_encode( [ 4, $this->get_site_url(), $options, $this->protected_urls ] ) );
 	}
 
 	/** Get the address of the site. Unlike home_url(), it depends neither on the current language nor on the scheme of the request. */
@@ -239,14 +264,23 @@ class ProtectContent {
 	private function is_index_ready(): bool {
 		$state = (array) get_option( self::INDEX_STATE, [] );
 
-		return ( $state['ready'] ?? '' ) === $this->index_version();
+		if ( ( $state['ready'] ?? '' ) !== $this->index_version() ) {
+			return false;
+		}
+		foreach ( array_keys( $state['pending_types'] ?? [] ) as $name ) {
+			if ( $this->is_indexed_type( $name ) ) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	/** Schedule bounded background work only while a rebuild is needed. */
 	public function schedule_index(): void {
 		$state = (array) get_option( self::INDEX_STATE, [] );
 
-		if ( ( isset( $state['after'] ) || ! $this->is_index_ready() ) && ! wp_next_scheduled( self::INDEX_HOOK ) ) {
+		if ( ( isset( $state['after'] ) || ( $state['ready'] ?? '' ) !== $this->index_version() ) && ! wp_next_scheduled( self::INDEX_HOOK ) ) {
 			wp_schedule_single_event( time() + 1, self::INDEX_HOOK );
 		}
 	}
@@ -387,12 +421,7 @@ class ProtectContent {
 			)
 		);
 
-		if ( $ids ) {
-			_prime_post_caches( $ids, true, true );
-			foreach ( $ids as $id ) {
-				$this->index_post( (int) $id );
-			}
-		}
+		$pending = $this->index_batch_posts( $ids, $state, $version );
 
 		// An address has changed meanwhile, and this batch can have the previous one.
 		if ( $this->read_index_state() !== $state ) {
@@ -410,10 +439,88 @@ class ProtectContent {
 				'after'   => (int) end( $ids ),
 			];
 		}
+		if ( $pending ) {
+			$next['pending_types'] = $pending;
+		}
 
 		update_option( self::INDEX_STATE, $next, false );
 
 		return $left;
+	}
+
+	/**
+	 * Index available posts and retain coverage gaps for conditionally registered types.
+	 *
+	 * @param array  $ids     Post IDs in this batch.
+	 * @param array  $state   Previous index state.
+	 * @param string $version Current policy version.
+	 *
+	 * @return array Types requiring a later batch.
+	 */
+	private function index_batch_posts( array $ids, array $state, string $version ): array {
+		$pending = ( $state['version'] ?? $state['ready'] ?? '' ) === $version ? ( $state['pending_types'] ?? [] ) : [];
+		_prime_post_caches( $ids, true, true );
+		foreach ( $ids as $id ) {
+			$post = get_post( (int) $id );
+			if ( $post && ! post_type_exists( $post->post_type ) ) {
+				$pending[ $post->post_type ] = 0;
+			}
+			$this->index_post( (int) $id );
+		}
+
+		return $pending;
+	}
+
+	/** Finish one bounded batch for a type that was absent during background indexing. */
+	public function index_registered_types(): void {
+		global $wpdb;
+
+		if ( empty( get_option( self::INDEX_STATE, [] )['pending_types'] ) ) {
+			return;
+		}
+
+		$state = $this->read_index_state();
+		if ( ( $state['ready'] ?? '' ) !== $this->index_version() || isset( $state['after'] ) ) {
+			return;
+		}
+		foreach ( $state['pending_types'] ?? [] as $name => $after ) {
+			if ( ! $this->is_indexed_type( $name ) ) {
+				continue;
+			}
+
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Seek a bounded batch only while this conditional type is registered.
+			$ids = $wpdb->get_col(
+				$wpdb->prepare( "SELECT ID FROM $wpdb->posts WHERE post_type = %s AND ID > %d ORDER BY ID LIMIT %d", $name, (int) $after, self::REST_LIMIT )
+			);
+			_prime_post_caches( $ids, true, true );
+			foreach ( $ids as $id ) {
+				$this->index_post( (int) $id );
+			}
+			$this->advance_type_index( $state, $name, $ids );
+			return;
+		}
+	}
+
+	/**
+	 * Advance a conditional type only if no other request changed the index meanwhile.
+	 *
+	 * @param array  $state Original index state.
+	 * @param string $name Post type name.
+	 * @param array  $ids   Indexed post IDs.
+	 */
+	private function advance_type_index( array $state, string $name, array $ids ): void {
+		$next = $state;
+		if ( count( $ids ) === self::REST_LIMIT ) {
+			$next['pending_types'][ $name ] = (int) end( $ids );
+		} else {
+			unset( $next['pending_types'][ $name ] );
+		}
+		if ( ! $next['pending_types'] ) {
+			unset( $next['pending_types'] );
+		}
+		if ( $this->read_index_state() === $state ) {
+			update_option( self::INDEX_STATE, $next, false );
+		}
 	}
 
 	/** Read the state from the database: another request could change it during the indexing. */
@@ -474,6 +581,7 @@ class ProtectContent {
 	public static function delete_index(): void {
 		wp_clear_scheduled_hook( self::INDEX_HOOK );
 		delete_option( self::INDEX_STATE );
+		delete_option( self::INDEX_TYPES );
 		delete_post_meta_by_key( self::INDEX_META );
 	}
 

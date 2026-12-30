@@ -524,6 +524,11 @@ class Checkout {
 
 	/** Require a fresh checkout proof before Stripe creates a remote resource. */
 	public function verify_stripe_creation(): void {
+		// The same Stripe action initializes saved methods on a separate account form.
+		if ( AddPaymentMethod::is_stripe_setup_request() ) {
+			return;
+		}
+
 		// The gateway does not always send the order ID from the Pay for Order page. Sessions always use the cart.
 		$order_pay = hcaptcha()->get( OrderPay::class );
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified below.
@@ -842,7 +847,7 @@ class Checkout {
 	}
 
 	/** Collect a fresh challenge before the Stripe gateway initializes payment. */
-	private function enqueue_stripe_request(): void {
+	public static function enqueue_stripe_request(): void {
 		wp_enqueue_script(
 			self::STRIPE_REQUEST_HANDLE,
 			HCAPTCHA_URL . '/assets/js/hcaptcha-wc-stripe-request' . hcap_min_suffix() . '.js',
@@ -860,7 +865,9 @@ class Checkout {
 	public function enqueue_scripts(): void {
 		$min = hcap_min_suffix();
 
-		if ( ( $this->captcha_added || $this->block_captcha_added ) && class_exists( 'WC_Stripe' ) ) {
+		$account_setup = is_account_page() && is_wc_endpoint_url( 'add-payment-method' );
+
+		if ( ( $this->captcha_added || $this->block_captcha_added || $account_setup ) && class_exists( 'WC_Stripe' ) ) {
 			$this->enqueue_stripe_request();
 		}
 

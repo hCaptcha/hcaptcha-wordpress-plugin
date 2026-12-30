@@ -29,7 +29,7 @@ class CheckoutGrant extends FormGrant {
 	public const CLEANUP_HOOK = 'hcap_edd_checkout_cleanup';
 
 	/**
-	 * Carry one accepted card checkout to Stripe's final callback after native validation succeeded.
+	 * Carry one accepted card or wallet checkout to Stripe's final callback after native validation succeeded.
 	 *
 	 * @param array $form Verified native form.
 	 *
@@ -46,7 +46,7 @@ class CheckoutGrant extends FormGrant {
 	}
 
 	/**
-	 * Consume the card checkout proof once, or require a fresh response for a direct callback.
+	 * Consume the Stripe checkout proof once, or require a fresh response for a direct callback.
 	 *
 	 * @param array $entry Verification entry.
 	 *

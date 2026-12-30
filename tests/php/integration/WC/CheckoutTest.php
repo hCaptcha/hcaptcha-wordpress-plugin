@@ -14,6 +14,7 @@ namespace HCaptcha\Tests\Integration\WC;
 
 use Exception;
 use HCaptcha\Helpers\HCaptcha;
+use HCaptcha\WC\AddPaymentMethod;
 use HCaptcha\WC\Checkout;
 use Mockery;
 use ReflectionClass;
@@ -795,6 +796,51 @@ class CheckoutTest extends WooCommerceTestCase {
 			'payment intent'   => [ 'wc_ajax_wc_stripe_create_payment_intent' ],
 			'checkout session' => [ 'wc_ajax_wc_stripe_create_checkout_session' ],
 			'setup intent'     => [ 'wc_ajax_wc_stripe_init_setup_intent' ],
+		];
+	}
+
+	/**
+	 * The native account nonce routes setup initialization to that form's own protection.
+	 *
+	 * @param bool $is_protected Whether account form protection is enabled.
+	 * @param bool $logged_in Whether the visitor has an account session.
+	 * @param bool $nonce_valid Whether the account form supplied its native nonce.
+	 * @param bool $expected Whether initialization is allowed without CAPTCHA.
+	 * @dataProvider dp_stripe_account_setup
+	 */
+	public function test_stripe_account_setup( bool $is_protected, bool $logged_in, bool $nonce_valid, bool $expected ): void {
+		wp_set_current_user( $logged_in ? self::factory()->user->create() : 0 );
+		new Checkout();
+		if ( $is_protected ) {
+			new AddPaymentMethod();
+		}
+
+		$_POST['woocommerce-add-payment-method-nonce'] = $nonce_valid ? wp_create_nonce( 'woocommerce-add-payment-method' ) : 'invalid';
+		$_POST['context']                              = 'add_payment_method';
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter( 'wp_die_ajax_handler', static fn() => static function () {} );
+		ob_start();
+		do_action( 'wc_ajax_wc_stripe_init_setup_intent' );
+		$result = (string) ob_get_clean();
+
+		if ( $expected ) {
+			self::assertSame( '', $result );
+		} else {
+			self::assertFalse( json_decode( $result, true )['success'] );
+		}
+	}
+
+	/**
+	 * Account form initialization contexts.
+	 *
+	 * @return array
+	 */
+	public function dp_stripe_account_setup(): array {
+		return [
+			'unprotected account form' => [ false, true, true, true ],
+			'protected account form'   => [ true, true, true, false ],
+			'forged account context'   => [ false, true, false, false ],
+			'guest account context'    => [ false, false, true, false ],
 		];
 	}
 

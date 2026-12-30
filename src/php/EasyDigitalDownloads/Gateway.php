@@ -26,7 +26,7 @@ class Gateway {
 	private static bool $verified = false;
 
 	/**
-	 * Verified card form awaiting native checkout validation before Stripe creates its intent.
+	 * Verified Stripe form awaiting native checkout validation before Stripe creates its intent.
 	 *
 	 * @var array
 	 */
@@ -201,7 +201,8 @@ class Gateway {
 					wp_send_json_error( [ 'message' => $error ] );
 				}
 
-				if ( 'edds_process_purchase_form' === $action && true === ( API::get_siteverify_response()['success'] ?? false ) ) {
+				if ( in_array( $action, [ 'edds_process_purchase_form', 'edds_prb_ajax_process_checkout' ], true ) &&
+					true === ( API::get_siteverify_response()['success'] ?? false ) ) {
 					self::$stripe_form = $form;
 				}
 

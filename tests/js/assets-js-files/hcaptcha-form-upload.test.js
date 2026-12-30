@@ -622,6 +622,88 @@ describe( 'form uploads', () => {
 		}
 	} );
 
+	describe( 'Forminator payment initialization with duplicate embeds', () => {
+		const startPayment = ( form, renderId = form.dataset.forminatorRender ) => {
+			const data = new FormData( form );
+			data.set( 'action', 'forminator_update_payment_amount' );
+			if ( renderId === null ) {
+				data.delete( 'render_id' );
+			} else {
+				data.set( 'render_id', renderId );
+			}
+			const xhr = new XMLHttpRequest();
+			xhr.open( 'POST', '/wp-admin/admin-ajax.php' );
+			xhr.send( data );
+			return data;
+		};
+		const interact = ( form ) => form.querySelector( '[name="email"]' ).dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+		let forms;
+
+		beforeEach( () => {
+			jest.useFakeTimers();
+			document.body.innerHTML = [ 0, 1 ].map( ( renderId ) => `
+				<form id="forminator-module-12" data-forminator-render="${ renderId }">
+					<input name="form_id" value="12"><input name="render_id" value="${ renderId }">
+					<input name="email"><h-captcha class="h-captcha"></h-captcha>
+					<input name="hcaptcha-widget-id" value="signed-${ renderId }">
+					<input name="hcaptcha_forminator_nonce" value="nonce-${ renderId }">
+				</form>` ).join( '' );
+			forms = Array.from( document.querySelectorAll( 'form' ) );
+		} );
+
+		afterEach( () => jest.useRealTimers() );
+
+		test( 'initializes the second embed independently before the first one is used', async () => {
+			forms.forEach( ( form ) => startPayment( form ) );
+			await jest.advanceTimersByTimeAsync( 400 );
+			expect( sent ).not.toHaveBeenCalled();
+			expect( window.hcaptcha.execute ).not.toHaveBeenCalled();
+
+			interact( forms[ 1 ] );
+			await jest.advanceTimersByTimeAsync( 200 );
+			expect( sent ).toHaveBeenCalledTimes( 1 );
+			expect( Object.fromEntries( getBody( sent ) ) ).toMatchObject( {
+				render_id: '1',
+				'hcaptcha-widget-id': 'signed-1',
+				hcaptcha_forminator_nonce: 'nonce-1',
+				'h-captcha-response': 'file-response',
+			} );
+
+			interact( forms[ 0 ] );
+			await jest.advanceTimersByTimeAsync( 200 );
+			expect( sent ).toHaveBeenCalledTimes( 2 );
+			expect( Object.fromEntries( getBody( sent, 1 ) ) ).toMatchObject( {
+				render_id: '0',
+				'hcaptcha-widget-id': 'signed-0',
+				hcaptcha_forminator_nonce: 'nonce-0',
+			} );
+		} );
+
+		test( 'uses the requested render instead of the form used last', async () => {
+			interact( forms[ 0 ] );
+			startPayment( forms[ 1 ] );
+			await jest.advanceTimersByTimeAsync( 400 );
+			expect( sent ).not.toHaveBeenCalled();
+
+			interact( forms[ 1 ] );
+			await jest.advanceTimersByTimeAsync( 200 );
+			expect( getBody( sent ).get( 'hcaptcha-widget-id' ) ).toBe( 'signed-1' );
+		} );
+
+		test.each( [ null, '2', '1\"][id="forminator-module-12' ] )( 'does not bind an unresolved render %s to another embed', ( renderId ) => {
+			const body = startPayment( forms[ 1 ], renderId );
+			expect( getBody( sent ) ).toBe( body );
+			expect( window.hcaptcha.execute ).not.toHaveBeenCalled();
+		} );
+
+		test( 'uses the interacted embed when a legacy request omits its render ID', async () => {
+			interact( forms[ 1 ] );
+			startPayment( forms[ 1 ], null );
+			await jest.advanceTimersByTimeAsync( 200 );
+			expect( getBody( sent ).get( 'hcaptcha-widget-id' ) ).toBe( 'signed-1' );
+		} );
+	} );
+
 	test( 'sends every file of a Forminator selection', async () => {
 		document.body.innerHTML = '<form id="forminator-module-12"><h-captcha class="h-captcha"></h-captcha><input name="hcaptcha-widget-id" value="signed"></form>';
 		const files = [ new File( [ 'a' ], 'first.txt' ), new File( [ 'b' ], 'second.txt' ) ];

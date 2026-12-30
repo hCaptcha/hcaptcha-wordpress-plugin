@@ -322,7 +322,14 @@ function uploadForm( endpoint, data ) {
 		return [ root, 'hcaptcha_fluentform_nonce' ];
 	}
 	if ( [ 'forminator_multiple_file_upload', 'forminator_update_payment_amount' ].includes( action ) && /^\d+$/.test( id ) ) {
-		return [ findForm( '#forminator-module-' + id ), 'hcaptcha_forminator_nonce' ];
+		const forms = Array.from( document.querySelectorAll( '#forminator-module-' + id ) );
+		const renderId = data.get( 'render_id' );
+		if ( renderId !== null ) {
+			return [ forms.find( ( form ) => form.dataset.forminatorRender === renderId ), 'hcaptcha_forminator_nonce' ];
+		}
+		// Payment fields initialize before interaction. A legacy request must not wait on an arbitrary copy.
+		const ambiguous = action === 'forminator_update_payment_amount' && forms.length > 1 && ! forms.includes( lastForm );
+		return [ ambiguous ? undefined : chooseForm( forms ), 'hcaptcha_forminator_nonce' ];
 	}
 	if ( action === 'frm_submit_dropzone' && /^\d+$/.test( id ) ) {
 		const field = Object.values( window.__frmDropzone || {} ).find( ( item ) =>

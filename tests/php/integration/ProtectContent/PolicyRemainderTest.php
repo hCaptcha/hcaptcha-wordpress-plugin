@@ -24,7 +24,7 @@ class PolicyRemainderTest extends HCaptchaWPTestCase {
 		if ( post_type_exists( 'hcap_policy_asset' ) ) {
 			unregister_post_type( 'hcap_policy_asset' );
 		}
-		unset( $_COOKIE['hcaptcha_content_protection_session'], $_COOKIE['hcaptcha_content_protection'] );
+		unset( $_COOKIE['hcaptcha_content_protection_session'], $_COOKIE['hcaptcha_content_protection'], $GLOBALS['current_screen'] );
 		parent::tearDown();
 		$GLOBALS['wp_rest_server'] = null;
 	}
@@ -76,6 +76,88 @@ class PolicyRemainderTest extends HCaptchaWPTestCase {
 		self::assertNotContains( $id, wp_list_pluck( $search(), 'id' ) );
 		self::assertArrayHasKey( 'hcap_rest_collection', $subject->protect_rest_query( [ 'post_type' => 'hcap_policy_asset' ], new WP_REST_Request( 'GET', '/wp/v2/search' ) ) );
 		unregister_post_type( 'hcap_policy_asset' );
+	}
+
+	/** Admin normalization and conditional post types must not invalidate shared visibility metadata. */
+	public function test_index_is_stable_across_request_contexts(): void {
+		$this->set_permalink_structure( '' );
+		$definition = [
+			'public'       => true,
+			'show_in_rest' => true,
+		];
+		set_current_screen( 'edit.php' );
+		register_post_type( 'hcap_policy_asset', $definition );
+		self::assertIsArray( get_post_type_object( 'hcap_policy_asset' )->rewrite );
+		$id      = self::factory()->post->create( [ 'post_status' => 'publish' ] );
+		$rules   = get_permalink( $id );
+		$subject = $this->protection( $rules );
+		$subject->init_index();
+		$subject->build_index();
+		$state = get_option( 'hcap_rest_index_state' );
+		self::assertIsArray( $state );
+
+		unregister_post_type( 'hcap_policy_asset' );
+		set_current_screen( 'front' );
+		register_post_type( 'hcap_policy_asset', $definition );
+		self::assertTrue( get_post_type_object( 'hcap_policy_asset' )->rewrite );
+		$subject = $this->protection( $rules );
+		$request = new WP_REST_Request( 'GET', '/wp/v2/search' );
+		self::assertArrayHasKey( 'meta_query', $subject->protect_rest_query( [ 'post_type' => 'post' ], $request ) );
+		self::assertTrue( $subject->is_hidden_object( get_post( $id ) ) );
+		$subject->schedule_index();
+		self::assertFalse( wp_next_scheduled( 'hcap_index_protected_content' ) );
+		self::assertSame( $state, get_option( 'hcap_rest_index_state' ) );
+
+		// A type registered only for admin screens must not restart frontend indexing either.
+		unregister_post_type( 'hcap_policy_asset' );
+		self::assertArrayHasKey( 'meta_query', $subject->protect_rest_query( [ 'post_type' => 'post' ], $request ) );
+		$subject->schedule_index();
+		self::assertFalse( wp_next_scheduled( 'hcap_index_protected_content' ) );
+	}
+
+	/** A type missing during cron is filled in bounded batches when its frontend registers it again. */
+	public function test_conditional_type_missing_during_background_index(): void {
+		$this->set_permalink_structure( '/%postname%/' );
+		$definition = [
+			'public'       => true,
+			'show_in_rest' => true,
+			'rewrite'      => [ 'slug' => 'public-assets' ],
+		];
+		register_post_type( 'hcap_policy_asset', $definition );
+		$ids     = self::factory()->post->create_many(
+			101,
+			[
+				'post_type'   => 'hcap_policy_asset',
+				'post_status' => 'publish',
+			]
+		);
+		$subject = $this->protection( '/private-assets/' );
+		$subject->init_index();
+		unregister_post_type( 'hcap_policy_asset' );
+		$subject->build_index();
+		$state = get_option( 'hcap_rest_index_state' );
+		self::assertSame( 0, $state['pending_types']['hcap_policy_asset'] );
+		self::assertNotEmpty( $state['ready'] );
+		self::assertFalse( wp_next_scheduled( 'hcap_index_protected_content' ) );
+
+		register_post_type( 'hcap_policy_asset', $definition );
+		$request = new WP_REST_Request( 'GET', '/wp/v2/search' );
+		$args    = [
+			'post_type'      => 'hcap_policy_asset',
+			'posts_per_page' => -1,
+		];
+		$subject->index_registered_types();
+		$state = get_option( 'hcap_rest_index_state' );
+		self::assertSame( $ids[99], $state['pending_types']['hcap_policy_asset'] );
+		self::assertArrayNotHasKey( 'meta_query', $subject->protect_rest_query( $args, $request ) );
+		$subject->schedule_index();
+		self::assertFalse( wp_next_scheduled( 'hcap_index_protected_content' ) );
+
+		$subject->index_registered_types();
+		self::assertArrayNotHasKey( 'pending_types', get_option( 'hcap_rest_index_state' ) );
+		$query = new \WP_Query( $subject->protect_rest_query( $args, $request ) );
+		self::assertCount( 101, $query->posts );
+		self::assertNotEmpty( get_post_meta( end( $ids ), '_hcap_rest_scope', true ) );
 	}
 
 	/**
