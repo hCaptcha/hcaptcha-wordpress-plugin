@@ -11,6 +11,8 @@ namespace HCaptcha\WPForo;
  * Class NewTopic.
  */
 class NewTopic extends Base {
+	/** Native validation before a topic is edited. */
+	protected const EDIT_HOOK = 'wpforo_edit_topic_data_filter';
 
 	/**
 	 * Nonce action.

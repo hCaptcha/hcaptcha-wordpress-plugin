@@ -25,6 +25,21 @@ use wpforo\classes\Notices;
  * @group wpforo
  */
 class ReplyTest extends HCaptchaPluginWPTestCase {
+	/** Native edit filters require the same challenge as the visible reply form. */
+	public function test_native_reply_edit_filter(): void {
+		new Reply();
+		$data = [
+			'topicid' => 21,
+			'postid'  => 22,
+			'body'    => 'Edited reply',
+		];
+		self::assertFalse( apply_filters( 'wpforo_edit_post_data_filter', $data ) );
+
+		$this->prepare_verify_post( 'hcaptcha_wpforo_reply_nonce', 'hcaptcha_wpforo_reply' );
+		$this->prepare_reply_identity();
+		hcaptcha()->has_result = false;
+		self::assertSame( $data, apply_filters( 'wpforo_edit_post_data_filter', $data ) );
+	}
 
 	/**
 	 * Plugin relative path.

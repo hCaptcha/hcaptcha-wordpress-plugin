@@ -15,6 +15,28 @@ use stdClass;
  * Test safe entry field selection.
  */
 class EntryDataTest extends HCaptchaWPTestCase {
+	/** Keep first-seen mailbox order and sanitize a deep tree without dropping ordinary fields. */
+	public function test_policy_large_email_list_and_nested_content(): void {
+		$emails = [];
+		for ( $i = 0; $i < 3000; ++$i ) {
+			$emails[] = 'user' . $i . '@example.com';
+		}
+		self::assertSame( $emails, EntryData::get_emails( EntryData::with_emails( [], array_merge( $emails, $emails ) ) ) );
+		$data = [
+			'message'  => '<b>hello</b>',
+			'password' => 'hidden',
+			'object'   => new stdClass(),
+		];
+		for ( $i = 0; $i < 50; ++$i ) {
+			$data = [ 'section' => $data ];
+		}
+		$result = EntryData::sanitize_value( $data );
+		for ( $i = 0; $i < 50; ++$i ) {
+			$result = $result['section'];
+		}
+		self::assertSame( [ 'message' => 'hello' ], $result );
+	}
+
 	/**
 	 * Native addresses stay independent of labels, secrets and malformed values.
 	 */

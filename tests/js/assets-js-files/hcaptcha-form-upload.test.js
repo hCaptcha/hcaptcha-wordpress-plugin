@@ -5,7 +5,9 @@ import HCaptcha from '../../../src/js/hcaptcha/hcaptcha';
 describe( 'form uploads', () => {
 	let prefilter;
 	const { open, send: originalSend } = XMLHttpRequest.prototype;
+	const originalFetch = window.fetch;
 	let sent;
+	let fetched;
 
 	// The request body as the browser gets it.
 	const getBody = ( transport, call = 0 ) => transport.mock.calls[ call ][ 0 ];
@@ -24,6 +26,8 @@ describe( 'form uploads', () => {
 			remove: jest.fn(),
 		};
 		sent = jest.fn();
+		fetched = jest.fn().mockResolvedValue( { status: 200 } );
+		window.fetch = fetched;
 		XMLHttpRequest.prototype.send = sent;
 		jest.spyOn( $, 'ajaxPrefilter' ).mockImplementation( ( callback ) => {
 			prefilter = callback;
@@ -35,6 +39,7 @@ describe( 'form uploads', () => {
 		jest.restoreAllMocks();
 		XMLHttpRequest.prototype.open = open;
 		XMLHttpRequest.prototype.send = originalSend;
+		window.fetch = originalFetch;
 		$( document ).off( 'submit' );
 		document.body.innerHTML = '';
 		delete global.jQuery;
@@ -221,6 +226,42 @@ describe( 'form uploads', () => {
 		expect( getBody( sent ).get( 'hcaptcha_fluentform_nonce' ) ).toBe( 'proof' );
 		expect( getBody( sent ).getAll( 'h-captcha-response' ) ).toEqual( [ 'file-response' ] );
 		xhr.dispatchEvent( new Event( 'loadend' ) );
+	} );
+
+	test.each( [ 'create_order', 'create_subscription', 'subscription_processor_create' ] )( 'gives native WPForms PayPal %s its own proof', async ( action ) => {
+		document.body.innerHTML = '<form id="wpforms-form-6"><h-captcha class="h-captcha"><textarea name="h-captcha-response">final-form-response</textarea></h-captcha><input name="hcaptcha-widget-id" value="signed"><input name="hcaptcha_wpforms_nonce" value="proof"><input name="hcap_fst_token" value="timing"><input name="wpforms[id]" value="6"></form>';
+		const body = new FormData( document.querySelector( 'form' ) );
+		body.set( 'nonce', 'native-payment-nonce' );
+		body.set( 'total', '10.00' );
+		const result = window.fetch( '/wp-admin/admin-ajax.php?action=wpforms_paypal_commerce_' + action, { method: 'POST', body } );
+		expect( fetched ).not.toHaveBeenCalled();
+		expect( await result ).toEqual( { status: 200 } );
+		const sentBody = fetched.mock.calls[ 0 ][ 1 ].body;
+		expect( sentBody.get( 'h-captcha-response' ) ).toBe( 'file-response' );
+		expect( sentBody.get( 'nonce' ) ).toBe( 'native-payment-nonce' );
+		expect( sentBody.get( 'hcap_fst_token' ) ).toBe( 'timing' );
+		expect( sentBody.get( 'wpforms[id]' ) ).toBe( '6' );
+		expect( body.get( 'h-captcha-response' ) ).toBe( 'final-form-response' );
+		expect( document.querySelector( 'textarea' ).value ).toBe( 'final-form-response' );
+	} );
+
+	test( 'leaves exempt and cross-origin WPForms payments to their native fetch', async () => {
+		document.body.innerHTML = '<form id="wpforms-form-6"><input name="hcaptcha-widget-id" value="signed"><input name="wpforms[id]" value="6"></form>';
+		const body = new FormData( document.querySelector( 'form' ) );
+		await window.fetch( '/wp-admin/admin-ajax.php?action=wpforms_paypal_commerce_create_order', { method: 'POST', body } );
+		await window.fetch( 'https://other.example/wp-admin/admin-ajax.php?action=wpforms_paypal_commerce_create_order', { method: 'POST', body } );
+		expect( fetched ).toHaveBeenCalledTimes( 2 );
+		expect( window.hcaptcha.execute ).not.toHaveBeenCalled();
+	} );
+
+	test( 'cancels a WPForms PayPal request while its independent challenge is pending', async () => {
+		document.body.innerHTML = '<form id="wpforms-form-6"><h-captcha class="h-captcha"></h-captcha><input name="hcaptcha-widget-id" value="signed"><input name="wpforms[id]" value="6"></form>';
+		window.hcaptcha.execute.mockReturnValue( new Promise( () => {} ) );
+		const controller = new AbortController();
+		const result = window.fetch( '/wp-admin/admin-ajax.php?action=wpforms_paypal_commerce_create_order', { method: 'POST', body: new FormData( document.querySelector( 'form' ) ), signal: controller.signal } );
+		controller.abort();
+		await expect( result ).rejects.toHaveProperty( 'name', 'AbortError' );
+		expect( fetched ).not.toHaveBeenCalled();
 	} );
 
 	test( 'includes the owning WPForms proof on Rich Text uploads', async () => {
@@ -527,6 +568,140 @@ describe( 'form uploads', () => {
 		await flush();
 		expect( getBody( sent ).get( 'hcaptcha-widget-id' ) ).toBe( 'signed' );
 		xhr.dispatchEvent( new Event( 'loadend' ) );
+	} );
+	test( 'uses an independent response for Forminator Stripe initialization without its validation hint', async () => {
+		document.body.innerHTML = '<form id="forminator-module-12"><h-captcha class="h-captcha"></h-captcha><input name="hcaptcha-widget-id" value="signed"><input name="hcaptcha_forminator_nonce" value="nonce"><textarea name="h-captcha-response">final-form-response</textarea></form>';
+		const data = new FormData();
+		data.set( 'form_id', '12' );
+		data.set( 'action', 'forminator_update_payment_amount' );
+		data.set( 'stripe_validate_submission', '0' );
+		data.set( 'postdata-1-post-image', new File( [ 'image' ], 'image.jpg' ) );
+		const xhr = new XMLHttpRequest();
+		xhr.open( 'POST', '/wp-admin/admin-ajax.php' );
+		xhr.send( data );
+		expect( sent ).not.toHaveBeenCalled();
+		await flush();
+		expect( getBody( sent ).get( 'h-captcha-response' ) ).toBe( 'file-response' );
+		expect( getBody( sent ).get( 'hcaptcha-widget-id' ) ).toBe( 'signed' );
+		expect( getBody( sent ).has( 'postdata-1-post-image' ) ).toBe( false );
+		expect( document.querySelector( 'textarea' ).value ).toBe( 'final-form-response' );
+		xhr.dispatchEvent( new Event( 'loadend' ) );
+	} );
+	test.each( [ '', '<input name="hcaptcha-widget-id" value="signed">' ] )( 'preserves native payment files for an unprotected Forminator form: %s', async ( widget ) => {
+		document.body.innerHTML = `<form id="forminator-module-12">${ widget }</form>`;
+		const data = new FormData();
+		data.set( 'form_id', '12' );
+		data.set( 'action', 'forminator_update_payment_amount' );
+		data.set( 'amount', '10' );
+		data.set( 'postdata-1-post-image', new File( [ 'image' ], 'image.jpg' ) );
+		const xhr = new XMLHttpRequest();
+		xhr.open( 'POST', '/wp-admin/admin-ajax.php' );
+		xhr.send( data );
+		expect( getBody( sent ).has( 'postdata-1-post-image' ) ).toBe( true );
+		expect( getBody( sent ).get( 'amount' ) ).toBe( '10' );
+		expect( window.hcaptcha.execute ).not.toHaveBeenCalled();
+	} );
+	test( 'waits for interaction before starting Forminator payment initialization', async () => {
+		jest.useFakeTimers();
+		try {
+			document.body.innerHTML = '<form id="forminator-module-12"><input name="email"><h-captcha class="h-captcha"></h-captcha><input name="hcaptcha-widget-id" value="signed"></form>';
+			const data = new FormData();
+			data.set( 'form_id', '12' );
+			data.set( 'action', 'forminator_update_payment_amount' );
+			const xhr = new XMLHttpRequest();
+			xhr.open( 'POST', '/wp-admin/admin-ajax.php' );
+			xhr.send( data );
+			await jest.advanceTimersByTimeAsync( 400 );
+			expect( sent ).not.toHaveBeenCalled();
+			expect( window.hcaptcha.execute ).not.toHaveBeenCalled();
+			document.querySelector( '[name="email"]' ).dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+			await jest.advanceTimersByTimeAsync( 200 );
+			expect( getBody( sent ).get( 'h-captcha-response' ) ).toBe( 'file-response' );
+		} finally {
+			jest.useRealTimers();
+		}
+	} );
+
+	describe( 'Forminator payment initialization with duplicate embeds', () => {
+		const startPayment = ( form, renderId = form.dataset.forminatorRender ) => {
+			const data = new FormData( form );
+			data.set( 'action', 'forminator_update_payment_amount' );
+			if ( renderId === null ) {
+				data.delete( 'render_id' );
+			} else {
+				data.set( 'render_id', renderId );
+			}
+			const xhr = new XMLHttpRequest();
+			xhr.open( 'POST', '/wp-admin/admin-ajax.php' );
+			xhr.send( data );
+			return data;
+		};
+		const interact = ( form ) => form.querySelector( '[name="email"]' ).dispatchEvent( new Event( 'pointerdown', { bubbles: true } ) );
+		let forms;
+
+		beforeEach( () => {
+			jest.useFakeTimers();
+			document.body.innerHTML = [ 0, 1 ].map( ( renderId ) => `
+				<form id="forminator-module-12" data-forminator-render="${ renderId }">
+					<input name="form_id" value="12"><input name="render_id" value="${ renderId }">
+					<input name="email"><h-captcha class="h-captcha"></h-captcha>
+					<input name="hcaptcha-widget-id" value="signed-${ renderId }">
+					<input name="hcaptcha_forminator_nonce" value="nonce-${ renderId }">
+				</form>` ).join( '' );
+			forms = Array.from( document.querySelectorAll( 'form' ) );
+		} );
+
+		afterEach( () => jest.useRealTimers() );
+
+		test( 'initializes the second embed independently before the first one is used', async () => {
+			forms.forEach( ( form ) => startPayment( form ) );
+			await jest.advanceTimersByTimeAsync( 400 );
+			expect( sent ).not.toHaveBeenCalled();
+			expect( window.hcaptcha.execute ).not.toHaveBeenCalled();
+
+			interact( forms[ 1 ] );
+			await jest.advanceTimersByTimeAsync( 200 );
+			expect( sent ).toHaveBeenCalledTimes( 1 );
+			expect( Object.fromEntries( getBody( sent ) ) ).toMatchObject( {
+				render_id: '1',
+				'hcaptcha-widget-id': 'signed-1',
+				hcaptcha_forminator_nonce: 'nonce-1',
+				'h-captcha-response': 'file-response',
+			} );
+
+			interact( forms[ 0 ] );
+			await jest.advanceTimersByTimeAsync( 200 );
+			expect( sent ).toHaveBeenCalledTimes( 2 );
+			expect( Object.fromEntries( getBody( sent, 1 ) ) ).toMatchObject( {
+				render_id: '0',
+				'hcaptcha-widget-id': 'signed-0',
+				hcaptcha_forminator_nonce: 'nonce-0',
+			} );
+		} );
+
+		test( 'uses the requested render instead of the form used last', async () => {
+			interact( forms[ 0 ] );
+			startPayment( forms[ 1 ] );
+			await jest.advanceTimersByTimeAsync( 400 );
+			expect( sent ).not.toHaveBeenCalled();
+
+			interact( forms[ 1 ] );
+			await jest.advanceTimersByTimeAsync( 200 );
+			expect( getBody( sent ).get( 'hcaptcha-widget-id' ) ).toBe( 'signed-1' );
+		} );
+
+		test.each( [ null, '2', '1\"][id="forminator-module-12' ] )( 'does not bind an unresolved render %s to another embed', ( renderId ) => {
+			const body = startPayment( forms[ 1 ], renderId );
+			expect( getBody( sent ) ).toBe( body );
+			expect( window.hcaptcha.execute ).not.toHaveBeenCalled();
+		} );
+
+		test( 'uses the interacted embed when a legacy request omits its render ID', async () => {
+			interact( forms[ 1 ] );
+			startPayment( forms[ 1 ], null );
+			await jest.advanceTimersByTimeAsync( 200 );
+			expect( getBody( sent ).get( 'hcaptcha-widget-id' ) ).toBe( 'signed-1' );
+		} );
 	} );
 
 	test( 'sends every file of a Forminator selection', async () => {

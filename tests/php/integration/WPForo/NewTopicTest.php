@@ -26,6 +26,21 @@ use wpforo\classes\Notices;
  * @group wpforo
  */
 class NewTopicTest extends HCaptchaPluginWPTestCase {
+	/** Native topic edits must not bypass the challenge shown in the editor. */
+	public function test_native_topic_edit_filter(): void {
+		new NewTopic();
+		$data = [
+			'topicid' => 21,
+			'title'   => 'Edited topic',
+			'body'    => 'Edited text',
+		];
+		self::assertFalse( apply_filters( 'wpforo_edit_topic_data_filter', $data ) );
+
+		$this->prepare_verify_post( 'hcaptcha_wpforo_new_topic_nonce', 'hcaptcha_wpforo_new_topic' );
+		$this->prepare_new_topic_identity();
+		hcaptcha()->has_result = false;
+		self::assertSame( $data, apply_filters( 'wpforo_edit_topic_data_filter', $data ) );
+	}
 
 	/**
 	 * Plugin relative path.

@@ -26,6 +26,26 @@ class Login extends LoginBase {
 
 		add_action( 'tutor_login_form_middle', [ $this, 'add_captcha' ] );
 		add_filter( 'wp_authenticate_user', [ $this, 'verify' ], 10, 2 );
+		add_filter( 'tutor_process_login_errors', [ $this, 'verify_before_membership' ] );
+	}
+
+	/**
+	 * Check before Tutor adds an existing network account to the current site.
+	 *
+	 * @param WP_Error $errors Native validation errors after its nonce check.
+	 * @return WP_Error
+	 */
+	public function verify_before_membership( WP_Error $errors ): WP_Error {
+		if ( ! is_multisite() || $errors->has_errors() || ! $this->is_login_limit_exceeded() ) {
+			return $errors;
+		}
+
+		$error = $this->verify_login_challenge();
+		if ( null !== $error ) {
+			$errors->add( 'invalid_hcaptcha', $error );
+		}
+
+		return $errors;
 	}
 
 	/**

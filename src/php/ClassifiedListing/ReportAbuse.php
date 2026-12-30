@@ -27,6 +27,31 @@ class ReportAbuse {
 		add_action( 'rtcl_before_template_part', [ $this, 'before_template_part' ], 10, 3 );
 		add_action( 'rtcl_after_template_part', [ $this, 'after_template_part' ], 10, 3 );
 		add_action( 'rtcl_listing_report_abuse_form_validation', [ $this, 'verify' ], 10, 2 );
+		add_filter( 'rtcl_report_abuse_rate_limit', [ $this, 'verify_before_quota' ], 0 );
+	}
+
+	/**
+	 * Verify after the native nonce and listing checks, before the report counter changes.
+	 *
+	 * @param mixed $limit Native report limit.
+	 * @return mixed
+	 */
+	public function verify_before_quota( $limit ) {
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- These are the native values after the report handler's nonce check.
+		$data = [
+			'post_id' => absint( $_POST['post_id'] ?? 0 ),
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Match the escaped value delivered to the native validation hook.
+			'message' => esc_textarea( wp_unslash( $_POST['message'] ?? '' ) ),
+		];
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
+		$error = new WP_Error();
+		$this->verify( $error, $data );
+
+		if ( $error->has_errors() ) {
+			wp_send_json_error( [ 'error' => apply_filters( 'rtcl_listing_report_abuse_form_error', $error->get_error_message(), $error ) ] );
+		}
+
+		return $limit;
 	}
 
 	/**

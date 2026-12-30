@@ -7,8 +7,8 @@
 
 namespace HCaptcha\Admin;
 
-use Exception;
 use PharData;
+use Throwable;
 
 /**
  * Class MaxMindDb.
@@ -305,18 +305,33 @@ class MaxMindDb {
 	private function extract_db_from_archive( string $tmp_archive_path, string $target_path ): void {
 		global $wp_filesystem;
 
-		if ( ! $this->init_filesystem() ) {
-			return;
-		}
+		$tmp_dir      = '';
+		$owns_tmp_dir = false;
 
-		// Extract the database from the archive.
 		try {
+			if ( ! $this->init_filesystem() ) {
+				return;
+			}
+
+			$tmp_dir = wp_tempnam( 'hcaptcha-maxmind' );
+			if ( ! $tmp_dir ) {
+				return;
+			}
+
+			wp_delete_file( $tmp_dir );
+			// PharData extracts locally, so create a private local directory as well.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir
+			if ( ! mkdir( $tmp_dir, 0700 ) ) {
+				return;
+			}
+			$owns_tmp_dir = true;
+
 			$file = new PharData( $tmp_archive_path );
 
 			$tmp_db_filename = trailingslashit( $file->current()->getFilename() ) . self::DATABASE . self::DATABASE_EXTENSION;
-			$tmp_db_path     = trailingslashit( dirname( $tmp_archive_path ) ) . $tmp_db_filename;
+			$tmp_db_path     = trailingslashit( $tmp_dir ) . $tmp_db_filename;
 
-			$file->extractTo( dirname( $tmp_archive_path ), $tmp_db_filename, true );
+			$file->extractTo( $tmp_dir, $tmp_db_filename );
 
 			if ( ! is_file( $tmp_db_path ) ) {
 				return;
@@ -326,14 +341,21 @@ class MaxMindDb {
 				return;
 			}
 
-			$wp_filesystem->move( $tmp_db_path, $target_path, true );
-			$wp_filesystem->rmdir( dirname( $tmp_db_path ), true );
-		} catch ( Exception $exception ) {
+			if ( ! $wp_filesystem->move( $tmp_db_path, $target_path, true ) ) {
+				return;
+			}
+		} catch ( Throwable $exception ) {
 			return;
 		} finally {
-			// Remove the archive since we only care about a single file in it.
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
-			unlink( $tmp_archive_path );
+			try {
+				if ( $owns_tmp_dir ) {
+					$wp_filesystem->rmdir( $tmp_dir, true );
+				}
+			} catch ( Throwable $cleanup_error ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch
+				// Cleanup is best-effort and must not interrupt the request.
+			} finally {
+				wp_delete_file( $tmp_archive_path );
+			}
 		}
 	}
 

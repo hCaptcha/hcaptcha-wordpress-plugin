@@ -15,7 +15,6 @@ namespace HCaptcha\Tests\Integration\EasyDigitalDownloads;
 use EDD\Blocks\Checkout\Elements\PurchaseForm;
 use EDD\Elementor\Checkout\FormLayer;
 use HCaptcha\EasyDigitalDownloads\Checkout;
-use HCaptcha\Tests\Integration\HCaptchaPluginWPTestCase;
 use WPDieException;
 
 /**
@@ -24,28 +23,7 @@ use WPDieException;
  * @group easy-digital-downloads
  * @group easy-digital-downloads-checkout
  */
-class CheckoutRenderingTest extends HCaptchaPluginWPTestCase {
-
-	/**
-	 * Native plugin entry file.
-	 *
-	 * @var string
-	 */
-	protected static $plugin = 'easy-digital-downloads/easy-digital-downloads.php';
-
-	/**
-	 * Replay EDD's deferred bootstrap after test setup.
-	 *
-	 * @var string[]
-	 */
-	protected static array $plugin_load_hooks = [ 'plugins_loaded' ];
-
-	/**
-	 * Restore plugin callbacks after WordPress resets test hooks.
-	 *
-	 * @var bool
-	 */
-	protected static bool $force_plugin_load_hooks = true;
+class CheckoutRenderingTest extends EasyDigitalDownloadsTestCase {
 
 	/**
 	 * Tear down the test.

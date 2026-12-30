@@ -4,7 +4,7 @@ Tags: captcha, hcaptcha, recaptcha, antispam, spam
 Requires at least: 6.1
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 5.7.0
+Stable tag: 5.8.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -1191,6 +1191,22 @@ Instructions for popular native integrations are below:
 * [WPForms native integration: instructions to enable hCaptcha](https://wpforms.com/docs/how-to-set-up-and-use-hcaptcha-in-wpforms)
 
 == Changelog ==
+
+= 5.8.0 =
+* Clear the page cache and CDN cache after the update. Pages cached before it contain old hCaptcha signatures and scripts, so forms on them can be rejected.
+* Fixed Apple Pay and Google Pay purchases in Easy Digital Downloads, including purchases from product pages.
+* Fixed adding saved payment methods with WooCommerce Stripe when checkout protection is enabled.
+* Fixed Stripe payment initialization when a Forminator form is embedded more than once.
+* Improved content visibility indexing across administrative and public requests.
+* Reduced database queries when checking frontend form submissions.
+* Fixed MetForm forms disappearing when hCaptcha was enabled.
+* Fixed duplicate hCaptcha widgets and failed submissions on Jetpack Classic forms when Contact Form 7 was active.
+* Preserved existing CAPTCHA keys when saving other Formidable Forms settings.
+* Preserved existing CAPTCHA keys when saving other MetForm settings.
+* Improved cleanup of temporary files after failed GeoIP database updates.
+* Fixed bulk actions for forms whose IDs contain special characters.
+* Fixed integration activation requests incorrectly installing missing plugins.
+* Fixed the block-offenders ability reporting success when IP bans could not be saved.
 
 = 5.7.0 =
 * Clear the page cache and CDN cache after the update. Pages cached before it load the old hCaptcha scripts, so file uploads and some forms on them can be rejected.

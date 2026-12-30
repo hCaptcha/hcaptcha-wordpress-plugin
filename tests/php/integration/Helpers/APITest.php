@@ -15,6 +15,7 @@ use HCaptcha\Helpers\FormSubmitTimeStore;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Settings\General;
 use HCaptcha\Tests\Integration\HCaptchaWPTestCase;
+use Mockery;
 use ReflectionException;
 use ReflectionMethod;
 use ReflectionProperty;
@@ -27,6 +28,30 @@ use WP_Error;
  * @group helpers-api
  */
 class APITest extends HCaptchaWPTestCase {
+	/**
+	 * Invalid imported timing settings use the configured field's safe default.
+	 */
+	public function test_invalid_minimum_submit_time_uses_default(): void {
+		$classes = $this->get_protected_property( hcaptcha(), 'loaded_classes' );
+		$fst     = Mockery::mock( FormSubmitTime::class );
+		$fst->shouldReceive( 'verify_token' )->with( 2, true, Mockery::type( 'callable' ) )->times( 4 )->andReturn( true );
+		$fst->shouldReceive( 'verify_token' )->with( 0, true, Mockery::type( 'callable' ) )->once()->andReturn( true );
+		$this->set_protected_property( hcaptcha(), 'loaded_classes', [ FormSubmitTime::class => $fst ] + $classes );
+		hcaptcha()->settings()->set( 'set_min_submit_time', [ 'on' ] );
+		$method = new ReflectionMethod( API::class, 'check_fst_token' );
+		$method->setAccessible( true );
+		$consume = null;
+
+		try {
+			foreach ( [ 'not-numeric', [], -1, PHP_INT_MAX, '0' ] as $minimum ) {
+				hcaptcha()->settings()->set( 'min_submit_time', $minimum );
+				self::assertTrue( $method->invokeArgs( null, [ false, false, &$consume ] ) );
+			}
+		} finally {
+			$this->set_protected_property( hcaptcha(), 'loaded_classes', $classes );
+		}
+	}
+
 	/**
 	 * Rejected or incomplete remote proof cannot enter local verification.
 	 */
@@ -638,19 +663,31 @@ class APITest extends HCaptchaWPTestCase {
 	 * @dataProvider dp_test_verify_request_reaches_host
 	 */
 	public function test_verify_request_reaches_host( string $host ): void {
-		add_filter(
-			'hcap_verify_host',
-			static function () use ( $host ) {
-				return $host;
+		$verify_host = static function () use ( $host ) {
+			return $host;
+		};
+		$error_code  = null;
+		$on_response = static function ( $response, $context, $transport, $args, $url ) use ( $host, &$error_code ) {
+			if ( "https://$host/siteverify" === $url && is_wp_error( $response ) ) {
+				$error_code = $response->get_error_code();
 			}
-		);
+		};
 
 		$_POST['h-captcha-response'] = 'some response';
 		$_POST['hcap_hp_test']       = '';
 		$_POST['hcap_hp_sig']        = wp_create_nonce( 'hcap_hp_test' );
 
-		// WordPress has accepted the URL, and WP_HTTP_BLOCK_EXTERNAL has stopped the request in the test environment.
-		self::assertStringStartsWith( 'User has blocked requests through HTTP', (string) API::verify_request( 'some response' ) );
+		add_filter( 'hcap_verify_host', $verify_host );
+		add_action( 'http_api_debug', $on_response, 10, 5 );
+
+		try {
+			self::assertSame( hcap_get_error_messages()['fail'], API::verify_request( 'some response' ) );
+			// WordPress accepted the URL before WP_HTTP_BLOCK_EXTERNAL stopped the request.
+			self::assertSame( 'http_request_not_executed', $error_code );
+		} finally {
+			remove_action( 'http_api_debug', $on_response );
+			remove_filter( 'hcap_verify_host', $verify_host );
+		}
 	}
 
 	/**
@@ -1443,7 +1480,7 @@ class APITest extends HCaptchaWPTestCase {
 		$hcaptcha_response = 'some response';
 		$hcaptcha_settings = (array) get_option( 'hcaptcha_settings', [] );
 		$filter            = static function () {
-			return new WP_Error( 'remote-error', 'Remote failed.' );
+			return new WP_Error( 'remote-error', 'Connection to private-proxy.internal failed.' );
 		};
 
 		$_POST['h-captcha-response'] = $hcaptcha_response;
@@ -1451,6 +1488,8 @@ class APITest extends HCaptchaWPTestCase {
 		$_POST['hcap_hp_sig']        = wp_create_nonce( 'hcap_hp_test' );
 
 		$hcaptcha_settings['secret_key']              = 'test secret';
+		$hcaptcha_settings['site_key']                = 'test site';
+		$hcaptcha_settings['mode']                    = General::MODE_LIVE;
 		$hcaptcha_settings['trusted_address_headers'] = [ 'HTTP_CLIENT_IP' ];
 
 		update_option( 'hcaptcha_settings', $hcaptcha_settings );
@@ -1461,7 +1500,7 @@ class APITest extends HCaptchaWPTestCase {
 		add_filter( 'pre_http_request', $filter );
 
 		try {
-			self::assertSame( 'Remote failed.', API::verify_request( $hcaptcha_response ) );
+			self::assertSame( hcap_get_error_messages()['fail'], API::verify_request( $hcaptcha_response ) );
 		} finally {
 			remove_filter( 'pre_http_request', $filter );
 		}

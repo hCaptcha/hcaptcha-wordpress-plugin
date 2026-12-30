@@ -698,7 +698,7 @@ class API {
 		);
 
 		if ( is_wp_error( $raw_response ) ) {
-			$result      = implode( "\n", $raw_response->get_error_messages() );
+			$result      = hcap_get_error_messages()['fail'];
 			$error_codes = $raw_response->get_error_codes();
 
 			return self::verification_outcome( $result, $error_codes );
@@ -915,7 +915,17 @@ class API {
 			return hcap_get_wp_error( 'fst-no-object' );
 		}
 
-		$min_submit_time = hcaptcha()->settings()->get( 'min_submit_time' );
+		$min_submit_time = filter_var(
+			hcaptcha()->settings()->get( 'min_submit_time' ),
+			FILTER_VALIDATE_INT,
+			[
+				'options' => [
+					'min_range' => 0,
+					'max_range' => FormSubmitTime::MAX_TOKEN_TTL,
+				],
+			]
+		);
+		$min_submit_time = false === $min_submit_time ? 2 : $min_submit_time;
 
 		if ( $preverified ) {
 			return apply_filters( 'hcap_verify_fst_token', true );

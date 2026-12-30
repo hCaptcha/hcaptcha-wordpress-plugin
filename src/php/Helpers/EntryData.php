@@ -75,6 +75,7 @@ class EntryData {
 	 */
 	private static function valid_emails( array $emails ): array {
 		$valid = [];
+		$seen  = [];
 
 		foreach ( $emails as $email ) {
 			if ( ! is_string( $email ) ) {
@@ -83,8 +84,9 @@ class EntryData {
 
 			$separator = strrpos( $email, '@' );
 
-			if ( false !== $separator && $separator > 0 && $separator < strlen( $email ) - 1 && ! in_array( $email, $valid, true ) ) {
-				$valid[] = $email;
+			if ( false !== $separator && $separator > 0 && $separator < strlen( $email ) - 1 && ! isset( $seen[ $email ] ) ) {
+				$valid[]        = $email;
+				$seen[ $email ] = true;
 			}
 		}
 
@@ -319,7 +321,11 @@ class EntryData {
 		if ( is_array( $value ) ) {
 			$result = [];
 
-			foreach ( self::without_sensitive_fields( $value ) as $key => $item ) {
+			foreach ( $value as $key => $item ) {
+				if ( self::is_sensitive_field( (string) $key ) ) {
+					continue;
+				}
+
 				$sanitized = self::sanitize_value( $item );
 
 				if ( null !== $sanitized ) {

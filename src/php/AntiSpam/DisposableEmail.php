@@ -8,6 +8,7 @@
 namespace HCaptcha\AntiSpam;
 
 use HCaptcha\Helpers\EntryData;
+use HCaptcha\Settings\SettingsStorage;
 
 /**
  * Class DisposableEmail.
@@ -131,7 +132,19 @@ class DisposableEmail {
 	 * @return string
 	 */
 	public static function get_blocklist_path(): string {
-		$upload_dir = wp_upload_dir();
+		$switch = SettingsStorage::is_network_wide() && get_current_blog_id() !== get_main_site_id();
+
+		if ( $switch ) {
+			switch_to_blog( get_main_site_id() );
+		}
+
+		try {
+			$upload_dir = wp_upload_dir();
+		} finally {
+			if ( $switch ) {
+				restore_current_blog();
+			}
+		}
 
 		return trailingslashit( $upload_dir['basedir'] ) . self::UPLOAD_SUB_DIR . '/' . self::BLOCKLIST_FILE;
 	}

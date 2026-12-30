@@ -59,7 +59,7 @@ function getDom( { withButton = true, withDatepicker = true } = {} ) {
 				<tr>
 					<th scope="row" class="check-column">
 						<label>
-							<input type="checkbox" name="bulk-checkbox[]" value="101" />
+							<input type="checkbox" name="bulk-checkbox[]" value="101" data-form-identity='{"source":"gravityforms","formId":"12"}' />
 						</label>
 					</th>
 					<td class="name"><span class="hcaptcha-excerpt" data-source="gravityforms"></span></td>
@@ -68,7 +68,7 @@ function getDom( { withButton = true, withDatepicker = true } = {} ) {
 				<tr>
 					<th scope="row" class="check-column">
 						<label>
-							<input type="checkbox" name="bulk-checkbox[]" value="202" />
+							<input type="checkbox" name="bulk-checkbox[]" value="202" data-form-identity='{"source":"wpforms","formId":"34"}' />
 						</label>
 					</th>
 					<th scope="row" class="name column-name column-primary"><span class="hcaptcha-excerpt" data-source="wpforms"></span></th>
@@ -243,6 +243,36 @@ describe( 'forms.js', () => {
 			{ source: 'wpforms', formId: '34' },
 		] );
 		consoleSpy.mockRestore();
+	} );
+
+	test.each( [ 'form&amp;name', 'form&#38;name', 'form&#x26;name' ] )( 'bulk selection preserves the stored identity %s', ( formId ) => {
+		bootForms();
+		$( 'select[name="action"]' ).val( 'export' );
+		const check = document.querySelectorAll( 'input[name="bulk-checkbox[]"]' )[ 1 ];
+		check.checked = true;
+		check.dataset.formIdentity = JSON.stringify( { source: 'gravityforms', formId } );
+		const row = check.closest( 'tr' );
+		row.querySelector( '.hcaptcha-excerpt' ).dataset.source = 'gravityforms';
+		row.querySelector( '.form_id' ).innerHTML = formId;
+		postSpy.mockImplementation( () => $.Deferred() );
+
+		document.getElementById( 'doaction' ).click();
+
+		expect( JSON.parse( postSpy.mock.calls[ 0 ][ 0 ].data.ids ) ).toEqual( [ { source: 'gravityforms', formId } ] );
+	} );
+
+	test( 'bulk action rejects a missing raw identity', () => {
+		bootForms();
+		$( 'select[name="action"]' ).val( 'export' );
+		const check = document.querySelector( 'input[name="bulk-checkbox[]"]' );
+		check.checked = true;
+		delete check.dataset.formIdentity;
+		postSpy.mockImplementation( () => $.Deferred() );
+
+		document.getElementById( 'doaction' ).click();
+
+		expect( postSpy ).not.toHaveBeenCalled();
+		expect( baseMock.showErrorMessage ).toHaveBeenCalledWith( HCaptchaListPageBaseObject.bulkError );
 	} );
 
 	test.each( [ 'trash', 'restore', 'delete' ] )( '%s uses the applied period even while editing dates', ( action ) => {

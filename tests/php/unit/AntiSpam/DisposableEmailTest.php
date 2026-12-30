@@ -28,6 +28,24 @@ use WP_Mock\Matcher\AnyInstance;
  * @group disposable-email
  */
 class DisposableEmailTest extends HCaptchaTestCase {
+	/** Existing unit fixtures use site-local settings. Network scope has integration coverage. */
+	public function setUp(): void {
+		parent::setUp();
+		FunctionMocker::replace( 'HCaptcha\\Settings\\SettingsStorage::is_network_wide', false );
+	}
+
+	/** Network-managed lists are resolved under the main site, then the current blog is restored. */
+	public function test_policy_network_blocklist_scope(): void {
+		FunctionMocker::replace( 'HCaptcha\\Settings\\SettingsStorage::is_network_wide', true );
+		WP_Mock::userFunction( 'get_current_blog_id' )->once()->andReturn( 2 );
+		WP_Mock::userFunction( 'get_main_site_id' )->twice()->andReturn( 1 );
+		WP_Mock::userFunction( 'switch_to_blog' )->once()->with( 1 );
+		WP_Mock::userFunction( 'restore_current_blog' )->once();
+		WP_Mock::userFunction( 'wp_upload_dir' )->once()->andReturn( [ 'basedir' => '/main/uploads' ] );
+		WP_Mock::userFunction( 'trailingslashit' )->with( '/main/uploads' )->andReturn( '/main/uploads/' );
+		self::assertSame( '/main/uploads/hcaptcha/disposable-email-blocklist.conf', DisposableEmail::get_blocklist_path() );
+	}
+
 
 	/**
 	 * Tear down the test.

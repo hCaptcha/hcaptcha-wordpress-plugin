@@ -26,6 +26,100 @@ use function is_file;
  * @group maxmind-db
  */
 class MaxMindDbTest extends HCaptchaWPTestCase {
+	/** A failed private-directory creation must never authorize cleanup of a competing directory. */
+	public function test_policy_failed_directory_creation_preserves_competing_files(): void {
+		$subject = new MaxMindDb();
+		$archive = $this->create_maxmind_archive();
+		$temp    = '';
+		$target  = $this->create_temp_dir( 'target' ) . '/country.mmdb';
+		$compete = function ( string $path ) use ( &$temp ): string {
+			if ( '' === $temp && 0 === strpos( basename( $path ), 'hcaptcha-maxmind' ) ) {
+				$temp              = $path;
+				$this->temp_dirs[] = $path;
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate a competing local writer.
+				unlink( $path );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir
+				mkdir( $path );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+				file_put_contents( $path . '/sentinel', 'untouched' );
+				return '';
+			}
+			return $path;
+		};
+		add_filter( 'wp_delete_file', $compete );
+		$this->mock_successful_wp_filesystem();
+		try {
+			$this->set_method_accessibility( $subject, 'extract_db_from_archive' )->invoke( $subject, $archive, $target );
+		} finally {
+			remove_filter( 'wp_delete_file', $compete );
+		}
+		self::assertFileExists( $temp . '/sentinel' );
+		self::assertFileDoesNotExist( $archive );
+	}
+
+	/** Cleanup errors must not prevent archive disposal or turn a maintenance job into a fatal request. */
+	public function test_policy_cleanup_error_still_removes_archive(): void {
+		global $wp_filesystem;
+		$subject = new MaxMindDb();
+		$archive = $this->create_maxmind_archive();
+		$capture = function ( string $path ): string {
+			if ( 0 === strpos( basename( $path ), 'hcaptcha-maxmind' ) ) {
+				$this->temp_dirs[] = $path;
+			}
+			return $path;
+		};
+		add_filter( 'wp_delete_file', $capture );
+		FunctionMocker::replace( 'HCaptcha\\Admin\\WP_Filesystem', true );
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated filesystem failure fixture.
+		$wp_filesystem = Mockery::mock();
+		$wp_filesystem->shouldReceive( 'is_dir' )->andReturn( true );
+		$wp_filesystem->shouldReceive( 'move' )->andReturn( false );
+		$wp_filesystem->shouldReceive( 'rmdir' )->andThrow( new \Error( 'cleanup failed' ) );
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Native tar fixtures emit harmless PharData warnings.
+		set_error_handler(
+			static function (): bool {
+				return true;
+			}
+		);
+		try {
+			$this->set_method_accessibility( $subject, 'extract_db_from_archive' )->invoke( $subject, $archive, $this->create_temp_dir( 'target' ) . '/country.mmdb' );
+		} finally {
+			restore_error_handler();
+			remove_filter( 'wp_delete_file', $capture );
+		}
+		self::assertFileDoesNotExist( $archive );
+	}
+
+	/** A predictable archive member directory must never become the extraction destination. */
+	public function test_policy_private_extraction_directory(): void {
+		$subject = new MaxMindDb();
+		$archive = $this->create_maxmind_archive();
+		$shared  = dirname( $archive ) . '/GeoLite2-Country_20260101';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir
+		mkdir( $shared );
+		$this->temp_dirs[] = $shared;
+		$sentinel          = $shared . '/GeoLite2-Country.mmdb';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		file_put_contents( $sentinel, 'untouched' );
+		$this->mock_successful_wp_filesystem();
+		$target = $this->create_temp_dir( 'private-target' ) . '/GeoLite2-Country.mmdb';
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Native tar fixtures emit harmless PharData warnings.
+		set_error_handler(
+			static function (): bool {
+				return true;
+			}
+		);
+		try {
+			$this->set_method_accessibility( $subject, 'extract_db_from_archive' )->invoke( $subject, $archive, $target );
+		} finally {
+			restore_error_handler();
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		self::assertSame( 'untouched', file_get_contents( $sentinel ) );
+		self::assertFileExists( $target );
+		self::assertFileDoesNotExist( $archive );
+	}
+
 
 	/**
 	 * Set up test.
@@ -394,7 +488,7 @@ class MaxMindDbTest extends HCaptchaWPTestCase {
 
 		$method->invoke( $subject, $archive_path, $this->create_temp_dir( 'target' ) . '/GeoLite2-Country.mmdb' );
 
-		self::assertFileExists( $archive_path );
+		self::assertFileDoesNotExist( $archive_path );
 	}
 
 	/**
@@ -783,7 +877,12 @@ class MaxMindDbTest extends HCaptchaWPTestCase {
 			}
 		);
 		$wp_filesystem->shouldReceive( 'move' )->never();
-		$wp_filesystem->shouldReceive( 'rmdir' )->never();
+		$wp_filesystem->shouldReceive( 'rmdir' )->once()->andReturnUsing(
+			function ( string $dir ): bool {
+				$this->remove_dir( $dir );
+				return true;
+			}
+		);
 	}
 
 	/**

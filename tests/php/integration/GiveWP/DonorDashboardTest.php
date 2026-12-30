@@ -14,6 +14,21 @@ use WP_REST_Response;
 
 /** Test donor dashboard email access protection. */
 class DonorDashboardTest extends HCaptchaPluginWPTestCase {
+	/** Localized HTML must not include request-derived nonce referer markup. */
+	public function test_policy_localized_widget_omits_referer(): void {
+		$subject = new DonorDashboard();
+		add_filter( 'give_get_option_email_access', '__return_true' );
+		$_GET['give-embed']     = 'donor-dashboard';
+		$_SERVER['REQUEST_URI'] = '/?give-embed=donor-dashboard&value=&quot; data-policy-marker=&quot;yes';
+		$subject->enqueue_scripts();
+		$data = wp_scripts()->get_data( 'hcaptcha-give-wp-donor-dashboard', 'data' );
+		self::assertStringContainsString( 'hcaptcha_give_wp_donor_dashboard_nonce', $data );
+		self::assertStringNotContainsString( '_wp_http_referer', $data );
+		self::assertStringNotContainsString( 'data-policy-marker', $data );
+		wp_dequeue_script( 'hcaptcha-give-wp-donor-dashboard' );
+		wp_deregister_script( 'hcaptcha-give-wp-donor-dashboard' );
+	}
+
 
 	/**
 	 * GiveWP provides the email access settings API.

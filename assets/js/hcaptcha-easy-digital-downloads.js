@@ -6,6 +6,8 @@
 
 const easyDigitalDownloads = window.hCaptchaEasyDigitalDownloads || ( function( document, window, $ ) {
 	const app = {
+		walletProofs: new Map(),
+
 		init() {
 			// Login uses its own delegated click handler inside the purchase form.
 			wp.hooks.addFilter(
@@ -23,6 +25,7 @@ const easyDigitalDownloads = window.hCaptchaEasyDigitalDownloads || ( function( 
 			$( document.body ).on( 'edd_gateway_loaded', app.syncWallets );
 			$( document ).on( 'ajaxComplete', app.paymentHandler );
 			$.ajaxPrefilter( app.checkoutLoginPrefilter );
+			$.ajaxPrefilter( app.stripeWalletPrefilter );
 			document.addEventListener( 'hCaptchaSubmitted', app.syncWallets );
 			document.addEventListener( 'click', app.bindClickedButton, true );
 			document.addEventListener( 'keydown', app.purchaseKeyHandler, true );
@@ -99,6 +102,62 @@ const easyDigitalDownloads = window.hCaptchaEasyDigitalDownloads || ( function( 
 			if ( [ 'edds_prb_ajax_process_checkout', 'edd_square_process_checkout_form' ].includes( action ) ) {
 				app.resetCaptcha( ...app.getPaymentForms() );
 			}
+		},
+
+		/**
+		 * Carry the verified wallet widget through Stripe confirmation, including purchases without a checkout form.
+		 *
+		 * @param {Object} options         Request options.
+		 * @param {Object} originalOptions Original options.
+		 * @param {Object} jqXHR           Request.
+		 */
+		stripeWalletPrefilter( options, originalOptions, jqXHR ) {
+			const ajaxUrl = window.edd_scripts?.ajaxurl || window.ajaxurl || window.edd_global_vars?.ajaxurl;
+			if ( ! ajaxUrl || options.url !== ajaxUrl ||
+				( typeof options.data !== 'string' && ! ( options.data instanceof FormData ) ) ) {
+				return;
+			}
+
+			const data = options.data instanceof FormData ? options.data : new URLSearchParams( options.data );
+			const action = data.get( 'action' );
+
+			if ( action === 'edds_prb_ajax_process_checkout' ) {
+				const fields = new URLSearchParams( data.get( 'form_data' ) || data.get( 'post_data' ) || '' );
+				data.forEach( ( value, name ) => fields.set( name, value ) );
+				const proof = new URLSearchParams();
+				fields.forEach( ( value, name ) => {
+					if ( name.startsWith( 'hcap_' ) || name.startsWith( 'hcaptcha_' ) ||
+						[ 'hcaptcha-widget-id', 'h-captcha-response', 'g-recaptcha-response' ].includes( name ) ) {
+						proof.set( name, value );
+					}
+				} );
+				if ( ! proof.get( 'h-captcha-response' ) ) {
+					return;
+				}
+
+				proof.set( 'edd_email', data.get( 'context' ) === 'download' ? data.get( 'email' ) || '' : fields.get( 'edd_email' ) || '' );
+				jqXHR.done( ( response ) => {
+					const intentId = response?.success === true && response.data?.intent?.id;
+					if ( intentId ) {
+						app.walletProofs.set( intentId, proof );
+					}
+				} );
+				return;
+			}
+
+			const intentId = data.get( 'intent[id]' );
+			const proof = action === 'edds_create_payment' && app.walletProofs.get( intentId );
+			if ( ! proof ) {
+				return;
+			}
+
+			app.walletProofs.delete( intentId );
+			const fields = data.has( 'form_data' ) ? new URLSearchParams( data.get( 'form_data' ) ) : data;
+			proof.forEach( ( value, name ) => fields.set( name, value ) );
+			if ( fields !== data ) {
+				data.set( 'form_data', fields.toString() );
+			}
+			options.data = options.data instanceof FormData ? data : data.toString();
 		},
 
 		checkoutLoginPrefilter( options, originalOptions, jqXHR ) {

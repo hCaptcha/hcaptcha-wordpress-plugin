@@ -146,7 +146,8 @@ class Form extends Base {
 		// Match Kadence's post selector before binding the widget and its fields.
 		$raw_post_id    = $form_data['_kb_form_post_id'] ?? '';
 		$native_post_id = is_scalar( $raw_post_id ) ? sanitize_text_field( wp_unslash( (string) $raw_post_id ) ) : '';
-		$post_id        = absint( $native_post_id );
+		$blocks         = $this->get_form_blocks( $native_post_id );
+		$post_id        = $this->get_form_post_id( $native_post_id, $blocks );
 		$post           = get_post( $post_id );
 
 		$entry = [
@@ -156,7 +157,6 @@ class Form extends Base {
 			'expected_id'        => $this->get_expected_id( $post_id ),
 		];
 
-		$blocks = $this->get_form_blocks( $native_post_id );
 		$fields = $this->get_fields( $blocks );
 		$emails = [];
 
@@ -190,6 +190,26 @@ class Form extends Base {
 		}
 
 		return EntryData::with_emails( $entry, $emails );
+	}
+
+	/**
+	 * Select the same widget identity as render_block() for the native form location.
+	 *
+	 * @param string $post_id Native post or widget locator.
+	 * @param array  $blocks Resolved native blocks.
+	 *
+	 * @return int
+	 */
+	private function get_form_post_id( string $post_id, array $blocks ): int {
+		if ( false === strpos( $post_id, 'block' ) ) {
+			return absint( $post_id );
+		}
+
+		// Kadence selects widget blocks by their digits or uniqueID, not by the numeric prefix of this locator.
+		$form_id = Request::filter_input( INPUT_POST, '_kb_form_id' );
+		$form    = is_string( $form_id ) ? $this->get_form( $blocks, $form_id ) : [];
+
+		return (int) ( $form['attrs']['postID'] ?? 0 );
 	}
 
 	/**

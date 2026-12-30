@@ -175,9 +175,7 @@ class HCaptchaWPTestCase extends WPTestCase {
 		$id['source']  = (array) ( $id['source'] ?? [] );
 		$id['form_id'] = $id['form_id'] ?? 0;
 
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
-		$encoded_id = base64_encode( wp_json_encode( $id ) );
-		$widget_id  = $encoded_id . '-' . wp_hash( HCaptcha::HCAPTCHA_WIDGET_ID . '|' . $encoded_id );
+		$widget_id = HCaptcha::widget_id_value( $id );
 
 		return '		<input
 				type="hidden"
@@ -355,6 +353,7 @@ HTML;
 		$hcaptcha_settings = array_merge(
 			$hcaptcha_settings,
 			[
+				'mode'                    => General::MODE_TEST_PUBLISHER,
 				'secret_key'              => $hcaptcha_secret_key,
 				'trusted_address_headers' => [ 'HTTP_CLIENT_IP' ],
 			]
@@ -484,6 +483,19 @@ HTML;
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
 		$field_name = HCaptcha::HCAPTCHA_SIGNATURE . '-' . base64_encode( $class_name );
 
-		return $encoded_id . '-' . wp_hash( $field_name . '|' . $encoded_id );
+		return $encoded_id . '-' . $this->get_identity_hash( $field_name, $encoded_id );
+	}
+
+	/**
+	 * Build native signed fixtures without duplicating their site-context implementation.
+	 *
+	 * @param string $field Identity field.
+	 * @param string $encoded Encoded native payload.
+	 * @return string
+	 */
+	protected function get_identity_hash( string $field, string $encoded ): string {
+		$method = $this->set_method_accessibility( new HCaptcha(), 'hash_id' );
+
+		return $method->invoke( null, $field, $encoded );
 	}
 }

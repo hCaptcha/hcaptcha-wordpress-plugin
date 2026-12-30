@@ -10,6 +10,7 @@ namespace HCaptcha\CustomerReviews;
 use HCaptcha\Abstracts\CommentBase;
 use HCaptcha\Blocksy\ProductReview;
 use HCaptcha\Helpers\API;
+use HCaptcha\Helpers\EntryData;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Helpers\Request;
 use HCaptcha\WP\Comment;
@@ -163,7 +164,7 @@ class Review extends Base {
 			self::NONCE,
 			self::ACTION,
 			$this->get_expected_id(),
-			[ 'data' => [ 'email' => $comment['comment_author_email'] ?? '' ] ]
+			EntryData::with_emails( [], [ wp_unslash( $comment['comment_author_email'] ?? '' ) ] )
 		);
 
 		return null === $error ? $approved : new WP_Error( 'invalid_hcaptcha', $error, 400 );

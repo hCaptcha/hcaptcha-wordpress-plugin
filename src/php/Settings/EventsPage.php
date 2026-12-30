@@ -90,7 +90,7 @@ class EventsPage extends ListPageBase {
 	public function admin_init(): void {
 		$settings = hcaptcha()->settings();
 
-		$this->allowed = $settings && $settings->is_on( 'statistics' ) && $settings->is_pro();
+		$this->allowed = $this->can_manage_settings() && $settings && $settings->is_on( 'statistics' ) && $settings->is_pro();
 
 		if ( ! $this->allowed ) {
 			return;

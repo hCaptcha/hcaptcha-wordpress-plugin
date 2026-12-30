@@ -797,9 +797,10 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 
 		self::assertNull( $method->invoke( $subject ) );
 
-		// Other trusted registrations keep their protection.
+		// A subsequent request still protects other trusted registrations after the stored settings change.
 		$form['args']['id']['form_id'] = 'other';
 		update_option( 'hcaptcha_auto_verify_form_' . hash( 'sha256', $path ), [ $form ], false );
+		$subject = new AutoVerify();
 
 		self::assertSame( [], $method->invoke( $subject ) );
 	}
@@ -1615,17 +1616,19 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 	 */
 	public function test_verify_form_in_rest_case_3_and_4(): void {
 		$old_wp_rewrite = $GLOBALS['wp_rewrite'];
+		$request_uri    = rest_url();
 
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
 		$GLOBALS['wp_rewrite'] = null;
 
-		$_SERVER['REQUEST_URI'] = rest_url();
-
-		$subject = new AutoVerify();
-		$subject->verify();
-
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
-		$GLOBALS['wp_rewrite'] = $old_wp_rewrite;
+		try {
+			$_SERVER['REQUEST_URI'] = $request_uri;
+			$subject                = new AutoVerify();
+			$subject->verify();
+		} finally {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+			$GLOBALS['wp_rewrite'] = $old_wp_rewrite;
+		}
 	}
 
 	/**
@@ -1721,6 +1724,311 @@ class AutoVerifyTest extends HCaptchaWPTestCase {
 	 */
 	private function get_registered_action_forms( string $action ): array {
 		return (array) get_option( 'hcaptcha_auto_verify_form_' . hash( 'sha256', $action ), [] );
+	}
+
+	/**
+	 * A trusted actionless renderer cannot give another request path ownership.
+	 *
+	 * @param string $attribute Empty action representation.
+	 * @dataProvider dp_audit_actionless
+	 */
+	public function test_audit_trusted_actionless_owner( string $attribute ): void {
+		$this->set_permalink_structure( '/%postname%/' );
+		$id = self::factory()->post->create(
+			[
+				'post_type' => 'page',
+				'post_name' => 'trusted-owner',
+			]
+		);
+		$this->go_to( get_permalink( $id ) );
+		$subject = new AutoVerify();
+		$subject->init();
+		$content = apply_filters( 'the_content', str_replace( '<form method="post">', '<form method="post"' . $attribute . '>', $this->get_test_content() ) );
+		self::assertCount( 1, $this->get_registered_action_forms( '/trusted-owner' ) );
+		$_SERVER['REQUEST_URI'] = '/unrelated-handler/?page_id=' . $id;
+		do_action( 'hcap_auto_verify_register', $content );
+		self::assertSame( [], $this->get_registered_action_forms( '/unrelated-handler' ) );
+		self::assertCount( 1, $this->get_registered_action_forms( '/trusted-owner' ) );
+	}
+
+	/**
+	 * Browser-equivalent empty action attributes.
+	 *
+	 * @return array[]
+	 */
+	public function dp_audit_actionless(): array {
+		return [
+			'absent' => [ '' ],
+			'spaces' => [ ' action="   "' ],
+			'tab'    => [ " action=\"\t\"" ],
+		];
+	}
+
+	/** Explicit targets of a trusted integration remain supported. */
+	public function test_audit_trusted_explicit_target(): void {
+		$subject = new AutoVerify();
+		$subject->init();
+		$_SERVER['REQUEST_URI'] = '/render-widget/';
+		$content                = apply_filters( 'the_content', $this->get_test_content() );
+		$content                = str_replace( '<form method="post">', '<form method="post" action="/shared-handler/">', $content );
+		do_action( 'hcap_auto_verify_register', $content );
+		self::assertCount( 1, $this->get_registered_action_forms( '/shared-handler' ) );
+	}
+
+	/** Bare index.php still submits the configured static front page's form. */
+	public function test_audit_static_front_index_alias(): void {
+		$id = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		update_option( 'show_on_front', 'page' );
+		update_option( 'page_on_front', $id );
+		$this->go_to( home_url( '/' ) );
+		$subject = new AutoVerify();
+		$subject->init();
+		apply_filters( 'the_content', $this->get_test_content() );
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_POST                     = [ 'test_input' => 'value' ];
+		$lookup                    = $this->set_method_accessibility( $subject, 'get_registered_form_for_request' );
+		$_SERVER['REQUEST_URI']    = '/';
+		self::assertIsArray( $lookup->invoke( $subject ) );
+		$_SERVER['REQUEST_URI'] = '/index.php';
+		self::assertIsArray( $lookup->invoke( $subject ) );
+		$_SERVER['REQUEST_URI'] = '/index.php/';
+		self::assertIsArray( $lookup->invoke( $subject ) );
+		$_POST = [ 'unrelated_action' => 'value' ];
+		self::assertNull( $lookup->invoke( $subject ) );
+	}
+
+	/** The earliest init verification must retain a CPT's saved ownership. */
+	public function test_audit_unregistered_post_type(): void {
+		$this->set_permalink_structure( '/%postname%/' );
+		register_post_type(
+			'hcap_early',
+			[
+				'public'  => true,
+				'rewrite' => [ 'slug' => 'early-forms' ],
+			]
+		);
+		flush_rewrite_rules( false );
+		$id  = self::factory()->post->create(
+			[
+				'post_type' => 'hcap_early',
+				'post_name' => 'contact',
+			]
+		);
+		$url = get_permalink( $id );
+		$this->go_to( $url );
+		$subject = new AutoVerify();
+		$subject->init();
+		apply_filters( 'the_content', $this->get_test_content() );
+		$lookup                    = $this->set_method_accessibility( $subject, 'get_registered_form_for_request' );
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_POST                     = [ 'test_input' => 'value' ];
+		self::assertIsArray( $lookup->invoke( $subject ) );
+		unregister_post_type( 'hcap_early' );
+		self::assertIsArray( $lookup->invoke( $subject ) );
+	}
+
+	/**
+	 * Retry native selector aliases as soon as the CPT registers, before its form handler.
+	 *
+	 * @param string $selector Native selector.
+	 * @param bool   $body Select through the request body.
+	 * @param bool   $valid Valid challenge control.
+	 * @dataProvider dp_audit_cpt_aliases
+	 */
+	public function test_audit_cpt_init_alias( string $selector, bool $body, bool $valid ): void {
+		$this->set_permalink_structure( '/%postname%/' );
+		$definition = [
+			'public'  => true,
+			'rewrite' => [ 'slug' => 'early-forms' ],
+		];
+		register_post_type( 'hcap_early', $definition );
+		flush_rewrite_rules( false );
+		$id = self::factory()->post->create(
+			[
+				'post_type' => 'hcap_early',
+				'post_name' => 'contact',
+			]
+		);
+		$this->go_to( get_permalink( $id ) );
+		$subject = Mockery::mock( AutoVerify::class )->makePartial();
+		// A valid signed widget can identify and verify the form before its CPT becomes available.
+		$subject->shouldReceive( 'verify' )->times( $valid ? 1 : 2 )->passthru();
+		$subject->init();
+		apply_filters( 'the_content', $this->get_test_content() );
+		$form = $this->get_registered_action_forms( '/early-forms/contact' )[0];
+		unregister_post_type( 'hcap_early' );
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_SERVER['REQUEST_URI']    = '/index.php';
+		$_GET                      = [];
+		$_POST                     = [ 'test_input' => 'value' ];
+		$selectors                 = [
+			$selector   => (string) $id,
+			'post_type' => 'hcap_early',
+		];
+		if ( $body ) {
+			$_POST += $selectors;
+		} else {
+			$_GET                    = $selectors;
+			$_SERVER['REQUEST_URI'] .= '?' . http_build_query( $selectors );
+		}
+		if ( $valid ) {
+			$_POST[ HCaptcha::HCAPTCHA_WIDGET_ID ] = $form['widget_id'];
+			$_POST[ $form['args']['name'] ]        = wp_create_nonce( $form['args']['action'] );
+			$this->prepare_verify_request( 'valid-cpt-alias' );
+		}
+		$status  = 0;
+		$handled = 0;
+		add_filter(
+			'wp_die_handler',
+			static function () use ( &$status ) {
+				return static function ( $message, $title, $args ) use ( &$status ) {
+					$status = $args['response'];
+				};
+			}
+		);
+		$previous                     = $GLOBALS['wp_filter']['init'];
+		$GLOBALS['wp_filter']['init'] = new \WP_Hook(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolate the native lifecycle under test.
+		try {
+			add_action( 'init', [ $subject, 'verify' ], -PHP_INT_MAX );
+			add_action(
+				'init',
+				static function () {
+					register_post_type( 'hcap_other_first', [ 'public' => true ] );
+					register_post_type( 'hcap_other_second', [ 'public' => true ] );
+				},
+				5
+			);
+			add_action(
+				'init',
+				static function () use ( $definition ) {
+					register_post_type( 'hcap_early', $definition );
+				},
+				10
+			);
+			add_action(
+				'init',
+				static function () {
+					register_post_type( 'hcap_other_last', [ 'public' => true ] );
+				},
+				15
+			);
+			add_action(
+				'init',
+				static function () use ( &$handled ) {
+					// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Simulate the native side effect after the security gate.
+					if ( ! empty( $_POST['test_input'] ) ) {
+						++$handled;
+					} },
+				20
+			);
+			do_action( 'init' );
+			self::assertSame( $valid ? 0 : 403, $status );
+			self::assertSame( $valid ? 1 : 0, $handled );
+			self::assertFalse( has_action( 'registered_post_type', [ $subject, 'verify_post_type' ] ) );
+		} finally {
+			$GLOBALS['wp_filter']['init'] = $previous; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the site's hooks.
+			unregister_post_type( 'hcap_early' );
+			unregister_post_type( 'hcap_other_first' );
+			unregister_post_type( 'hcap_other_second' );
+			unregister_post_type( 'hcap_other_last' );
+		}
+	}
+
+	/**
+	 * Native query and body selectors with a valid form control for each.
+	 *
+	 * @return array[]
+	 */
+	public function dp_audit_cpt_aliases(): array {
+		return [
+			'GET post'        => [ 'p', false, false ],
+			'GET page'        => [ 'page_id', false, false ],
+			'POST post'       => [ 'p', true, false ],
+			'valid GET post'  => [ 'p', false, true ],
+			'valid GET page'  => [ 'page_id', false, true ],
+			'valid POST post' => [ 'p', true, true ],
+		];
+	}
+
+	/** A deferred lookup must leave an unrelated POST available to its native handler. */
+	public function test_audit_cpt_retry_preserves_other_post(): void {
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_SERVER['REQUEST_URI']    = '/unrelated-handler';
+		$_GET                      = [];
+		$_POST                     = [ 'unrelated_action' => 'original-value' ];
+		$subject                   = Mockery::mock( AutoVerify::class )->makePartial();
+		$subject->shouldReceive( 'verify' )->once()->passthru();
+		$subject->init();
+		$subject->verify();
+		self::assertFalse( has_action( 'registered_post_type', [ $subject, 'verify_post_type' ] ) );
+		register_post_type( 'hcap_unrelated', [ 'public' => true ] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Assert the original request remains available to its handler.
+		self::assertSame( [ 'unrelated_action' => 'original-value' ], $_POST );
+		unregister_post_type( 'hcap_unrelated' );
+	}
+
+	/** Native visual Text widgets run a different output filter than block widgets. */
+	public function test_audit_classic_text_widget(): void {
+		$this->set_permalink_structure( '/%postname%/' );
+		$id = self::factory()->post->create(
+			[
+				'post_type' => 'page',
+				'post_name' => 'text-widget',
+			]
+		);
+		$this->go_to( get_permalink( $id ) );
+		$subject = new AutoVerify();
+		$subject->init();
+		$widget = new \WP_Widget_Text();
+		ob_start();
+		$widget->widget(
+			[
+				'before_widget' => '',
+				'after_widget'  => '',
+			],
+			[
+				'title'  => '',
+				'text'   => $this->get_test_content(),
+				'filter' => true,
+				'visual' => true,
+			]
+		);
+		$html = ob_get_clean();
+		self::assertStringContainsString( 'hcaptcha-widget-id', $html );
+		self::assertCount( 1, $this->get_registered_action_forms( '/text-widget' ) );
+	}
+
+	/** Missing arbitrary action paths must not accumulate shared negative-cache keys. */
+	public function test_audit_missing_path_cache(): void {
+		$subject = new AutoVerify();
+		$subject->init();
+		$_SERVER['REQUEST_URI'] = '/registered-control';
+		apply_filters( 'the_content', $this->get_test_content() );
+		$_POST  = [ 'test_input' => 'value' ];
+		$lookup = $this->set_method_accessibility( $subject, 'get_registered_form' );
+		self::assertIsArray( $lookup->invoke( $subject, '/registered-control' ) );
+		$before = (array) wp_cache_get( 'notoptions', 'options' );
+		foreach ( range( 1, 25 ) as $index ) {
+			self::assertNull( $lookup->invoke( $subject, '/unregistered-probe-' . $index ) );
+		}
+		$after = (array) wp_cache_get( 'notoptions', 'options' );
+		self::assertSame( $before, $after );
+	}
+
+	/** WordPress strips the site's directory prefix without a case distinction. */
+	public function test_audit_site_directory_case(): void {
+		$previous = get_option( 'home' );
+		update_option( 'home', untrailingslashit( $previous ) . '/blog' );
+		try {
+			$subject = new AutoVerify();
+			$path    = $this->set_method_accessibility( $subject, 'get_path' );
+			self::assertSame( '/blog/Contact', $path->invoke( $subject, '/blog/Contact' ) );
+			self::assertSame( '/blog/Contact', $path->invoke( $subject, '/BLOG/Contact' ) );
+			self::assertSame( '/blog/Contact', $path->invoke( $subject, '/bLoG/Contact' ) );
+			self::assertSame( '/blogger/Contact', $path->invoke( $subject, '/blogger/Contact' ) );
+		} finally {
+			update_option( 'home', $previous );
+		}
 	}
 
 	/**

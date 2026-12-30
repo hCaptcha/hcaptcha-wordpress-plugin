@@ -52,6 +52,13 @@ class Form {
 	protected $hcaptcha_field_id;
 
 	/**
+	 * Stored native settings before runtime masking.
+	 *
+	 * @var FrmSettings|null
+	 */
+	private ?FrmSettings $native_captcha_settings = null;
+
+	/**
 	 * Class constructor.
 	 */
 	public function __construct() {
@@ -65,6 +72,7 @@ class Form {
 	 */
 	public function init_hooks(): void {
 		add_filter( 'option_frm_options', [ $this, 'get_option' ], 10, 2 );
+		add_filter( 'pre_update_option_frm_options', [ $this, 'preserve_native_captcha_settings' ], PHP_INT_MAX, 2 );
 		add_filter( 'frm_replace_shortcodes', [ $this, 'add_hcaptcha' ], 10, 3 );
 		add_filter( 'frm_is_field_hidden', [ $this, 'prevent_native_validation' ], 20, 3 );
 		add_filter( 'frm_validate_entry', [ $this, 'verify' ], 10, 3 );
@@ -118,6 +126,8 @@ class Form {
 	 * @noinspection PhpUnusedParameterInspection
 	 */
 	public function get_option( $value, string $option ) {
+		$this->native_captcha_settings = null;
+
 		if ( ! $value || ! is_a( $value, FrmSettings::class ) ) {
 			return $value;
 		}
@@ -135,10 +145,33 @@ class Form {
 		}
 
 		// Formidable displays these options to settings delegates. API::verify() owns the secret.
-		$value                   = clone $value;
-		$value->active_captcha   = 'hcaptcha';
-		$value->hcaptcha_pubkey  = $settings ? $settings->get_site_key() : '';
-		$value->hcaptcha_privkey = '';
+		$this->native_captcha_settings = clone $value;
+		$value                         = clone $value;
+		$value->active_captcha         = 'hcaptcha';
+		$value->hcaptcha_pubkey        = $settings ? $settings->get_site_key() : '';
+		$value->hcaptcha_privkey       = '';
+
+		return $value;
+	}
+
+	/**
+	 * Restore only runtime substitutions when native code saves an option it read.
+	 *
+	 * @param mixed $value New Formidable settings.
+	 * @param mixed $old_value Settings read in this request.
+	 * @return mixed
+	 */
+	public function preserve_native_captcha_settings( $value, $old_value ) {
+		if ( ! ( $value instanceof FrmSettings ) || ! ( $old_value instanceof FrmSettings ) || null === $this->native_captcha_settings ) {
+			return $value;
+		}
+
+		$value = clone $value;
+		foreach ( [ 'active_captcha', 'hcaptcha_pubkey', 'hcaptcha_privkey' ] as $key ) {
+			if ( ( $value->$key ?? null ) === ( $old_value->$key ?? null ) ) {
+				$value->$key = $this->native_captcha_settings->$key ?? '';
+			}
+		}
 
 		return $value;
 	}

@@ -92,15 +92,18 @@ const forms = function( $ ) {
 			return;
 		}
 
-		const ids = formData.getAll( 'bulk-checkbox[]' ).map(
-			( id ) => {
-				const row = form.querySelector( `input[name="bulk-checkbox[]"][value="${ id }"]` ).closest( 'tr' );
-				const source = row.querySelector( '.name .hcaptcha-excerpt' ).dataset.source;
-				const formId = row.querySelector( 'td.form_id' ).textContent;
+		let ids;
 
-				return { source, formId };
-			},
-		);
+		try {
+			ids = Array.from(
+				form.querySelectorAll( 'input[name="bulk-checkbox[]"]:checked' ),
+				( checkbox ) => JSON.parse( checkbox.dataset.formIdentity ),
+			);
+		} catch {
+			hCaptchaSettingsBase.showErrorMessage( HCaptchaListPageBaseObject.bulkError );
+
+			return;
+		}
 
 		if ( ! ids.length ) {
 			hCaptchaSettingsBase.showErrorMessage( HCaptchaListPageBaseObject.noItems );

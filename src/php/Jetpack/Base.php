@@ -320,7 +320,7 @@ abstract class Base {
 			self::OBJECT,
 			[
 				// We do not verify forms in admin, so no form hash is needed.
-				'hCaptcha' => $this->get_hcaptcha( $this->get_args() ),
+				'hCaptcha' => $this->get_hcaptcha( [ 'nonce_referer' => false ] + $this->get_args() ),
 			]
 		);
 	}

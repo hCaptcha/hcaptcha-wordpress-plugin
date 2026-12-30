@@ -12,6 +12,7 @@ use HCaptcha\Helpers\API;
 use HCaptcha\Helpers\DB;
 use HCaptcha\Helpers\HCaptcha;
 use HCaptcha\Helpers\Request;
+use LearnPress\Filters\Course\CourseJsonFilter;
 use WP_Comment;
 use WP_Comment_Query;
 use WP_Error;
@@ -96,6 +97,7 @@ class ProtectContent {
 	private const INDEX_HOOK  = 'hcap_index_protected_content';
 	private const INDEX_STATE = 'hcap_rest_index_state';
 	private const INDEX_META  = '_hcap_rest_scope';
+	private const INDEX_TYPES = 'hcap_content_post_types';
 
 	/**
 	 * Error message.
@@ -194,6 +196,37 @@ class ProtectContent {
 		add_action( 'profile_update', [ $this, 'check_author_url' ], 10, 2 );
 		add_action( 'post_updated', [ $this, 'check_parent_url' ], 10, 3 );
 		add_action( 'init', [ $this, 'schedule_index' ] );
+		add_action( 'registered_post_type', [ $this, 'remember_post_type' ], 10, 2 );
+		add_action( 'wp_loaded', [ $this, 'index_registered_types' ] );
+		foreach ( get_post_types( [], 'objects' ) as $type ) {
+			$this->remember_post_type( $type->name, $type );
+		}
+	}
+
+	/**
+	 * Keep canonical post-type definitions even when another request does not register them.
+	 *
+	 * @param string       $name Post type name.
+	 * @param WP_Post_Type $type Registered post type.
+	 */
+	public function remember_post_type( string $name, WP_Post_Type $type ): void {
+		$rewrite = false;
+		if ( false !== $type->rewrite ) {
+			$args    = is_array( $type->rewrite ) ? $type->rewrite : [];
+			$rewrite = [
+				'slug'       => ! empty( $args['slug'] ) ? $args['slug'] : $name,
+				'with_front' => $args['with_front'] ?? true,
+			];
+		}
+		$definition = [ $rewrite, $type->hierarchical, $type->query_var, $type->public, $type->publicly_queryable, $type->show_in_rest ];
+		$types      = (array) get_option( self::INDEX_TYPES, [] );
+		if ( ( $types[ $name ] ?? null ) === $definition ) {
+			return;
+		}
+
+		$types[ $name ] = $definition;
+		ksort( $types );
+		update_option( self::INDEX_TYPES, $types, false );
 	}
 
 	/** Read configured scopes without evaluating visitor clearance. */
@@ -212,7 +245,14 @@ class ProtectContent {
 
 	/** Scope metadata must never be reused across different URL policies. */
 	private function index_version(): string {
-		return hash( 'sha256', wp_json_encode( [ 2, $this->get_site_url(), get_option( 'permalink_structure' ), $this->protected_urls ] ) );
+		$options = [];
+		foreach ( [ 'permalink_structure', 'show_on_front', 'page_on_front', 'page_for_posts', 'default_category', 'category_base', 'tag_base', 'rewrite_rules', self::INDEX_TYPES ] as $option ) {
+			$options[ $option ] = get_option( $option );
+		}
+
+		// Persisted rewrite rules change when WordPress rebuilds its routes. Runtime
+		// post types and rewrite objects can differ between admin, cron and frontend requests.
+		return hash( 'sha256', wp_json_encode( [ 4, $this->get_site_url(), $options, $this->protected_urls ] ) );
 	}
 
 	/** Get the address of the site. Unlike home_url(), it depends neither on the current language nor on the scheme of the request. */
@@ -224,14 +264,23 @@ class ProtectContent {
 	private function is_index_ready(): bool {
 		$state = (array) get_option( self::INDEX_STATE, [] );
 
-		return ( $state['ready'] ?? '' ) === $this->index_version();
+		if ( ( $state['ready'] ?? '' ) !== $this->index_version() ) {
+			return false;
+		}
+		foreach ( array_keys( $state['pending_types'] ?? [] ) as $name ) {
+			if ( $this->is_indexed_type( $name ) ) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	/** Schedule bounded background work only while a rebuild is needed. */
 	public function schedule_index(): void {
 		$state = (array) get_option( self::INDEX_STATE, [] );
 
-		if ( ( isset( $state['after'] ) || ! $this->is_index_ready() ) && ! wp_next_scheduled( self::INDEX_HOOK ) ) {
+		if ( ( isset( $state['after'] ) || ( $state['ready'] ?? '' ) !== $this->index_version() ) && ! wp_next_scheduled( self::INDEX_HOOK ) ) {
 			wp_schedule_single_event( time() + 1, self::INDEX_HOOK );
 		}
 	}
@@ -372,12 +421,7 @@ class ProtectContent {
 			)
 		);
 
-		if ( $ids ) {
-			_prime_post_caches( $ids, true, true );
-			foreach ( $ids as $id ) {
-				$this->index_post( (int) $id );
-			}
-		}
+		$pending = $this->index_batch_posts( $ids, $state, $version );
 
 		// An address has changed meanwhile, and this batch can have the previous one.
 		if ( $this->read_index_state() !== $state ) {
@@ -395,10 +439,88 @@ class ProtectContent {
 				'after'   => (int) end( $ids ),
 			];
 		}
+		if ( $pending ) {
+			$next['pending_types'] = $pending;
+		}
 
 		update_option( self::INDEX_STATE, $next, false );
 
 		return $left;
+	}
+
+	/**
+	 * Index available posts and retain coverage gaps for conditionally registered types.
+	 *
+	 * @param array  $ids     Post IDs in this batch.
+	 * @param array  $state   Previous index state.
+	 * @param string $version Current policy version.
+	 *
+	 * @return array Types requiring a later batch.
+	 */
+	private function index_batch_posts( array $ids, array $state, string $version ): array {
+		$pending = ( $state['version'] ?? $state['ready'] ?? '' ) === $version ? ( $state['pending_types'] ?? [] ) : [];
+		_prime_post_caches( $ids, true, true );
+		foreach ( $ids as $id ) {
+			$post = get_post( (int) $id );
+			if ( $post && ! post_type_exists( $post->post_type ) ) {
+				$pending[ $post->post_type ] = 0;
+			}
+			$this->index_post( (int) $id );
+		}
+
+		return $pending;
+	}
+
+	/** Finish one bounded batch for a type that was absent during background indexing. */
+	public function index_registered_types(): void {
+		global $wpdb;
+
+		if ( empty( get_option( self::INDEX_STATE, [] )['pending_types'] ) ) {
+			return;
+		}
+
+		$state = $this->read_index_state();
+		if ( ( $state['ready'] ?? '' ) !== $this->index_version() || isset( $state['after'] ) ) {
+			return;
+		}
+		foreach ( $state['pending_types'] ?? [] as $name => $after ) {
+			if ( ! $this->is_indexed_type( $name ) ) {
+				continue;
+			}
+
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Seek a bounded batch only while this conditional type is registered.
+			$ids = $wpdb->get_col(
+				$wpdb->prepare( "SELECT ID FROM $wpdb->posts WHERE post_type = %s AND ID > %d ORDER BY ID LIMIT %d", $name, (int) $after, self::REST_LIMIT )
+			);
+			_prime_post_caches( $ids, true, true );
+			foreach ( $ids as $id ) {
+				$this->index_post( (int) $id );
+			}
+			$this->advance_type_index( $state, $name, $ids );
+			return;
+		}
+	}
+
+	/**
+	 * Advance a conditional type only if no other request changed the index meanwhile.
+	 *
+	 * @param array  $state Original index state.
+	 * @param string $name Post type name.
+	 * @param array  $ids   Indexed post IDs.
+	 */
+	private function advance_type_index( array $state, string $name, array $ids ): void {
+		$next = $state;
+		if ( count( $ids ) === self::REST_LIMIT ) {
+			$next['pending_types'][ $name ] = (int) end( $ids );
+		} else {
+			unset( $next['pending_types'][ $name ] );
+		}
+		if ( ! $next['pending_types'] ) {
+			unset( $next['pending_types'] );
+		}
+		if ( $this->read_index_state() === $state ) {
+			update_option( self::INDEX_STATE, $next, false );
+		}
 	}
 
 	/** Read the state from the database: another request could change it during the indexing. */
@@ -459,6 +581,7 @@ class ProtectContent {
 	public static function delete_index(): void {
 		wp_clear_scheduled_hook( self::INDEX_HOOK );
 		delete_option( self::INDEX_STATE );
+		delete_option( self::INDEX_TYPES );
 		delete_post_meta_by_key( self::INDEX_META );
 	}
 
@@ -482,6 +605,8 @@ class ProtectContent {
 			add_filter( 'bp_activity_get', [ $this, 'protect_activity_collection' ], PHP_INT_MAX );
 			add_filter( 'bp_activity_get_specific', [ $this, 'protect_activity_collection' ], PHP_INT_MAX );
 			add_filter( 'bp_activity_get_embed_excerpt', [ $this, 'protect_activity_excerpt' ], PHP_INT_MAX );
+			( new NativeExports( $this ) )->init_hooks();
+			( new ForumFeeds( $this ) )->init_hooks();
 		}
 
 		if ( ! $enabled ) {
@@ -492,6 +617,7 @@ class ProtectContent {
 		add_filter( 'bbp_has_topics', [ $this, 'protect_topics' ], PHP_INT_MAX, 2 );
 		add_filter( 'learn-press/layout/list-courses/item/section/bottom/end', [ $this, 'protect_course_excerpt' ], PHP_INT_MAX, 2 );
 		add_filter( 'mec_ical_single_description', [ $this, 'protect_calendar_description' ], PHP_INT_MAX, 2 );
+		add_action( 'wpdm_onstart_download', [ $this, 'protect_download' ], -PHP_INT_MAX );
 		add_filter( 'wpdiscuz_ajax_callbacks', [ $this, 'protect_discuz_message' ], PHP_INT_MAX, 2 );
 		add_filter( 'tutor_course_additional_info', [ $this, 'protect_course_info' ], PHP_INT_MAX, 2 );
 		if ( Request::is_xml_rpc() ) {
@@ -522,6 +648,7 @@ class ProtectContent {
 		add_filter( 'bp_rest_activity_prepare_value', [ $this, 'protect_activity' ], PHP_INT_MAX, 3 );
 		add_action( 'mec-ajax-load-single-page-before', [ $this, 'protect_event_modal' ], 0 );
 		add_filter( 'lp/rest-api/frontend/course/archive_course/courses', [ $this, 'protect_course' ], PHP_INT_MAX );
+		add_filter( 'lp/services/courses/filter', [ $this, 'protect_course_query' ], PHP_INT_MAX );
 		add_filter( 'em_event_output_placeholder', [ $this, 'protect_event_excerpt' ], PHP_INT_MAX, 3 );
 		add_filter( 'rest_dispatch_request', [ $this, 'protect_dynamic_preview' ], 10, 3 );
 		add_filter( 'woocommerce_available_variation', [ $this, 'protect_variation' ], PHP_INT_MAX, 2 );
@@ -571,6 +698,7 @@ class ProtectContent {
 			add_filter( 'rest_' . $post_type . '_query', [ $this, 'protect_rest_query' ], PHP_INT_MAX, 2 );
 			add_filter( 'rest_prepare_' . $post_type, [ $this, 'protect_rest_post' ], PHP_INT_MAX, 3 );
 		}
+		add_filter( 'rest_prepare_wp_navigation', [ $this, 'protect_rest_navigation' ], PHP_INT_MAX, 3 );
 
 		foreach ( get_taxonomies( [ 'show_in_rest' => true ] ) as $taxonomy ) {
 			add_filter( 'rest_prepare_' . $taxonomy, [ $this, 'protect_term' ], PHP_INT_MAX, 2 );
@@ -1145,14 +1273,13 @@ class ProtectContent {
 				continue;
 			}
 
-			if (
-				! $object ||
-				! current_user_can( $object->cap->edit_posts ) ||
-				! current_user_can( $object->cap->edit_others_posts ) ||
-				! current_user_can( $object->cap->edit_published_posts ) ||
-				! current_user_can( $object->cap->edit_private_posts )
-			) {
+			if ( ! $object ) {
 				return false;
+			}
+			foreach ( [ 'edit_posts', 'edit_others_posts', 'edit_published_posts', 'edit_private_posts' ] as $capability ) {
+				if ( empty( $object->cap->$capability ) || ! current_user_can( $object->cap->$capability ) ) {
+					return false;
+				}
 			}
 		}
 
@@ -1332,6 +1459,7 @@ class ProtectContent {
 	private function init_hooks(): void {
 		add_action( 'init', [ $this, 'protect_selected_request' ], -PHP_INT_MAX );
 		add_action( 'template_redirect', [ $this, 'protect_content' ], -PHP_INT_MAX );
+		add_action( 'before_signup_header', [ $this, 'protect_content' ], -PHP_INT_MAX );
 	}
 
 	/**
@@ -1468,7 +1596,9 @@ class ProtectContent {
 	 * Resolve the canonical address after WordPress selects a singular post.
 	 */
 	private function resolve_singular_scope(): void {
-		$queried_id = get_queried_object_id();
+		// Core can cache a pagename object before page_id overrides the selected SQL row.
+		$post       = $GLOBALS['wp_query']->post ?? null;
+		$queried_id = $post instanceof WP_Post ? $post->ID : get_queried_object_id();
 		$permalink  = $queried_id ? get_permalink( $queried_id ) : false;
 
 		if ( $permalink ) {
@@ -2296,6 +2426,87 @@ class ProtectContent {
 	}
 
 	/**
+	 * Saved navigation labels and targets also occur in native REST raw and rendered content.
+	 *
+	 * @param WP_REST_Response|mixed $response Prepared navigation.
+	 * @param WP_Post                $post     Saved navigation post.
+	 * @param WP_REST_Request        $request  REST request.
+	 *
+	 * @return WP_REST_Response|mixed
+	 */
+	public function protect_rest_navigation( $response, WP_Post $post, WP_REST_Request $request ) {
+		if ( ! $response instanceof WP_REST_Response || ! $this->is_rest_read( $request ) || current_user_can( 'edit_theme_options' ) ) {
+			return $response;
+		}
+		$blocks = parse_blocks( $post->post_content );
+		$kept   = $this->filter_navigation_blocks( $blocks );
+		if ( $blocks === $kept ) {
+			return $response;
+		}
+		$data    = $response->get_data();
+		$content = serialize_blocks( $kept );
+		if ( isset( $data['content']['raw'] ) ) {
+			$data['content']['raw'] = $content;
+		}
+		if ( isset( $data['content']['rendered'] ) ) {
+			$data['content']['rendered'] = apply_filters( 'the_content', $content );
+		}
+		$response->set_data( $data );
+
+		return $response;
+	}
+
+	/**
+	 * Remove protected targets while retaining public and external links in nested menus.
+	 *
+	 * @param array $blocks Saved blocks.
+	 *
+	 * @return array
+	 */
+	private function filter_navigation_blocks( array $blocks ): array {
+		$kept = [];
+		foreach ( $blocks as $key => $block ) {
+			if ( in_array( $block['blockName'], [ 'core/navigation-link', 'core/navigation-submenu' ], true ) ) {
+				$attrs = $block['attrs'] ?? [];
+				$id    = 'post-type' === ( $attrs['kind'] ?? '' ) ? (int) ( $attrs['id'] ?? 0 ) : 0;
+				if ( $this->is_hidden_menu_link( $id, (string) ( $attrs['url'] ?? '' ) ) ) {
+					continue;
+				}
+			}
+			if ( ! empty( $block['innerBlocks'] ) ) {
+				$block = $this->filter_navigation_children( $block );
+			}
+			$kept[ $key ] = $block;
+		}
+
+		return $kept;
+	}
+
+	/**
+	 * Keep the original HTML fragments aligned with the retained child blocks.
+	 *
+	 * @param array $block Parent block.
+	 *
+	 * @return array
+	 */
+	private function filter_navigation_children( array $block ): array {
+		$children = $this->filter_navigation_blocks( $block['innerBlocks'] );
+		$content  = [];
+		$index    = 0;
+		foreach ( $block['innerContent'] as $part ) {
+			if ( null !== $part ) {
+				$content[] = $part;
+			} elseif ( isset( $children[ $index++ ] ) ) {
+				$content[] = null;
+			}
+		}
+		$block['innerBlocks']  = array_values( $children );
+		$block['innerContent'] = $content;
+
+		return $block;
+	}
+
+	/**
 	 * Whether a link of a menu leads to a page which the current user has not cleared.
 	 *
 	 * Every page shows menus with many links, and to find a post by a link takes a query. The path of a link is
@@ -2375,10 +2586,17 @@ class ProtectContent {
 
 		$target = url_to_postid( $url );
 		if ( $target ) {
-			return $this->is_rest_post_protected( get_post( $target ) );
+			$post = get_post( $target );
+			if ( $post && $this->is_own_post( $post ) ) {
+				return false;
+			}
+			if ( $this->is_rest_post_protected( $post ) ) {
+				return true;
+			}
 		}
 
-		// A secondary query can itself omit the protected target.
+		// Native descendants can resolve to a public parent; the actual URL retains its own rule.
+		// A secondary query can also omit the protected target.
 		return $this->is_url_protected( $url );
 	}
 
@@ -2476,7 +2694,8 @@ class ProtectContent {
 	public function get_pingbacks( $url ) {
 		global $wp_xmlrpc_server;
 
-		if ( ! is_string( $url ) || $this->is_post_id_protected( url_to_postid( wp_slash( $url ) ) ) ) {
+		// A secondary lookup can hide the post itself; retain the URL's own protection rule as well.
+		if ( ! is_string( $url ) || $this->is_hidden_link( 0, wp_slash( $url ) ) ) {
 			return [];
 		}
 
@@ -2621,8 +2840,11 @@ class ProtectContent {
 			return (string) $where;
 		}
 
-		$where     = (string) $where;
-		$is_search = $query->is_search() && $this->is_listing_query( $query ) && ! $query->get( 'hcap_rest_collection' );
+		$where = (string) $where;
+		// Core applies s to singular ID queries too, even though is_search() is false.
+		$search    = $query->get( 's' );
+		$is_search = ( $query->is_search() || ( is_scalar( $search ) && '' !== (string) $search ) ) &&
+			$this->is_visitor_request() && ! $query->get( 'hcap_rest_collection' );
 
 		if ( ! $is_search && ! $query->get( 'hcap_rest_user' ) ) {
 			return $where;
@@ -2910,13 +3132,24 @@ class ProtectContent {
 	 * @return WP_REST_Response|mixed
 	 */
 	public function protect_author( $response, $user ) {
+		return $this->is_hidden_author( $user ) ? $this->clear_archive( $response ) : $response;
+	}
+
+	/**
+	 * Whether a local author's archive biography is protected for this visitor.
+	 *
+	 * @param WP_User $user Local author.
+	 *
+	 * @return bool
+	 */
+	public function is_hidden_author( WP_User $user ): bool {
 		if ( current_user_can( 'list_users' ) || current_user_can( 'edit_user', $user->ID ) ) {
-			return $response;
+			return false;
 		}
 
 		$url = get_author_posts_url( $user->ID, $user->user_nicename );
 
-		return $this->is_url_protected( $url ) ? $this->clear_archive( $response ) : $response;
+		return $this->is_url_protected( $url );
 	}
 
 	/**
@@ -3080,6 +3313,42 @@ class ProtectContent {
 	}
 
 	/**
+	 * Restrict LearnPress's custom-table selection before native pagination and totals.
+	 *
+	 * @param CourseJsonFilter|mixed $filter Native course query.
+	 * @return CourseJsonFilter|mixed
+	 */
+	public function protect_course_query( $filter ) {
+		global $wpdb;
+
+		if ( ! $filter instanceof CourseJsonFilter || ! $this->is_visitor_request() || $this->can_edit_post_types( 'lp_course' ) ) {
+			return $filter;
+		}
+
+		$copy  = clone $filter;
+		$alias = $filter->collection_alias ?: 'c';
+		if ( ! is_string( $alias ) || ! preg_match( '/^[A-Za-z_][A-Za-z0-9_]*$/D', $alias ) ) {
+			$copy->where[] = ' AND 1=0';
+
+			return $copy;
+		}
+
+		$condition = $this->visible_posts_sql( $alias . '.ID', [ 'post_type' => 'lp_course' ] );
+		$user_id   = get_current_user_id();
+		if ( $user_id ) {
+			$condition .= ' OR ' . $alias . '.ID IN (' . $wpdb->prepare(
+				"SELECT ID FROM $wpdb->posts WHERE post_author = %d AND post_type = %s",
+				$user_id,
+				'lp_course'
+			) . ')';
+		}
+
+		$copy->where[] = ' AND (' . $condition . ')';
+
+		return $copy;
+	}
+
+	/**
 	 * Stop the modal before MEC reads the shared guest cache.
 	 *
 	 * @param int $id Resolved event post ID.
@@ -3233,7 +3502,7 @@ class ProtectContent {
 	 *
 	 * @return bool
 	 */
-	private function source_hidden( int $blog_id, int $id, bool $comment = false ): bool {
+	public function source_hidden( int $blog_id, int $id, bool $comment = false ): bool {
 		$switch = $blog_id && get_current_blog_id() !== $blog_id;
 		if ( $switch && ( ! is_multisite() || ! get_site( $blog_id ) ) ) {
 			return false;
@@ -3273,6 +3542,19 @@ class ProtectContent {
 	 */
 	public function protect_calendar_description( $description, $id ) {
 		return $id && $this->is_rest_post_protected( get_post( $id ) ) ? '' : $description;
+	}
+
+	/**
+	 * Check the package selected by Download Manager before it streams bytes on any entry script.
+	 *
+	 * @param array $package Native package data.
+	 */
+	public function protect_download( $package ): void {
+		$id = is_array( $package ) ? (int) ( $package['ID'] ?? 0 ) : 0;
+
+		if ( $id && $this->is_rest_post_protected( get_post( $id ) ) ) {
+			wp_die( esc_html( $this->access_error()->get_error_message() ), '', [ 'response' => 403 ] );
+		}
 	}
 
 	/**
@@ -3471,13 +3753,32 @@ class ProtectContent {
 	 */
 	private function get_forum_source( $item ): array {
 		// An activity of a group has the ID of the group first.
-		$id = (int) ( 'groups' === $item->component ? $item->secondary_item_id : $item->item_id );
-
-		if ( $id && 'bbp_reply_create' === $item->type ) {
-			$id = (int) wp_get_post_parent_id( $id );
+		$id      = (int) ( 'groups' === $item->component ? $item->secondary_item_id : $item->item_id );
+		$blog_id = 0;
+		if ( is_multisite() && ! empty( $item->primary_link ) ) {
+			$url  = wp_parse_url( $item->primary_link );
+			$site = empty( $url['host'] ) ? null : get_site_by_path( $url['host'], $url['path'] ?? '/' );
+			if ( ! $site ) {
+				return [];
+			}
+			$blog_id = (int) $site->blog_id;
 		}
 
-		return $id ? [ 0, $id, false ] : [];
+		if ( $id && 'bbp_reply_create' === $item->type ) {
+			$switch = $blog_id && get_current_blog_id() !== $blog_id;
+			if ( $switch ) {
+				switch_to_blog( $blog_id );
+			}
+			try {
+				$id = (int) wp_get_post_parent_id( $id );
+			} finally {
+				if ( $switch ) {
+					restore_current_blog();
+				}
+			}
+		}
+
+		return $id ? [ $blog_id, $id, false ] : [];
 	}
 
 	/**

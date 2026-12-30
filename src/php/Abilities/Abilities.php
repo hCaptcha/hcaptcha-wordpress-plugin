@@ -646,7 +646,7 @@ class Abilities {
 	 */
 	public function export_settings( $input ): array {
 		$input        = (array) $input;
-		$include_keys = ! empty( $input['include_keys'] );
+		$include_keys = rest_sanitize_boolean( $input['include_keys'] ?? false );
 		$payload      = ( new SettingsTransfer() )->build_export_payload( $include_keys );
 
 		// The ability schema requires a JSON object even when no settings remain after filtering.
@@ -666,8 +666,8 @@ class Abilities {
 	 */
 	public function import_settings( $input ) {
 		$input      = (array) $input;
-		$allow_keys = ! empty( $input['allow_keys'] );
-		$dry_run    = ! empty( $input['dry_run'] );
+		$allow_keys = rest_sanitize_boolean( $input['allow_keys'] ?? false );
+		$dry_run    = rest_sanitize_boolean( $input['dry_run'] ?? false );
 		$input_file = isset( $input['input_file'] ) ? realpath( trim( (string) $input['input_file'] ) ) : '';
 		$payload    = $input['payload'] ?? $input;
 
@@ -767,8 +767,8 @@ class Abilities {
 			);
 		}
 
-		$payload['allow_keys'] = ! empty( $input['allow_keys'] );
-		$payload['dry_run']    = ! empty( $input['dry_run'] );
+		$payload['allow_keys'] = rest_sanitize_boolean( $input['allow_keys'] ?? false );
+		$payload['dry_run']    = rest_sanitize_boolean( $input['dry_run'] ?? false );
 
 		return $this->import_settings( $payload );
 	}
@@ -1315,9 +1315,9 @@ class Abilities {
 	 *
 	 * @param mixed $input Ability input.
 	 *
-	 * @return array
+	 * @return array|WP_Error
 	 */
-	public function block_offenders( $input ): array {
+	public function block_offenders( $input ) {
 		$input = (array) $input;
 
 		[ $offender_ids, $ttl_seconds, $reason ] = $this->prepare_block_offenders_input( $input );
@@ -1350,7 +1350,13 @@ class Abilities {
 		}
 
 		$blocks = $this->prune_offender_blocks( $blocks, $now );
-		$this->set_offender_blocks( $blocks );
+
+		if ( ! $this->set_offender_blocks( $blocks ) ) {
+			return new WP_Error(
+				'hcaptcha_block_offenders_failed',
+				__( 'Could not save offender blocks.', 'hcaptcha-for-forms-and-more' )
+			);
+		}
 
 		$effective_until_ts = 0;
 
@@ -1446,9 +1452,11 @@ class Abilities {
 	 *
 	 * @param array<string,array{expires_at:int,reason:string,created_at:int}> $blocks Blocks.
 	 *
-	 * @return void
+	 * @return bool Whether the requested map is stored, including an unchanged map.
 	 */
-	private function set_offender_blocks( array $blocks ): void {
+	private function set_offender_blocks( array $blocks ): bool {
 		update_option( self::OPTION_OFFENDER_BLOCKS, $blocks, false );
+
+		return get_option( self::OPTION_OFFENDER_BLOCKS, null ) === $blocks;
 	}
 }

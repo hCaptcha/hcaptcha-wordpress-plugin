@@ -395,7 +395,7 @@ class HCaptchaTest extends HCaptchaWPTestCase {
 
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
 		$encoded_id = base64_encode( wp_json_encode( $id ) );
-		$widget_id  = $encoded_id . '-' . wp_hash( HCaptcha::HCAPTCHA_WIDGET_ID . '|' . $encoded_id );
+		$widget_id  = $encoded_id . '-' . $this->get_identity_hash( HCaptcha::HCAPTCHA_WIDGET_ID, $encoded_id );
 		$expected   = <<<HTML
 		<input
 				type="hidden"
@@ -405,6 +405,54 @@ class HCaptchaTest extends HCaptchaWPTestCase {
 HTML;
 
 		self::assertSame( $expected, HCaptcha::get_widget( $id ) );
+	}
+
+	/**
+	 * Rendered identities belong to the site that generated them.
+	 *
+	 * @param bool $change_blog Change blog identity instead of the site address.
+	 * @dataProvider dp_site_identity_context
+	 */
+	public function test_site_identity_context( bool $change_blog ): void {
+		$id        = [
+			'source'  => [ 'same/plugin.php' ],
+			'form_id' => 17,
+		];
+		$widget    = HCaptcha::widget_id_value( $id );
+		$signature = HCaptcha::get_signature( 'SiteContext', 17, false );
+		preg_match( '/name="([^"]+)"\s+value="([^"]+)"/', $signature, $matches );
+		self::assertCount( 3, $matches );
+		$_POST[ $matches[1] ] = $matches[2];
+		self::assertTrue( HCaptcha::is_valid_widget_id_value( $widget ) );
+		self::assertTrue( HCaptcha::check_signature( 'SiteContext', 17 ) );
+		$blog    = get_current_blog_id();
+		$address = get_option( 'home' );
+		try {
+			if ( $change_blog ) {
+				$GLOBALS['blog_id'] = $blog + 1; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Exercise the site context without changing database tables.
+			} else {
+				update_option( 'home', untrailingslashit( $address ) . '/other-site' );
+			}
+			self::assertFalse( HCaptcha::is_valid_widget_id_value( $widget ) );
+			self::assertFalse( HCaptcha::check_signature( 'SiteContext', 17 ) );
+			self::assertTrue( HCaptcha::is_valid_widget_id_value( HCaptcha::widget_id_value( $id ) ) );
+		} finally {
+			$GLOBALS['blog_id'] = $blog; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the original context.
+			update_option( 'home', $address );
+			unset( $_POST[ $matches[1] ] );
+		}
+	}
+
+	/**
+	 * Separate blog and URL context controls.
+	 *
+	 * @return array[]
+	 */
+	public function dp_site_identity_context(): array {
+		return [
+			'blog context' => [ true ],
+			'site address' => [ false ],
+		];
 	}
 
 	/**
@@ -523,7 +571,7 @@ HTML;
 		$name = HCaptcha::HCAPTCHA_SIGNATURE . '-' . base64_encode( $class_name );
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
 		$encoded_id     = base64_encode( wp_json_encode( $id ) );
-		$_POST[ $name ] = $encoded_id . '-' . wp_hash( $name . '|' . $encoded_id );
+		$_POST[ $name ] = $encoded_id . '-' . $this->get_identity_hash( $name, $encoded_id );
 
 		self::assertFalse( HCaptcha::check_signature( $class_name, $form_id ) );
 	}
@@ -546,7 +594,7 @@ HTML;
 
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
 		$encoded_id = base64_encode( wp_json_encode( $id ) );
-		$hash       = wp_hash( HCaptcha::HCAPTCHA_WIDGET_ID . '|' . $encoded_id );
+		$hash       = $this->get_identity_hash( HCaptcha::HCAPTCHA_WIDGET_ID, $encoded_id );
 
 		if ( ! $hash_ok ) {
 			$hash = 'broken hash';

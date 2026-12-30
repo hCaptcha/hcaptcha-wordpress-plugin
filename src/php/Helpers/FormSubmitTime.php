@@ -310,7 +310,7 @@ class FormSubmitTime {
 	public function verify_token( int $min_submit_time, bool $delete_nonce = true, ?callable $defer_stateless = null ) {
 		$token = Request::filter_input( INPUT_POST, 'hcap_fst_token' );
 
-		if ( '' === $token ) {
+		if ( ! is_string( $token ) || '' === $token ) {
 			return new WP_Error(
 				'fst-missing-token',
 				__( 'Unable to prepare the form. Please check your connection and try submitting again.', 'hcaptcha-for-forms-and-more' )

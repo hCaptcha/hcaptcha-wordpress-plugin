@@ -97,6 +97,45 @@ class AbilitiesTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * A failed option write must not report a persisted ban.
+	 */
+	public function test_block_offenders_reports_write_failure(): void {
+		delete_option( 'hcaptcha_offender_blocks_v1' );
+		$reject = static function ( $value, $old_value ) {
+			return $old_value;
+		};
+		add_filter( 'pre_update_option_hcaptcha_offender_blocks_v1', $reject, 10, 2 );
+
+		try {
+			$result = ( new Abilities() )->block_offenders( [ 'offender_ids' => [ wp_hash( '192.0.2.7' ) ] ] );
+
+			self::assertInstanceOf( WP_Error::class, $result );
+			self::assertSame( 'hcaptcha_block_offenders_failed', $result->get_error_code() );
+			self::assertFalse( get_option( 'hcaptcha_offender_blocks_v1' ) );
+		} finally {
+			remove_filter( 'pre_update_option_hcaptcha_offender_blocks_v1', $reject );
+		}
+	}
+
+	/**
+	 * String false has the same meaning as false in every ability callback.
+	 */
+	public function test_export_settings_string_false_excludes_keys(): void {
+		update_option(
+			PluginSettingsBase::OPTION_NAME,
+			[
+				'site_key'   => 'site-key',
+				'secret_key' => 'secret-key',
+			]
+		);
+
+		foreach ( [ false, 'false', 'FALSE', '0', 0 ] as $include_keys ) {
+			self::assertArrayNotHasKey( 'keys', ( new Abilities() )->export_settings( [ 'include_keys' => $include_keys ] ) );
+		}
+		self::assertArrayHasKey( 'keys', ( new Abilities() )->export_settings( [ 'include_keys' => true ] ) );
+	}
+
+	/**
 	 * A file that becomes unreadable after stat is rejected before decoding.
 	 */
 	public function test_import_file_read_failure(): void {

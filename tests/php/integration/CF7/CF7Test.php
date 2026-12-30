@@ -34,6 +34,24 @@ use WPCF7_Validation;
  * @group    cf7-cf7
  */
 class CF7Test extends HCaptchaPluginWPTestCase {
+	/** Brevo's native EMAIL projection may come from a text field instead of an email tag. */
+	public function test_policy_brevo_native_recipient(): void {
+		require_once WP_PLUGIN_DIR . '/contact-form-7/modules/sendinblue/sendinblue.php';
+		$form = Mockery::mock( WPCF7_ContactForm::class );
+		$form->shouldReceive( 'prop' )->with( 'sendinblue' )->andReturn( [] )->byDefault();
+		$form->shouldReceive( 'id' )->andReturn( 23 );
+		$form->shouldReceive( 'prop' )->with( 'sendinblue' )->andReturn( [ 'enable_contact_list' => true ] );
+		$form->shouldReceive( 'scan_form_tags' )->andReturn( [] );
+		$submission = Mockery::mock( WPCF7_Submission::class );
+		$submission->shouldReceive( 'get_contact_form' )->andReturn( $form );
+		$submission->shouldReceive( 'get_posted_data' )->andReturn( [ 'your-email' => 'reader@disposable.test' ] );
+		FunctionMocker::replace( 'WPCF7_Submission::get_instance', $submission );
+		self::assertSame( 'reader@disposable.test', wpcf7_sendinblue_collect_parameters()['EMAIL'] );
+		$subject = new CF7();
+		$entry   = $this->set_method_accessibility( $subject, 'get_entry' )->invoke( $subject, $submission );
+		self::assertSame( [ 'reader@disposable.test' ], $entry['email_addresses'] );
+	}
+
 	/**
 	 * Plugin relative path.
 	 *
@@ -168,6 +186,36 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 			$actual
 		);
 		self::assertLessThan( strpos( $actual, '<input type="submit"' ), strpos( $actual, 'data-name="hcap-cf7"' ) );
+	}
+
+	/**
+	 * Only CF7's own legacy shortcode should receive the CF7 widget.
+	 */
+	public function test_shared_contact_form_shortcode(): void {
+		global $shortcode_tags;
+
+		update_option( 'hcaptcha_settings', [ 'cf7_status' => [ 'form' ] ] );
+		hcaptcha()->init_hooks();
+
+		$subject  = new CF7();
+		$original = $shortcode_tags['contact-form'] ?? null;
+		$jetpack  = '<form class="contact-form"><h-captcha></h-captcha><button type="submit">Submit</button></form>';
+		$cf7      = '<form class="wpcf7-form"><input name="_wpcf7" value="177"><input type="submit"></form>';
+
+		try {
+			add_shortcode( 'contact-form', '__return_empty_string' );
+			self::assertSame( $jetpack, $subject->wpcf7_shortcode( $jetpack, 'contact-form', [ 'id' => 42 ], [] ) );
+
+			add_shortcode( 'contact-form', 'wpcf7_contact_form_tag_func' );
+			$result = $subject->wpcf7_shortcode( $cf7, 'contact-form', [ 177 ], [] );
+			self::assertSame( 1, substr_count( $result, 'data-name="hcap-cf7"' ) );
+		} finally {
+			remove_shortcode( 'contact-form' );
+
+			if ( null !== $original ) {
+				add_shortcode( 'contact-form', $original );
+			}
+		}
 	}
 
 	/**
@@ -513,6 +561,7 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 		}
 
 		$contact_form = Mockery::mock( WPCF7_ContactForm::class );
+		$contact_form->shouldReceive( 'prop' )->with( 'sendinblue' )->andReturn( [] )->byDefault();
 		$contact_form->shouldReceive( 'prop' )->with( 'form' )->andReturn( '[captchar captcha-1]' );
 		$subject = new CF7();
 		$method  = $this->set_method_accessibility( $subject, 'has_rsc_tag' );
@@ -577,6 +626,7 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 		$form_fields           = [ $field, $email_field ];
 
 		$contact_form = Mockery::mock( WPCF7_ContactForm::class );
+		$contact_form->shouldReceive( 'prop' )->with( 'sendinblue' )->andReturn( [] )->byDefault();
 		$contact_form->shouldReceive( 'id' )->andReturn( $wpcf7_id );
 		$contact_form->shouldReceive( 'scan_form_tags' )->andReturn( $form_fields );
 
@@ -650,6 +700,7 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 		$form_fields = [ $field ];
 
 		$contact_form = Mockery::mock( WPCF7_ContactForm::class );
+		$contact_form->shouldReceive( 'prop' )->with( 'sendinblue' )->andReturn( [] )->byDefault();
 		$contact_form->shouldReceive( 'scan_form_tags' )->andReturn( $form_fields );
 
 		$submission = Mockery::mock( WPCF7_Submission::class );
@@ -677,6 +728,7 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 		$form_fields = [ $field ];
 
 		$contact_form = Mockery::mock( WPCF7_ContactForm::class );
+		$contact_form->shouldReceive( 'prop' )->with( 'sendinblue' )->andReturn( [] )->byDefault();
 		$contact_form->shouldReceive( 'scan_form_tags' )->andReturn( $form_fields );
 
 		$submission = Mockery::mock( WPCF7_Submission::class );
@@ -710,6 +762,7 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 		$form_fields       = [ $field ];
 
 		$contact_form = Mockery::mock( WPCF7_ContactForm::class );
+		$contact_form->shouldReceive( 'prop' )->with( 'sendinblue' )->andReturn( [] )->byDefault();
 		$contact_form->shouldReceive( 'id' )->andReturn( $wpcf7_id );
 		$contact_form->shouldReceive( 'scan_form_tags' )->andReturn( $form_fields );
 
@@ -758,6 +811,7 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 		$form_fields = [ $field ];
 
 		$contact_form = Mockery::mock( WPCF7_ContactForm::class );
+		$contact_form->shouldReceive( 'prop' )->with( 'sendinblue' )->andReturn( [] )->byDefault();
 		$contact_form->shouldReceive( 'id' )->andReturn( $wpcf7_id );
 		$contact_form->shouldReceive( 'scan_form_tags' )->andReturn( $form_fields );
 
@@ -813,6 +867,7 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 		$form_fields       = [ $field ];
 
 		$contact_form = Mockery::mock( WPCF7_ContactForm::class );
+		$contact_form->shouldReceive( 'prop' )->with( 'sendinblue' )->andReturn( [] )->byDefault();
 		$contact_form->shouldReceive( 'id' )->andReturn( $wpcf7_id );
 		$contact_form->shouldReceive( 'scan_form_tags' )->andReturn( $form_fields );
 
@@ -883,6 +938,7 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 		$form_fields       = [ $field ];
 
 		$contact_form = Mockery::mock( WPCF7_ContactForm::class );
+		$contact_form->shouldReceive( 'prop' )->with( 'sendinblue' )->andReturn( [] )->byDefault();
 		$contact_form->shouldReceive( 'id' )->andReturn( $wpcf7_id );
 		$contact_form->shouldReceive( 'scan_form_tags' )->andReturn( $form_fields );
 
@@ -1045,6 +1101,7 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 		}
 
 		$contact_form = Mockery::mock( WPCF7_ContactForm::class );
+		$contact_form->shouldReceive( 'prop' )->with( 'sendinblue' )->andReturn( [] )->byDefault();
 		$contact_form->shouldReceive( 'id' )->andReturn( 23 );
 		$contact_form->shouldReceive( 'prop' )->with( 'form' )->andReturn( $template );
 		$contact_form->shouldReceive( 'scan_form_tags' )->andReturn( $tags );
@@ -1083,6 +1140,7 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 		$form_fields       = [ $field ];
 
 		$contact_form = Mockery::mock( WPCF7_ContactForm::class );
+		$contact_form->shouldReceive( 'prop' )->with( 'sendinblue' )->andReturn( [] )->byDefault();
 		$contact_form->shouldReceive( 'id' )->andReturn( $wpcf7_id );
 		$contact_form->shouldReceive( 'scan_form_tags' )->andReturn( $form_fields );
 
@@ -1138,11 +1196,12 @@ class CF7Test extends HCaptchaPluginWPTestCase {
 	public function test_has_field(): void {
 		$submission   = Mockery::mock( WPCF7_Submission::class );
 		$contact_form = Mockery::mock( WPCF7_ContactForm::class );
-		$field        = Mockery::mock( WPCF7_FormTag::class );
-		$field_type   = 'hcaptcha';
-		$field->type  = $field_type;
-		$form_fields  = [];
-		$template     = 'some cf7 html [cf7-hcaptcha] more html';
+		$contact_form->shouldReceive( 'prop' )->with( 'sendinblue' )->andReturn( [] )->byDefault();
+		$field       = Mockery::mock( WPCF7_FormTag::class );
+		$field_type  = 'hcaptcha';
+		$field->type = $field_type;
+		$form_fields = [];
+		$template    = 'some cf7 html [cf7-hcaptcha] more html';
 
 		$submission->shouldReceive( 'get_contact_form' )->andReturn( $contact_form );
 		$contact_form->shouldReceive( 'scan_form_tags' )->andReturnUsing(
@@ -1315,6 +1374,7 @@ CSS;
 		hcaptcha()->settings()->set( 'disposable_email', [ 'on' ] );
 		set_transient( 'hcaptcha_disposable_email_blocklist', [ 'sec063-disposable.test' => true ] );
 		$form = Mockery::mock( WPCF7_ContactForm::class );
+		$form->shouldReceive( 'prop' )->with( 'sendinblue' )->andReturn( [] )->byDefault();
 		$form->shouldReceive( 'id' )->andReturn( 23 );
 		$form->shouldReceive( 'scan_form_tags' )->andReturn(
 			[

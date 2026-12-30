@@ -92,6 +92,38 @@ class EventsTest extends HCaptchaWPTestCase {
 	}
 
 	/**
+	 * Bulk identities survive HTML attribute decoding without changing entities.
+	 */
+	public function test_form_checkbox_preserves_raw_identity(): void {
+		$table  = ( new \ReflectionClass( FormsTable::class ) )->newInstanceWithoutConstructor();
+		$column = $this->set_method_accessibility( $table, 'column_cb' );
+
+		foreach ( [ 'form&name', 'form&amp;name', 'form&#38;name', 'form"<&name' ] as $form_id ) {
+			$source = wp_json_encode( [ 'Example&Source' ] );
+			$html   = $column->invoke(
+				$table,
+				(object) [
+					'id'      => 17,
+					'source'  => $source,
+					'form_id' => $form_id,
+				]
+			);
+			$dom    = new \DOMDocument();
+			$dom->loadHTML( $html );
+			$input = $dom->getElementsByTagName( 'input' )->item( 0 );
+
+			self::assertSame(
+				[
+					'source' => $source,
+					'formId' => $form_id,
+				],
+				json_decode( $input->getAttribute( 'data-form-identity' ), true )
+			);
+			self::assertSame( '17', $input->getAttribute( 'value' ) );
+		}
+	}
+
+	/**
 	 * The local event date and its UTC timestamp identify the same instant.
 	 */
 	public function test_date_column_identifies_utc_at_midnight(): void {

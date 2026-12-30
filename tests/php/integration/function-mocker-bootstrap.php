@@ -85,6 +85,13 @@ function hcaptcha_get_function_mocker_external_plugin_whitelist( string $wp_root
 	$paths[] = $wp_root_path . '/wp-content/plugins/learnpress/inc/class-lp-checkout.php';
 	$paths[] = $wp_root_path . '/wp-content/plugins/learnpress/inc/lp-core-functions.php';
 	$paths[] = $wp_root_path . '/wp-content/plugins/woocommerce/includes/wc-notice-functions.php';
+	$paths[] = $wp_root_path . '/wp-content/plugins/easy-digital-downloads/includes/api/class-edd-api.php';
+	$paths[] = $wp_root_path . '/wp-content/plugins/easy-digital-downloads/includes/download-functions.php';
+	$paths[] = $wp_root_path . '/wp-content/plugins/give/includes/api/class-give-api.php';
+	foreach ( [ 'setting-functions.php', 'misc-functions.php', 'price-functions.php', 'forms/functions.php', 'formatting.php' ] as $file ) {
+		$paths[] = $wp_root_path . '/wp-content/plugins/give/includes/' . $file;
+	}
+	$paths[] = $wp_root_path . '/wp-content/plugins/events-manager/classes/em-object.php';
 
 	return $paths;
 }
@@ -148,6 +155,7 @@ function hcaptcha_get_redefinable_internals(): array {
 		'function_exists',
 		'is_readable',
 		'method_exists',
+		'random_bytes',
 		'setcookie',
 		'time',
 		'uniqid',

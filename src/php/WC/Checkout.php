@@ -509,7 +509,7 @@ class Checkout {
 
 	/** Stripe also creates payment intents from the order payment page. */
 	public function add_order_payment_captcha(): void {
-		if ( is_user_logged_in() || ! class_exists( 'WC_Stripe' ) ) {
+		if ( ! class_exists( 'WC_Stripe' ) ) {
 			return;
 		}
 
@@ -522,9 +522,10 @@ class Checkout {
 		$this->display_checkout_captcha( true );
 	}
 
-	/** Require a fresh checkout proof before Stripe creates a remote resource for a guest. */
+	/** Require a fresh checkout proof before Stripe creates a remote resource. */
 	public function verify_stripe_creation(): void {
-		if ( is_user_logged_in() ) {
+		// The same Stripe action initializes saved methods on a separate account form.
+		if ( AddPaymentMethod::is_stripe_setup_request() ) {
 			return;
 		}
 
@@ -846,7 +847,7 @@ class Checkout {
 	}
 
 	/** Collect a fresh challenge before the Stripe gateway initializes payment. */
-	private function enqueue_stripe_request(): void {
+	public static function enqueue_stripe_request(): void {
 		wp_enqueue_script(
 			self::STRIPE_REQUEST_HANDLE,
 			HCAPTCHA_URL . '/assets/js/hcaptcha-wc-stripe-request' . hcap_min_suffix() . '.js',
@@ -864,7 +865,9 @@ class Checkout {
 	public function enqueue_scripts(): void {
 		$min = hcap_min_suffix();
 
-		if ( ( $this->captcha_added || $this->block_captcha_added ) && ! is_user_logged_in() && class_exists( 'WC_Stripe' ) ) {
+		$account_setup = is_account_page() && is_wc_endpoint_url( 'add-payment-method' );
+
+		if ( ( $this->captcha_added || $this->block_captcha_added || $account_setup ) && class_exists( 'WC_Stripe' ) ) {
 			$this->enqueue_stripe_request();
 		}
 

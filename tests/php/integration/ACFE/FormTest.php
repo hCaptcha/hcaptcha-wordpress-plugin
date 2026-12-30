@@ -26,6 +26,16 @@ use ReflectionException;
  * @group acfe
  */
 class FormTest extends HCaptchaPluginWPTestCase {
+	/** An empty error string is still a failure, in both native submission stages. */
+	public function test_empty_verification_error_is_not_success(): void {
+		\tad\FunctionMocker\FunctionMocker::replace( '\HCaptcha\Helpers\API::verify', '' );
+		$subject = new Form();
+		$method  = $this->set_method_accessibility( $subject, 'verify_submission' );
+
+		self::assertSame( '', $method->invoke( $subject, [] ) );
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		self::assertSame( '', $method->invoke( $subject, [] ) );
+	}
 
 	/**
 	 * Plugin relative paths.

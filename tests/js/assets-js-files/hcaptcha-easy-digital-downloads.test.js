@@ -131,6 +131,92 @@ describe( 'hCaptcha Easy Digital Downloads', () => {
 		expect( window.hCaptchaFST.getToken ).toHaveBeenCalledTimes( isReset ? 1 : 0 );
 	} );
 
+	test.each( [
+		[ 'checkout', true ],
+		[ 'checkout', false ],
+		[ 'download', true ],
+		[ 'download', false ],
+	] )( 'carries the %s wallet proof to finalization with FormData=%s after resetting the widget', ( context, multipart ) => {
+		window.edd_scripts = { ajaxurl: '/wp-admin/admin-ajax.php' };
+		const app = window.hCaptchaEasyDigitalDownloads;
+		const proof = new URLSearchParams( {
+			'hcaptcha-widget-id': 'signed-wallet-widget',
+			hcaptcha_easy_digital_downloads_register_nonce: 'nonce',
+			hcap_hp_sig: 'honeypot-signature',
+			hcap_fst_token: 'timing-token',
+			'h-captcha-response': 'wallet-response',
+			edd_email: 'checkout@example.com',
+		} );
+		const initialization = new URLSearchParams( {
+			action: 'edds_prb_ajax_process_checkout',
+			context,
+			email: 'wallet@example.com',
+			[ context === 'checkout' ? 'form_data' : 'post_data' ]: proof.toString(),
+		} );
+		let initialized;
+		app.stripeWalletPrefilter(
+			{ url: window.edd_scripts.ajaxurl, data: initialization.toString() },
+			{},
+			{ done: ( callback ) => {
+				initialized = callback;
+			} },
+		);
+		initialized( { success: true, data: { intent: { id: 'pi_wallet' } } } );
+		app.paymentHandler( null, {}, { data: initialization.toString() } );
+		expect( document.querySelector( '[name="h-captcha-response"]' ).value ).toBe( '' );
+
+		// Product-page wallets finalize without any checkout form in the document.
+		if ( context === 'download' ) {
+			document.body.innerHTML = '';
+		}
+		const createFinal = ( intentId = 'pi_wallet' ) => {
+			const data = multipart ? new FormData() : new URLSearchParams();
+			data.set( 'action', 'edds_create_payment' );
+			data.set( 'intent[id]', intentId );
+			if ( ! multipart ) {
+				data.set( 'form_data', 'edd-process-checkout-nonce=edd-nonce' );
+			}
+			return { url: window.edd_scripts.ajaxurl, data: multipart ? data : data.toString() };
+		};
+		const unrelated = createFinal( 'pi_other' );
+		app.stripeWalletPrefilter( unrelated, {}, {} );
+		const final = createFinal();
+		app.stripeWalletPrefilter( final, {}, {} );
+		const data = multipart ? final.data : new URLSearchParams( new URLSearchParams( final.data ).get( 'form_data' ) );
+		expect( data.get( 'h-captcha-response' ) ).toBe( 'wallet-response' );
+		expect( data.get( 'hcaptcha-widget-id' ) ).toBe( 'signed-wallet-widget' );
+		expect( data.get( 'hcap_fst_token' ) ).toBe( 'timing-token' );
+		expect( data.get( 'hcap_hp_sig' ) ).toBe( 'honeypot-signature' );
+		expect( data.get( 'hcaptcha_easy_digital_downloads_register_nonce' ) ).toBe( 'nonce' );
+		expect( data.get( 'edd_email' ) ).toBe( context === 'download' ? 'wallet@example.com' : 'checkout@example.com' );
+		const replay = createFinal();
+		const before = replay.data;
+		app.stripeWalletPrefilter( replay, {}, {} );
+		expect( replay.data ).toBe( before );
+		expect( app.walletProofs.size ).toBe( 0 );
+		delete window.edd_scripts;
+	} );
+
+	test( 'does not retain wallet proof after a rejected initialization or send it to another endpoint', () => {
+		window.edd_scripts = { ajaxurl: '/wp-admin/admin-ajax.php' };
+		const app = window.hCaptchaEasyDigitalDownloads;
+		let initialized;
+		const request = {
+			url: window.edd_scripts.ajaxurl,
+			data: 'action=edds_prb_ajax_process_checkout&post_data=h-captcha-response%3Dtoken',
+		};
+		app.stripeWalletPrefilter( request, {}, { done: ( callback ) => {
+			initialized = callback;
+		} } );
+		initialized( { success: false, data: { intent: { id: 'pi_failed' } } } );
+		expect( app.walletProofs.size ).toBe( 0 );
+		const foreign = { ...request, url: 'https://other.example/ajax' };
+		const jqXHR = { done: jest.fn() };
+		app.stripeWalletPrefilter( foreign, {}, jqXHR );
+		expect( jqXHR.done ).not.toHaveBeenCalled();
+		delete window.edd_scripts;
+	} );
+
 	test( 'keeps a wallet button inactive until its widget is solved', () => {
 		jest.useFakeTimers();
 		document.body.innerHTML = `

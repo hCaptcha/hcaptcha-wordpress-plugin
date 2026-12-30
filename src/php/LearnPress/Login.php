@@ -9,6 +9,8 @@ namespace HCaptcha\LearnPress;
 
 use HCaptcha\Abstracts\LoginBase;
 use HCaptcha\Helpers\API;
+use HCaptcha\Helpers\Request;
+use LP_Request;
 use WP_Error;
 use WP_REST_Request;
 use WP_User;
@@ -29,6 +31,36 @@ class Login extends LoginBase {
 		add_action( 'login_form', [ $this, 'add_captcha' ] );
 		add_filter( 'wp_authenticate_user', [ $this, 'verify' ], 10, 2 );
 		add_filter( 'rest_request_before_callbacks', [ $this, 'verify_token_request' ], 10, 3 );
+		add_action( 'wp_loaded', [ $this, 'verify_before_membership' ], 9 );
+	}
+
+	/** Check before LearnPress adds an existing network account to the current site. */
+	public function verify_before_membership(): void {
+		// Match the native dispatcher before touching its submitted credentials.
+		// phpcs:disable WordPress.Security.NonceVerification.Missing, WordPress.Security.NonceVerification.Recommended
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Type check only; LearnPress normalizes and verifies its native nonce below.
+		$nonce = $_REQUEST['learn-press-login-nonce'] ?? '';
+		if ( ! is_multisite() || ! class_exists( LP_Request::class ) || ! is_string( $nonce ) ||
+			! isset( $_POST['username'], $_POST['password'] ) ||
+			! LP_Request::verify_nonce( 'learn-press-login' ) || ! $this->is_login_limit_exceeded() ) {
+			return;
+		}
+		// phpcs:enable WordPress.Security.NonceVerification.Missing, WordPress.Security.NonceVerification.Recommended
+
+		$error = $this->verify_login_challenge();
+		if ( null === $error ) {
+			return;
+		}
+
+		$username = Request::filter_input( INPUT_POST, 'username' );
+		$this->login_failed( is_string( $username ) ? $username : '' );
+		unset( $_POST['password'] );
+		learn_press_set_message(
+			[
+				'status'  => 'error',
+				'content' => $error,
+			]
+		);
 	}
 
 	/**

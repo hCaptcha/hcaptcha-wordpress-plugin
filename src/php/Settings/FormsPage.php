@@ -81,7 +81,7 @@ class FormsPage extends ListPageBase {
 	 */
 	public function admin_init(): void {
 		$settings      = hcaptcha()->settings();
-		$this->allowed = $settings && $settings->is_on( 'statistics' );
+		$this->allowed = $this->can_manage_settings() && $settings && $settings->is_on( 'statistics' );
 
 		if ( ! $this->allowed ) {
 			return;

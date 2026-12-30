@@ -313,7 +313,7 @@ class FormTest extends HCaptchaPluginWPTestCase {
 		$params         = [
 			'action'     => $action,
 			'name'       => $name,
-			'nonceField' => wp_nonce_field( $action, $name, true, false ),
+			'nonceField' => wp_nonce_field( $action, $name, false, false ),
 			'widget'     => HCaptcha::get_widget( $id ),
 		];
 		$expected_extra = [

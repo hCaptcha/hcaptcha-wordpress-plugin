@@ -29,6 +29,35 @@ use WP_Mock;
 class AutoVerifyTest extends HCaptchaTestCase {
 	private const WIDGET_ID_VALUE = 'some_widget_id_value';
 
+	/** Native dependencies used by URL context and persisted registration lookup. */
+	public function setUp(): void {
+		parent::setUp();
+		$this->mock_url_helpers();
+		WP_Mock::userFunction( 'home_url' )->andReturn( 'https://test.test/' );
+		WP_Mock::userFunction( 'get_current_blog_id' )->andReturn( 1 );
+		WP_Mock::passthruFunction( 'set_url_scheme' );
+		WP_Mock::userFunction( 'remove_action' )->andReturn( true );
+		WP_Mock::userFunction( 'get_option' )->with( 'home' )->andReturn( 'https://test.test/' );
+		WP_Mock::userFunction( 'get_option' )->with( 'show_on_front' )->andReturn( 'posts' );
+		WP_Mock::userFunction( 'maybe_unserialize' )->andReturnUsing(
+			static function ( $value ) {
+				return $value;
+			}
+		);
+		$GLOBALS['wpdb']          = Mockery::mock( 'wpdb' ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Unit storage fixture.
+		$GLOBALS['wpdb']->options = 'wp_options';
+		$GLOBALS['wpdb']->shouldReceive( 'prepare' )->andReturnUsing(
+			static function ( $sql, $name ) {
+				return $name;
+			}
+		);
+		$GLOBALS['wpdb']->shouldReceive( 'get_var' )->andReturnUsing(
+			static function ( $name ) {
+				return get_option( $name, false );
+			}
+		);
+	}
+
 	/**
 	 * Tear down the test.
 	 */
@@ -811,6 +840,7 @@ class AutoVerifyTest extends HCaptchaTestCase {
 			}
 		);
 		WP_Mock::userFunction( 'get_the_ID' )->andReturn( 123 );
+		WP_Mock::userFunction( 'get_permalink' )->with( 123 )->andReturn( false );
 		WP_Mock::userFunction( 'home_url' )->with( '/' )->andReturn( 'https://test.test/' );
 		WP_Mock::userFunction( 'current_filter' )->andReturn( 'hcap_auto_verify_register' );
 		$expected[0]['trusted']                = true;
@@ -895,6 +925,70 @@ class AutoVerifyTest extends HCaptchaTestCase {
 		$subject = Mockery::mock( AutoVerify::class )->makePartial();
 		$subject->shouldAllowMockingProtectedMethods();
 		$subject->update_form_registrations( [ $data ] );
+	}
+
+	/** Missing registrations are read only once per path, and the legacy fallback only once per request. */
+	public function test_registration_reads_are_cached_per_request(): void {
+		WP_Mock::userFunction( 'get_transient' )->with( AutoVerify::TRANSIENT )->once()->andReturn( false );
+		foreach ( [ '/missing-one', '/missing-two' ] as $path ) {
+			WP_Mock::userFunction( 'get_option' )
+				->with( 'hcaptcha_auto_verify_form_' . hash( 'sha256', $path ), false )->once()->andReturn( false );
+		}
+		$subject = new AutoVerify();
+		foreach ( range( 1, 10 ) as $index ) {
+			self::assertNull( $this->call_private( $subject, 'get_registered_form', [ '/missing-one' ] ) );
+			self::assertNull( $this->call_private( $subject, 'get_registered_form', [ '/missing-two' ] ) );
+		}
+	}
+
+	/** Request-local raw caching must not cache a decision about the submitted fields. */
+	public function test_cached_registration_rechecks_submission(): void {
+		$form = [
+			'inputs'    => [ 'email' ],
+			'widget_id' => 'widget-id',
+			'args'      => [ 'auto' => true ],
+		];
+		WP_Mock::userFunction( 'get_option' )
+			->with( 'hcaptcha_auto_verify_form_' . hash( 'sha256', '/form' ), false )->once()->andReturn( [ $form ] );
+		FunctionMocker::replace(
+			'\HCaptcha\Helpers\Request::filter_input',
+			static function ( int $type, string $name ) {
+				// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Unit submission fixture.
+				return $_POST[ $name ] ?? '';
+			}
+		);
+		$subject = new AutoVerify();
+		$_POST   = [
+			'email'                      => 'visitor@example.test',
+			HCaptcha::HCAPTCHA_WIDGET_ID => 'widget-id',
+		];
+		self::assertSame( $form, $this->call_private( $subject, 'get_registered_form', [ '/form' ] ) );
+		$_POST = [ 'different' => 'request' ];
+		self::assertSame( [], $this->call_private( $subject, 'get_registered_form', [ '/form' ] ) );
+	}
+
+	/** Registering a form must invalidate an earlier negative lookup in the same request. */
+	public function test_registration_writes_invalidate_cached_reads(): void {
+		$form = [
+			'inputs'    => [],
+			'widget_id' => 'widget-id',
+			'args'      => [ 'auto' => true ],
+		];
+		WP_Mock::userFunction( 'get_transient' )->with( AutoVerify::TRANSIENT )->twice()->andReturn( false );
+		WP_Mock::userFunction( 'get_option' )
+			->with( 'hcaptcha_auto_verify_form_' . hash( 'sha256', '/form' ), false )->times( 3 )->andReturn( false, false, [ $form ] );
+		WP_Mock::userFunction( 'wp_parse_args' )->andReturnUsing(
+			static function ( $args, $defaults ) {
+				return array_merge( $defaults, $args );
+			}
+		);
+		WP_Mock::userFunction( 'update_option' )
+			->with( 'hcaptcha_auto_verify_form_' . hash( 'sha256', '/form' ), [ $form ], false )->once();
+		FunctionMocker::replace( '\HCaptcha\Helpers\Request::filter_input', 'widget-id' );
+		$subject = new AutoVerify();
+		self::assertNull( $this->call_private( $subject, 'get_registered_form', [ '/form' ] ) );
+		$this->call_private( $subject, 'update_form_registrations', [ [ [ 'action' => '/form' ] + $form ] ] );
+		self::assertSame( $form, $this->call_private( $subject, 'get_registered_form', [ '/form' ] ) );
 	}
 
 	/**
@@ -1256,7 +1350,7 @@ class AutoVerifyTest extends HCaptchaTestCase {
 	private function mock_url_helpers(): void {
 		WP_Mock::userFunction( 'wp_parse_url' )
 			->andReturnUsing(
-				static function ( $url, $component ) {
+				static function ( $url, $component = -1 ) {
 					// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url
 					return parse_url( $url, $component );
 				}
@@ -1289,7 +1383,7 @@ class AutoVerifyTest extends HCaptchaTestCase {
 		$query = Mockery::mock( 'overload:WP_Query' );
 		$query->shouldReceive( 'get_queried_object_id' )->once()->andReturn( 123 );
 		WP_Mock::userFunction( 'get_permalink' )->with( 123 )->once()->andReturn( 'https://test.test/canonical/' );
-		WP_Mock::userFunction( 'home_url' )->with( '/' )->once()->andReturn( 'https://test.test/' );
+		WP_Mock::userFunction( 'home_url' )->with( '/' )->andReturn( 'https://test.test/' );
 
 		$form = [
 			'args'      => [ 'auto' => true ],
@@ -1504,7 +1598,7 @@ class AutoVerifyTest extends HCaptchaTestCase {
 				->once()
 				->andReturn( false );
 		}
-		WP_Mock::userFunction( 'get_transient' )->with( AutoVerify::TRANSIENT )->times( 3 )->andReturn( false );
+		WP_Mock::userFunction( 'get_transient' )->with( AutoVerify::TRANSIENT )->once()->andReturn( false );
 
 		self::assertNull( $this->call_private( new AutoVerify(), 'get_registered_form_for_request' ) );
 	}

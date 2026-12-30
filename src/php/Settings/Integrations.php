@@ -2071,7 +2071,11 @@ class Integrations extends PluginSettingsBase {
 			return $permission_error;
 		}
 
-		// Always try to install a plugin, as some dependent plugins may require it.
+		if ( ! $this->install && ! file_exists( constant( 'WP_PLUGIN_DIR' ) . '/' . $plugin ) ) {
+			return new WP_Error( 'plugin_not_installed', __( 'Install the required plugin before activating this integration.', 'hcaptcha-for-forms-and-more' ) );
+		}
+
+		// Dependencies may need installing, but only with the requested installation permission.
 		ob_start();
 		$result = $this->install_plugin( $plugin );
 		ob_end_clean();

@@ -1025,4 +1025,15 @@ HTML;
 
 		self::assertTrue( wp_script_is( 'hcaptcha-mailpoet' ) );
 	}
+
+	/** Native MailPoet casts the submitted form identity before text sanitation. */
+	public function test_form_identity_matches_native_cast(): void {
+		foreach ( [ '1', '1<b>2', '1\\2' ] as $form_id ) {
+			$_POST['data'] = [ 'form_id' => $form_id ];
+			$method        = $this->set_method_accessibility( new Form(), 'get_entry' );
+			$entry         = $method->invoke( new Form() );
+
+			self::assertSame( (int) $form_id, $entry['expected_id']['form_id'] );
+		}
+	}
 }

@@ -81,12 +81,15 @@ class Request {
 		}
 
 		// Case #2.
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		$rest_route  = self::filter_input( INPUT_GET, 'rest_route' );
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing
+		$rest_route  = self::filter_input( isset( $_POST['rest_route'] ) ? INPUT_POST : INPUT_GET, 'rest_route' );
 		$script_name = self::filter_input( INPUT_SERVER, 'SCRIPT_NAME' );
 
-		if ( is_string( $rest_route ) && is_string( $script_name ) && 0 === strpos( $rest_route, '/' ) && 'index.php' === basename( $script_name ) ) {
-			return true;
+		// WordPress lets an explicit body/query value override the REST rewrite, including an empty value.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.NonceVerification.Recommended -- Classifying a request, not accepting a submission.
+		if ( isset( $_POST['rest_route'] ) || isset( $_GET['rest_route'] ) ) {
+			return is_string( $rest_route ) && ! empty( $rest_route ) &&
+				0 === strpos( $rest_route, '/' ) && is_string( $script_name ) && 'index.php' === basename( $script_name );
 		}
 
 		// Case #3.
@@ -186,7 +189,11 @@ class Request {
 
 		if ( strpos( $range, '/' ) !== false ) {
 			// CIDR range.
-			[ $subnet, $bits ] = explode( '/', $range );
+			[ $subnet, $bits ] = explode( '/', $range, 2 );
+
+			if ( ! preg_match( '/^[0-9]+$/D', $bits ) ) {
+				return false;
+			}
 
 			$bits = (int) $bits;
 
@@ -247,8 +254,13 @@ class Request {
 			return strcmp( $ip_dec, $start_dec ) >= 0 && strcmp( $ip_dec, $end_dec ) <= 0;
 		}
 
-		// Single IP.
-		return ( $ip === $range ) && filter_var( $range, FILTER_VALIDATE_IP );
+		// Compare valid addresses as bytes so equivalent IPv6 spellings have the same policy.
+		// phpcs:disable WordPress.PHP.NoSilencedErrors.Discouraged
+		$ip_bin    = @inet_pton( $ip );
+		$range_bin = @inet_pton( $range );
+		// phpcs:enable WordPress.PHP.NoSilencedErrors.Discouraged
+
+		return false !== $ip_bin && false !== $range_bin && $ip_bin === $range_bin;
 	}
 
 	/**
@@ -265,7 +277,11 @@ class Request {
 			$url .= ':' . $parsed_home_url['port'];
 		}
 
-		$url .= self::filter_input( INPUT_SERVER, 'REQUEST_URI' );
+		// Text sanitization strips percent-encoded octets before WordPress can resolve the URL.
+		if ( isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] ) ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The assembled URL is sanitized below.
+			$url .= wp_unslash( $_SERVER['REQUEST_URI'] );
+		}
 
 		return sanitize_url( $url );
 	}
